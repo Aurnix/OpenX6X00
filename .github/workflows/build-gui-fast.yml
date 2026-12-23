@@ -1,0 +1,88 @@
+name: Fast GUI Build (X6100)
+
+on:
+  workflow_dispatch:
+    inputs:
+      extra_cmake_args:
+        description: 'Extra CMake arguments (optional)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-gui:
+    runs-on: ubuntu-22.04
+    steps:
+    - name: Checkout GUI
+      uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      with:
+        submodules: true
+        path: x6100_gui
+
+    - name: Install CMake 3.28.3
+      run: |
+        CMAKE_VER=3.28.3
+        wget -q "https://github.com/Kitware/CMake/releases/download/v${CMAKE_VER}/cmake-${CMAKE_VER}-linux-x86_64.sh" -O /tmp/cmake.sh
+        sudo sh /tmp/cmake.sh --skip-license --prefix=/usr/local
+        rm -f /tmp/cmake.sh
+        cmake --version
+
+    - name: Restore Buildroot SDK cache
+      id: sdk
+      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: ~/.x6100-sdk-cache
+        key: Linux-x6100-sdk-v1-
+        restore-keys: |
+          Linux-x6100-sdk-v1-
+
+    - name: Verify SDK cache hit
+      run: |
+        ls -lh ~/.x6100-sdk-cache || true
+        if [ ! -f ~/.x6100-sdk-cache/sdk.tar.gz ]; then
+          echo "::error::No cached X6100 Buildroot SDK found. Run 'Build image' workflow first with build_sdk=true."
+          exit 1
+        fi
+
+    - name: Unpack and relocate SDK
+      run: |
+        mkdir -p "$RUNNER_TEMP/sdk"
+        tar -xzf ~/.x6100-sdk-cache/sdk.tar.gz -C "$RUNNER_TEMP/sdk" --strip-components=1
+        "$RUNNER_TEMP/sdk/relocate-sdk.sh"
+        ls -la "$RUNNER_TEMP/sdk"
+
+    - name: Configure and build x6100_gui
+      env:
+        EXTRA_CMAKE_ARGS: ${{ inputs.extra_cmake_args }}
+      run: |
+        SDK="$RUNNER_TEMP/sdk"
+        RADE_DIR="$HOME/.x6100-sdk-cache/rade"
+        RADE_OPT=""
+        if [ -f "$RADE_DIR/lib/librade.a" ]; then
+          RADE_OPT="-DRADE_PREFIX=$RADE_DIR"
+        fi
+        # shellcheck disable=SC2086
+        cmake -S x6100_gui -B build \
+          -DCMAKE_TOOLCHAIN_FILE="$SDK/share/buildroot/toolchainfile.cmake" \
+          -DCMAKE_BUILD_TYPE=Release \
+          -DHW_BACKEND=x6100 \
+          $RADE_OPT \
+          $EXTRA_CMAKE_ARGS
+        cmake --build build --target x6100_gui -j"$(nproc)"
+        BIN=$(find build -maxdepth 2 -name x6100_gui -type f -executable | head -n 1)
+        test -n "$BIN"
+        mkdir -p out
+        cp "$BIN" out/x6100_gui
+        "$SDK/bin/arm-buildroot-linux-gnueabihf-strip" out/x6100_gui
+        ls -lh out/
+        file out/x6100_gui
+
+    - name: Upload x6100_gui binary
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      with:
+        name: x6100_gui-${{ github.ref_name }}-${{ github.run_number }}
+        path: out/x6100_gui
+        retention-days: 14

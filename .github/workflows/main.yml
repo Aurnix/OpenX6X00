@@ -9,6 +9,20 @@ name: Build image
 # second copy, took 2 hours and failed now and then.
 on:
   workflow_dispatch:
+    inputs:
+      model:
+        description: 'Radio model to build'
+        required: false
+        default: 'x6100'
+        type: choice
+        options:
+          - x6100
+          - both
+      build_sdk:
+        description: 'Also build and cache relocatable Buildroot SDK for fast GUI builds'
+        required: false
+        default: true
+        type: boolean
 
 # Write access for the Release step (the default token is read-only)
 permissions:
@@ -31,6 +45,7 @@ jobs:
             tree: AetherX6200Buildroot
             tree_ref: aa1c7a57e8dc812dacfae2484568f1a5a426342e
             out: OpenX6X00-x6200
+    if: ${{ (inputs.model || 'x6100') == 'both' || matrix.model == (inputs.model || 'x6100') }}
     defaults:
       run:
         shell: bash
@@ -215,6 +230,36 @@ jobs:
         name: ${{ env.X6CI_BUNDLE }}
         path: ${{ env.X6CI_BUNDLE_PATH }}
         retention-days: 30
+
+    - name: Upload standalone GUI binary
+      if: ${{ matrix.model == 'x6100' }}
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      with:
+        name: x6100_gui-${{ github.ref_name }}-${{ github.run_number }}
+        path: ${{ matrix.tree }}/build/target/usr/sbin/x6100_gui
+        retention-days: 30
+
+    - name: Package Buildroot SDK for fast GUI builds
+      if: ${{ matrix.model == 'x6100' && inputs.build_sdk != false }}
+      run: |
+        cd "${{ matrix.tree }}/build"
+        make sdk
+        mkdir -p ~/.x6100-sdk-cache
+        SDK_TAR=$(ls -1 images/*_sdk-buildroot.tar.gz | head -n 1)
+        test -f "$SDK_TAR"
+        cp "$SDK_TAR" ~/.x6100-sdk-cache/sdk.tar.gz
+        RADE_DIR=$(find "$HOME/.cache/openx6x00/rade" -maxdepth 2 -name librade.a -exec dirname {} \; 2>/dev/null | head -n 1 || true)
+        if [ -n "$RADE_DIR" ]; then
+          cp -a "$(dirname "$RADE_DIR")" ~/.x6100-sdk-cache/rade
+        fi
+        ls -lh ~/.x6100-sdk-cache
+
+    - name: Save Buildroot SDK cache
+      if: ${{ matrix.model == 'x6100' && inputs.build_sdk != false }}
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      with:
+        path: ~/.x6100-sdk-cache
+        key: Linux-x6100-sdk-v1-${{ steps.ccache_cache_timestamp.outputs.timestamp }}
 
     # On a tag: GitHub release with the image and the update bundle (what radios look for)
     - name: Release
