@@ -10,14 +10,6 @@ name: Build image
 on:
   workflow_dispatch:
     inputs:
-      model:
-        description: 'Radio model to build'
-        required: false
-        default: 'x6100'
-        type: choice
-        options:
-          - x6100
-          - both
       build_sdk:
         description: 'Also build and cache relocatable Buildroot SDK for fast GUI builds'
         required: false
@@ -35,17 +27,12 @@ jobs:
       fail-fast: false
       matrix:
         # tree_ref: the fork's commit the image is built from, pinned, so a push to a fork changes no build
-        # until the pin here moves (both are the forks' heads as verified for v0.3.14 on 2026-12-04)
+        # until the pin here moves (verified for v0.3.14 on 2026-12-04). X6100-only on turbo branch.
         include:
           - model: x6100
             tree: AetherX6100Buildroot
             tree_ref: 273083c94bbfd23325b6cbd2c296746202caf533
             out: OpenX6X00-x6100
-          - model: x6200
-            tree: AetherX6200Buildroot
-            tree_ref: aa1c7a57e8dc812dacfae2484568f1a5a426342e
-            out: OpenX6X00-x6200
-    if: ${{ (inputs.model || 'x6100') == 'both' || matrix.model == (inputs.model || 'x6100') }}
     defaults:
       run:
         shell: bash
