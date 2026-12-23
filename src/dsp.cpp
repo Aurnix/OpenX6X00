@@ -23,7 +23,12 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdlib>
+#include <cstring>
 #include <vector>
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+#endif
 
 #include "dialog_msg_voice.h"
 #include "dialog_freedv.h"
@@ -78,8 +83,13 @@ class Panorama {
   public:
     explicit Panorama(size_t n, size_t hop_n = 0) : nfft(n), win(n), acc(n, 0.0f), hop(hop_n) {
         hist = windowcf_create(n);
-        t    = (cfloat *)calloc(n, sizeof(cfloat));
-        f    = (cfloat *)calloc(n, sizeof(cfloat));
+        void *pt = nullptr, *pf = nullptr;
+        if (posix_memalign(&pt, 64, n * sizeof(cfloat)) != 0) pt = calloc(n, sizeof(cfloat));
+        else memset(pt, 0, n * sizeof(cfloat));
+        if (posix_memalign(&pf, 64, n * sizeof(cfloat)) != 0) pf = calloc(n, sizeof(cfloat));
+        else memset(pf, 0, n * sizeof(cfloat));
+        t    = (cfloat *)pt;
+        f    = (cfloat *)pf;
         plan = fft_create_plan(n, t, f, LIQUID_FFT_FORWARD, 0);
         dsp_window_bh4(win.data(), n);
     }
@@ -107,10 +117,37 @@ class Panorama {
         cfloat *r;
 
         windowcf_read(hist, &r);
-        for (size_t i = 0; i < nfft; i++)
+        size_t i = 0;
+#ifdef __ARM_NEON
+        const float *rp = reinterpret_cast<const float *>(r);
+        const float *wp = win.data();
+        float       *tp = reinterpret_cast<float *>(t);
+        for (; i + 4 <= nfft; i += 4) {
+            float32x4x2_t c = vld2q_f32(rp + 2 * i);
+            float32x4_t   w = vld1q_f32(wp + i);
+            c.val[0] = vmulq_f32(c.val[0], w);
+            c.val[1] = vmulq_f32(c.val[1], w);
+            vst2q_f32(tp + 2 * i, c);
+        }
+#endif
+        for (; i < nfft; i++)
             t[i] = r[i] * win[i];
+
         fft_execute(plan);
-        for (size_t i = 0; i < nfft; i++)
+
+        i = 0;
+#ifdef __ARM_NEON
+        const float *fp = reinterpret_cast<const float *>(f);
+        float       *ap = acc.data();
+        for (; i + 4 <= nfft; i += 4) {
+            float32x4x2_t c = vld2q_f32(fp + 2 * i);
+            float32x4_t   a = vld1q_f32(ap + i);
+            a = vmlaq_f32(a, c.val[0], c.val[0]);
+            a = vmlaq_f32(a, c.val[1], c.val[1]);
+            vst1q_f32(ap + i, a);
+        }
+#endif
+        for (; i < nfft; i++)
             acc[i] += std::norm(f[i]);
         count++;
     }
@@ -259,7 +296,7 @@ class Closeup {
 
         pan.take(lin);
         for (size_t i = 0; i < CLOSEUP_BINS; i++)
-            db[i] = 10.0f * log10f(lin[i]) + k;
+            db[i] = dsp_pow_to_db(lin[i]) + k;
         return db;
     }
 };

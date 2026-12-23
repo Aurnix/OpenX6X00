@@ -9,6 +9,9 @@
 /*********************
  *      INCLUDES
  *********************/
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include "radio.h"
 #include "voice.h"
 #include "board.h"
@@ -19,6 +22,8 @@
 #include <stdio.h>
 #include <stdarg.h>
 #include <pthread.h>
+#include <sched.h>
+#include <sys/resource.h>
 #include <stdatomic.h>
 #include <string.h>
 #include <errno.h>
@@ -3323,6 +3328,14 @@ bool radio_base_hold(bool on) {
 #endif
 
 static void * radio_thread(void *arg) {
+#ifndef HOST_BUILD
+    /* Dedicated Core 0 for baseband UART flow + DSP, isolated from GUI (Core 1) and decoders (Cores 2-3) */
+    cpu_set_t cpus;
+    CPU_ZERO(&cpus);
+    CPU_SET(0, &cpus);
+    sched_setaffinity(0, sizeof(cpus), &cpus);
+    setpriority(PRIO_PROCESS, 0, -10);
+#endif
     while (true) {
 #ifdef BOARD_X6200
         if (atomic_load(&base_lent)) {  /* base_flash has the base: nothing read, nothing sent, not even the keepalive */

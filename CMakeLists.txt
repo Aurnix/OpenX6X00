@@ -69,11 +69,15 @@ elseif(HOST_BUILD)
                 configure_file(${po} ${CMAKE_BINARY_DIR}/share/i18n/${po_name} COPYONLY)
         endforeach()
 else()
-        # Allwinner A33: Cortex-A7, hard float, NEON
-        add_compile_options(-mtune=cortex-a7 -mcpu=cortex-a7 -mfloat-abi=hard -mfpu=neon-vfpv4)
+        # Allwinner R16/A33: Cortex-A7, hard float, NEON + LTO + hardware math inlining
+        add_compile_options(-O3 -mtune=cortex-a7 -mcpu=cortex-a7 -mfloat-abi=hard -mfpu=neon-vfpv4)
+        add_compile_options(-fno-math-errno -fno-trapping-math -fno-semantic-interposition -flto=auto)
         # Unused functions and data are not linked
         add_compile_options(-ffunction-sections -fdata-sections)
-        add_link_options(-Wl,--gc-sections)
+        add_link_options(-flto=auto -Wl,--gc-sections)
+        # Build internal subprojects (lvgl, lv_drivers, etc.) statically so LTO inlines across
+        # GUI <-> LVGL <-> DRM and /usr/sbin/x6100_gui is self-contained for fast hot-swap deploys.
+        set(BUILD_SHARED_LIBS OFF CACHE BOOL "Static internal libs for cross-TU LTO" FORCE)
 endif()
 
 # The radio behind src/hw/hw.h: the X6100 or the X6200 through its control library, or the

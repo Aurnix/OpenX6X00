@@ -9,6 +9,9 @@
  *  order they need each other, then the GUI loop.
  */
 
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include "gui_wake.h"
 #include "dialog_field.h"
 #include "msg_box.h"
@@ -23,6 +26,8 @@
 #endif
 #include <stdio.h>
 #include <stdlib.h>
+#include <sched.h>
+#include <sys/resource.h>
 #include <string.h>
 #include <unistd.h>
 #include <pthread.h>
@@ -87,13 +92,18 @@
 #include "perf_hud.h"
 #include "load_meter.h"
 
-/* LVGL draws the areas it refreshes here, then flushes them to the panel */
-#define DISP_BUF_SIZE (BOARD_DISP_W * BOARD_DISP_H * 4)
+/* LVGL draws the areas it refreshes here, then flushes them to the panel.
+ * Sized to fit comfortably inside the Allwinner R16/A33's 512 KB shared L2 cache
+ * (800 * 64 * 4 B = 204.8 KB per strip) instead of spilling a 6 MB full-screen
+ * buffer out to single-channel 16-bit DDR3 on every draw pass. */
+#define DISP_BUF_LINES  64
+#define DISP_BUF_SIZE   (BOARD_DISP_W * DISP_BUF_LINES)
 
 rotary_t                    *vol;
 encoder_t                   *mfk;
 
-static lv_color_t           draw_mem[DISP_BUF_SIZE];
+static lv_color_t           draw_mem_a[DISP_BUF_SIZE] __attribute__((aligned(64)));
+static lv_color_t           draw_mem_b[DISP_BUF_SIZE] __attribute__((aligned(64)));
 static lv_disp_draw_buf_t   draw_buf;
 static lv_disp_drv_t        disp_drv;
 
@@ -188,7 +198,7 @@ static void panel_open(void) {
 static void display_register(void) {
     lv_disp_t *disp;
 
-    lv_disp_draw_buf_init(&draw_buf, draw_mem, NULL, DISP_BUF_SIZE);
+    lv_disp_draw_buf_init(&draw_buf, draw_mem_a, draw_mem_b, DISP_BUF_SIZE);
     lv_disp_drv_init(&disp_drv);
     disp_drv.draw_buf = &draw_buf;
     disp_drv.flush_cb = screen_rec_flush;
@@ -421,6 +431,16 @@ static uint32_t refr_last_run(void) {
 static void gui_loop(void) {
     bool    drawn = false;      /* the start trace's last stage */
     int64_t woke  = get_time(); /* the Load meter: the last wait's end; from there to the next wait the keys wait */
+
+#ifndef HOST_BUILD
+    /* Pin GUI/LVGL/DRM thread to Core 1 (after child threads have been spawned so they do not
+     * inherit a single-core mask) and boost priority for consistent knob-to-photon latency. */
+    cpu_set_t cpus;
+    CPU_ZERO(&cpus);
+    CPU_SET(1, &cpus);
+    sched_setaffinity(0, sizeof(cpus), &cpus);
+    setpriority(PRIO_PROCESS, 0, -5);
+#endif
 
     for (;;) {
         int64_t start = get_time();     /* the performance overlay's loop time */

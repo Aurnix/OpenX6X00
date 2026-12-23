@@ -11,7 +11,8 @@
  *  else into an LVGL image, scrolled the same way (new lines and tune slides only, not a
  *  full rebuild every refresh).
  */
-#define _GNU_SOURCE     /* pthread_setname_np */
+#define _GNU_SOURCE
+#include <sched.h>     /* pthread_setname_np */
 #ifdef __ARM_NEON
 #include <arm_neon.h>
 #endif
@@ -1509,6 +1510,15 @@ static void d3_job_done(void *arg);
 
 static void *d3_thread_fn(void *arg) {
     uint32_t seq = 0;
+
+#ifndef HOST_BUILD
+    /* Keep 3D waterfall rasterization off Core 0 (radio/DSP) and Core 1 (GUI) */
+    cpu_set_t cpus;
+    CPU_ZERO(&cpus);
+    CPU_SET(2, &cpus);
+    CPU_SET(3, &cpus);
+    sched_setaffinity(0, sizeof(cpus), &cpus);
+#endif
 
     pthread_mutex_lock(&d3_mx);
     for (;;) {
