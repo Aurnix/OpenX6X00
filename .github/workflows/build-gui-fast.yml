@@ -67,6 +67,8 @@ jobs:
         # shellcheck disable=SC2086
         cmake -S x6100_gui -B build \
           -DCMAKE_TOOLCHAIN_FILE="$SDK/share/buildroot/toolchainfile.cmake" \
+          -DCMAKE_AR="$SDK/bin/arm-buildroot-linux-gnueabihf-gcc-ar" \
+          -DCMAKE_RANLIB="$SDK/bin/arm-buildroot-linux-gnueabihf-gcc-ranlib" \
           -DCMAKE_BUILD_TYPE=Release \
           -DHW_BACKEND=x6100 \
           $RADE_OPT \

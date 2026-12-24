@@ -71,7 +71,7 @@ elseif(HOST_BUILD)
 else()
         # Allwinner R16/A33: Cortex-A7, hard float, NEON + LTO + hardware math inlining
         add_compile_options(-O3 -mtune=cortex-a7 -mcpu=cortex-a7 -mfloat-abi=hard -mfpu=neon-vfpv4)
-        add_compile_options(-fno-math-errno -fno-trapping-math -fno-semantic-interposition -flto=auto)
+        add_compile_options(-fno-math-errno -fno-trapping-math -fno-semantic-interposition -flto=auto -ffat-lto-objects)
         # Unused functions and data are not linked
         add_compile_options(-ffunction-sections -fdata-sections)
         add_link_options(-flto=auto -Wl,--gc-sections)
