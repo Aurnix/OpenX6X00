@@ -287,6 +287,9 @@ class SettingsManager {
     // (0 = off, the fill as before; from condoruy's CX8ANM edition)
     Parameter<int32_t> p_spectrum_fill_level{"spectrum_fill_level", false, 0, 1,
         StorageType::GLOBAL, pending_writes_, &global_params_};
+    // Digital Phosphor (DPO) intensity-graded persistence spectrum (0 = off, 1 = on)
+    Parameter<int32_t> p_spectrum_phosphor{"spectrum_phosphor", false, 0, 1,
+        StorageType::GLOBAL, pending_writes_, &global_params_};
     // S-meter colours: 0 the theme, 1 the scale (green, yellow, red along it), 2 the level (all lit bars)
     Parameter<int32_t> p_smeter_color{"smeter_color", 0, 0, 2,
         StorageType::GLOBAL, pending_writes_, &global_params_};
