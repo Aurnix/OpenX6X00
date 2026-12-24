@@ -148,11 +148,17 @@ if(gps_FOUND)
     target_compile_definitions(${PROJECT_NAME} PRIVATE HAVE_LIBGPS=1)
     set(GPS_LIBS PkgConfig::gps)
 endif()
+# Direct FFTW3F for measured NEON plans + cached /mnt/fftw_wisdom (falls back to liquid's FFTW_ESTIMATE wrapper)
+pkg_check_modules(fftw3f IMPORTED_TARGET fftw3f)
+if(fftw3f_FOUND)
+    target_compile_definitions(${PROJECT_NAME} PRIVATE HAVE_FFTW3F=1)
+    set(FFTW3F_LIBS PkgConfig::fftw3f)
+endif()
 
 # Link order matters for the static libraries: ours first, then LVGL, the
 # radio backend's library, liquid-dsp and ft8_lib
 target_link_libraries(${PROJECT_NAME} PRIVATE
-    PkgConfig::deps ${GPS_LIBS}
+    PkgConfig::deps ${GPS_LIBS} ${FFTW3F_LIBS}
     FT8 QTH CLUSTER FIELD WSPR CW_DECODER JS8 cfg mbe
     Threads::Threads
     lvgl lvgl::drivers

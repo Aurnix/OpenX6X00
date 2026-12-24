@@ -718,3 +718,23 @@ void lcd_panel_squeeze(uint32_t *strip, int h, int points, int w, uint32_t bg) {
         for (int y = 0; y < h; y++) col[y] = bg;
     }
 }
+
+void lcd_panel_squeeze16(uint16_t *strip, int h, int points, int w, uint16_t bg) {
+    if (w <= 0 || w >= points) return;
+    for (int x = 0; x < w; x++) {
+        uint16_t *dst = &strip[(points - 1 - x) * h];
+        int       a = x * points / w, b = LV_MAX((x + 1) * points / w, a + 1);
+
+        for (int y = 0; y < h; y++) {
+            uint16_t v = bg;
+
+            for (int c = a; c < b && v == bg; c++) v = strip[(points - 1 - c) * h + y];
+            dst[y] = v;
+        }
+    }
+    for (int x = w; x < points; x++) {
+        uint16_t *col = &strip[(points - 1 - x) * h];
+
+        for (int y = 0; y < h; y++) col[y] = bg;
+    }
+}

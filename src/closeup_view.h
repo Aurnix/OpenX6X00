@@ -34,3 +34,4 @@ void       closeup_pause(void);                 /* the 3D not drawn (a window ov
  * x, stride pixels a column), else landscape rows of WIDTH; whole when fresh (the buffer was drawn over), else
  * only when rows came. Hides its labels with strip_h 0 */
 void closeup_paint(uint32_t *buf, bool portrait, int32_t stride, int32_t strip_h, bool fresh);
+void closeup_paint16(uint16_t *buf, bool portrait, int32_t stride, int32_t strip_h, bool fresh);

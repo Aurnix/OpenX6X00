@@ -198,32 +198,93 @@ void audio_init() {
     pa_threaded_mainloop_unlock(mloop);
 }
 
+static void alsa_selem_set_vol(snd_mixer_t *handle, const char *name, long val, bool playback, bool capture) {
+    snd_mixer_selem_id_t *sid;
+    snd_mixer_selem_id_alloca(&sid);
+    snd_mixer_selem_id_set_index(sid, 0);
+    snd_mixer_selem_id_set_name(sid, name);
+    snd_mixer_elem_t *elem = snd_mixer_find_selem(handle, sid);
+    if (!elem) return;
+    if (playback && snd_mixer_selem_has_playback_volume(elem))
+        snd_mixer_selem_set_playback_volume_all(elem, val);
+    if (capture && snd_mixer_selem_has_capture_volume(elem))
+        snd_mixer_selem_set_capture_volume_all(elem, val);
+}
+
+static void alsa_selem_set_cswitch(snd_mixer_t *handle, const char *name, int on) {
+    snd_mixer_selem_id_t *sid;
+    snd_mixer_selem_id_alloca(&sid);
+    snd_mixer_selem_id_set_index(sid, 0);
+    snd_mixer_selem_id_set_name(sid, name);
+    snd_mixer_elem_t *elem = snd_mixer_find_selem(handle, sid);
+    if (!elem) return;
+    if (snd_mixer_selem_has_capture_switch(elem))
+        snd_mixer_selem_set_capture_switch_all(elem, on);
+}
+
+static void alsa_selem_set_enum(snd_mixer_t *handle, const char *name, const char *item) {
+    snd_mixer_selem_id_t *sid;
+    snd_mixer_selem_id_alloca(&sid);
+    snd_mixer_selem_id_set_index(sid, 0);
+    snd_mixer_selem_id_set_name(sid, name);
+    snd_mixer_elem_t *elem = snd_mixer_find_selem(handle, sid);
+    if (!elem || !snd_mixer_selem_is_enumerated(elem)) return;
+
+    int count = snd_mixer_selem_get_enum_items(elem);
+    char buf[64];
+    for (int i = 0; i < count; i++) {
+        if (snd_mixer_selem_get_enum_item_name(elem, (unsigned int)i, sizeof(buf), buf) == 0 &&
+            strcmp(buf, item) == 0) {
+            for (snd_mixer_selem_channel_id_t ch = SND_MIXER_SCHN_FRONT_LEFT; ch <= SND_MIXER_SCHN_LAST; ch++) {
+                if (snd_mixer_selem_set_enum_item(elem, ch, (unsigned int)i) < 0 && ch > SND_MIXER_SCHN_FRONT_RIGHT)
+                    break;
+            }
+            break;
+        }
+    }
+}
+
 void audio_mixer_setup(radio_base_ver_t base_ver) {
-    int res;
+    snd_mixer_t *handle = NULL;
+    if (snd_mixer_open(&handle, 0) < 0) {
+        LV_LOG_ERROR("ALSA mixer open failed");
+        return;
+    }
+    if (snd_mixer_attach(handle, "default") < 0 ||
+        snd_mixer_selem_register(handle, NULL, NULL) < 0 ||
+        snd_mixer_load(handle) < 0) {
+        LV_LOG_ERROR("ALSA mixer load failed");
+        snd_mixer_close(handle);
+        return;
+    }
+
     // overall level
-    res = system("amixer sset 'Headphone',0 63,63"); // max output level
+    alsa_selem_set_vol(handle, "Headphone", 63, true, false); // max output level
     // Play level from app to radio (for FT8)
-    res = system("amixer sset 'AIF1 DA0',0 160,160");
+    alsa_selem_set_vol(handle, "AIF1 DA0", 160, true, false);
 
     // capture audio from radio
-    res = system("amixer sset 'Mic1',0 0,0 cap");
+    alsa_selem_set_vol(handle, "Mic1", 0, true, false);
+    alsa_selem_set_cswitch(handle, "Mic1", 1);
     // mic boost
 #ifdef BOARD_X6200
-    res = system("amixer sset 'Mic1 Boost',0 0");     /* as the stock X6200 GUI sets it */
+    alsa_selem_set_vol(handle, "Mic1 Boost", 0, true, true); /* as the stock X6200 GUI sets it */
 #else
     if (base_ver.rev >= 12) {
         // no need for mic boost on r12 and later
-        res = system("amixer sset 'Mic1 Boost',0 0");
+        alsa_selem_set_vol(handle, "Mic1 Boost", 0, true, true);
     } else {
-        res = system("amixer sset 'Mic1 Boost',0 1");
+        alsa_selem_set_vol(handle, "Mic1 Boost", 1, true, true);
     }
 #endif
     // disable capturing from mixer
-    res = system("amixer sset 'Mixer',0 nocap");
-    res = system("amixer sset 'ADC Gain',0 3");
-    res = system("amixer sset 'AIF1 AD0',0 160,160");
-    res = system("amixer sset 'AIF1 AD0 Stereo',0 'Mix Mono'"); // Another option - Sum Mono
-    res = system("amixer sset 'AIF1 Data Digital ADC',0 cap");
+    alsa_selem_set_cswitch(handle, "Mixer", 0);
+    alsa_selem_set_vol(handle, "ADC Gain", 3, false, true);
+    alsa_selem_set_vol(handle, "AIF1 AD0", 160, false, true);
+    alsa_selem_set_enum(handle, "AIF1 AD0 Stereo", "Mix Mono"); // Another option - Sum Mono
+    alsa_selem_set_cswitch(handle, "AIF1 Data Digital ADC", 1);
+
+    snd_mixer_close(handle);
 }
 
 static pa_stream *cur_stm(void) {

@@ -713,9 +713,9 @@ static struct {
 /* What the last picture drew over the background in the buffer, by column (lo > hi: nothing): the next one puts
  * back only that from the background, not all of it (its copy was a third of a picture) */
 static int16_t      d3_dirty_lo[WIDTH], d3_dirty_hi[WIDTH];
-static uint32_t    *d3_drawn_buf;           /* the buffer they are of; NULL: not known (2D drew in it) */
-static uint32_t    *d3_drawn_base;          /* the whole buffer the 3D is drawn in (d3_render()): its background's
-                                             * offset in d3_bg is the 3D's in it */
+static void        *d3_drawn_buf;           /* the buffer they are of; NULL: not known (2D drew in it) */
+static void        *d3_drawn_base;          /* the whole buffer the 3D is drawn in (d3_render()): its background's
+                                             * offset in d3_bg/d3_bg16 is the 3D's in it */
 static lv_coord_t   d3_strip;               /* the close-up's strip over the 3D, px (closeup_height()) */
 /* Column x drawn from lo to hi over the background */
 static inline void d3_dirty(int32_t x, int32_t lo, int32_t hi) {
@@ -727,10 +727,11 @@ static inline void d3_dirty(int32_t x, int32_t lo, int32_t hi) {
 /* The background (the panel, the grid, the walls): the same picture until the scene changes, drawn again then
  * (its antialiased lines, at every picture, were most of the work) */
 static uint32_t    *d3_bg;
+static uint16_t    *d3_bg16;
 static struct {
     int32_t  h, stride, hv, cx, tilt, n_refs, ref_x[MAX_D3_REFS];
     uint32_t panel;
-    bool     portrait, mono;
+    bool     portrait, mono, is16;
 } d3_bg_of;
 
 /* What a picture is of, taken on the GUI thread where the picture is asked for, and what it was drawn at, read there
@@ -804,8 +805,19 @@ static inline uint32_t d3_blend(uint32_t dst, uint32_t src, uint32_t a) {
     return (rb & 0x00ff00ffu) | (g & 0x0000ff00u) | 0xff000000u;
 }
 
+static inline uint16_t d3_blend16(uint16_t dst, uint16_t src, uint32_t a) {
+    uint32_t a5 = (a + 4u) >> 3;
+    if (a5 >= 32u) return src;
+    if (a5 == 0u) return dst;
+    uint32_t d = (dst | ((uint32_t)dst << 16)) & 0x07E0F81Fu;
+    uint32_t s = (src | ((uint32_t)src << 16)) & 0x07E0F81Fu;
+    uint32_t r = ((d * (32u - a5) + s * a5 + 0x02008010u) >> 5) & 0x07E0F81Fu;
+    return (uint16_t)(r | (r >> 16));
+}
+
 typedef struct {
-    uint32_t *buf;          /* the 3D's first pixel: under the close-up's strip, if any */
+    uint32_t *buf;          /* 32-bit target (NULL when rendering native RGB565 into buf16) */
+    uint16_t *buf16;        /* native RGB565 target (NULL for 32-bit fallback/fbdev/host) */
     bool      portrait;     /* as wfp: landscape x at row WIDTH - 1 - x, y at its column; else the LVGL image */
     int32_t   h;            /* the 3D's height */
     bool      mono;         /* 1bit: no partial pixels, the lines dotted */
@@ -816,9 +828,23 @@ static inline uint32_t *d3_at(const d3_target_t *o, int32_t x, int32_t y) {
     return o->portrait ? &o->buf[(WIDTH - 1 - x) * o->stride + y] : &o->buf[y * WIDTH + x];
 }
 
+static inline uint16_t *d3_at16(const d3_target_t *o, int32_t x, int32_t y) {
+    return o->portrait ? &o->buf16[(WIDTH - 1 - x) * o->stride + y] : &o->buf16[y * WIDTH + x];
+}
+
 /* A pixel at coverage a (0..1) */
 static inline void d3_px(const d3_target_t *o, int32_t x, int32_t y, uint32_t c, float a) {
     if (x < 0 || x >= WIDTH || y < 0 || y >= o->h || a <= 0.0f) {
+        return;
+    }
+    if (o->buf16) {
+        uint16_t *p = d3_at16(o, x, y);
+        uint16_t  c16 = rgb32_to_565(c);
+        if (o->mono) {
+            if (a >= 0.5f) *p = c16;
+        } else {
+            *p = a >= 1.0f ? c16 : d3_blend16(*p, c16, (uint32_t)(a * 255.0f + 0.5f));
+        }
         return;
     }
     uint32_t *p = d3_at(o, x, y);
@@ -965,9 +991,12 @@ static void d3_trace(const d3_target_t *o, const d3_scene_t *sc, const uint8_t *
     int32_t  foot_px = (int32_t) foot;
     float    foot_frac = foot - foot_px;
     uint32_t fill_lut[MAX_HEIGHT + 1];
+    uint16_t fill_lut16[MAX_HEIGHT + 1];
     int32_t  fill_n = 0;                    /* fill_lut[0 .. fill_n - 1] worked out */
     uint32_t ridge_lut[256];
+    uint16_t ridge_lut16[256];
     uint8_t  ridge_have[256];
+    bool     is16 = o->buf16 != NULL;
 
     memset(ridge_have, 0, sizeof(ridge_have));
     float    cx = sc->cx;
@@ -978,8 +1007,10 @@ static void d3_trace(const d3_target_t *o, const d3_scene_t *sc, const uint8_t *
     int32_t  bottom_max = (int32_t) foot + 1;
     int32_t  step = o->portrait ? 1 : WIDTH;    /* buf from one landscape y to the next */
     uint32_t ink = theme_shape.ink | 0xff000000u, paper = theme_shape.paper | 0xff000000u;
+    uint16_t ink16 = rgb32_to_565(ink), paper16 = rgb32_to_565(paper);
     int32_t  prev = -1;                     /* the top drawn in the column before; -1: none */
     uint32_t noise_fill = d3_dim(pal[LV_CLAMP(0, quiet / 2, 255)], fog * 3 / 4);   /* the noise ribbons' body */
+    uint16_t noise_fill16 = rgb32_to_565(noise_fill);
     uint8_t  skip = quiet ? D3_NONE : D3_NOISE;     /* the blocks passed over: quiet 0, the noise too */
 
     float    u0 = cx + (x0 - cx) * inv_s;  /* the view's pixel under column x, moved on a column at a time */
@@ -1026,17 +1057,28 @@ static void d3_trace(const d3_target_t *o, const d3_scene_t *sc, const uint8_t *
                 continue;
             }
             top = LV_MAX(0, top);
-            int32_t   bottom = LV_MIN(LV_MIN(horizon[x], bottom_max), top + D3_RIBBON);
-            uint32_t *p = d3_at(o, x, top);
+            int32_t bottom = LV_MIN(LV_MIN(horizon[x], bottom_max), top + D3_RIBBON);
 
             if (!ridge_have[v]) {
-                ridge_lut[v] = d3_dim(d3_light(pal[v]), fog);
+                uint32_t rc = d3_dim(d3_light(pal[v]), fog);
+                ridge_lut[v] = rc;
+                ridge_lut16[v] = rgb32_to_565(rc);
                 ridge_have[v] = 1;
             }
-            *p = ridge_lut[v];
-            for (int32_t y = top + 1; y < bottom; y++) {
-                p += step;
-                *p = noise_fill;
+            if (is16) {
+                uint16_t *p = d3_at16(o, x, top);
+                *p = ridge_lut16[v];
+                for (int32_t y = top + 1; y < bottom; y++) {
+                    p += step;
+                    *p = noise_fill16;
+                }
+            } else {
+                uint32_t *p = d3_at(o, x, top);
+                *p = ridge_lut[v];
+                for (int32_t y = top + 1; y < bottom; y++) {
+                    p += step;
+                    *p = noise_fill;
+                }
             }
             horizon[x] = top;
             d3_dirty(x, top, bottom - 1);
@@ -1071,52 +1113,94 @@ static void d3_trace(const d3_target_t *o, const d3_scene_t *sc, const uint8_t *
         int32_t   r0 = prev >= 0 ? LV_MIN(top + 1, prev) : top + 1;
         int32_t   r1 = prev >= 0 ? LV_MAX(top + 1, LV_MIN(prev, bottom - 1)) : top + 1;
         uint32_t  ridge;
+        uint16_t  ridge16;
 
         if (o->mono) {
             ridge = ink;
+            ridge16 = ink16;
         } else {
             if (!ridge_have[v]) {
-                ridge_lut[v] = d3_dim(d3_light(pal[v]), fog);
+                uint32_t rc = d3_dim(d3_light(pal[v]), fog);
+                ridge_lut[v] = rc;
+                ridge_lut16[v] = rgb32_to_565(rc);
                 ridge_have[v] = 1;
             }
             ridge = ridge_lut[v];
+            ridge16 = ridge_lut16[v];
         }
 
-        uint32_t *p = d3_at(o, x, top);
-
-        if (o->mono) {
-            r0 = LV_MIN(r0, top);
-            *p = ink;
+        if (is16) {
+            uint16_t *p = d3_at16(o, x, top);
+            if (o->mono) {
+                r0 = LV_MIN(r0, top);
+                *p = ink16;
+            } else {
+                d3_px(o, x, top, ridge, 1.0f - (topf - top));
+            }
+            for (int32_t y = r0; y < top; y++) {
+                *d3_at16(o, x, y) = ridge16;
+            }
+            int32_t y = top + 1;
+            int32_t ridge_end = LV_MIN(r1 + 1, bottom);
+            for (; y < ridge_end; y++) {
+                p += step;
+                *p = ridge16;
+            }
+            if (o->mono) {
+                for (; y < bottom; y++) {
+                    p += step;
+                    *p = paper16;
+                }
+            } else if (y < bottom) {
+                int32_t k = foot_px - y;
+                while (fill_n <= k) {
+                    int32_t  l = (fill_n + foot_frac) * per_px;
+                    uint32_t fc = d3_blend(d3_panel, d3_dim(pal[LV_CLAMP(0, l, 255)], fog * 3 / 4), D3_TINT);
+                    fill_lut[fill_n] = fc;
+                    fill_lut16[fill_n++] = rgb32_to_565(fc);
+                }
+                for (; y < bottom; y++, k--) {
+                    p += step;
+                    *p = fill_lut16[k > 0 ? k : 0];
+                }
+            }
         } else {
-            d3_px(o, x, top, ridge, 1.0f - (topf - top));
-        }
-        for (int32_t y = r0; y < top; y++) {     /* up to the column before (its top pixel antialiased) */
-            *d3_at(o, x, y) = ridge;
-        }
-        int32_t y = top + 1;
-        int32_t ridge_end = LV_MIN(r1 + 1, bottom);
+            uint32_t *p = d3_at(o, x, top);
 
-        for (; y < ridge_end; y++) {
-            p += step;
-            *p = ridge;
-        }
-        if (o->mono) {
-            for (; y < bottom; y++) {
-                p += step;
-                *p = paper;
+            if (o->mono) {
+                r0 = LV_MIN(r0, top);
+                *p = ink;
+            } else {
+                d3_px(o, x, top, ridge, 1.0f - (topf - top));
             }
-        } else if (y < bottom) {
-            int32_t k = foot_px - y;                /* px above the foot, down to 0 at it */
-
-            while (fill_n <= k) {                   /* the colour of the level at that height */
-                int32_t l = (fill_n + foot_frac) * per_px;
-
-                /* a little see-through: blended over the panel once here, not over each pixel under it */
-                fill_lut[fill_n++] = d3_blend(d3_panel, d3_dim(pal[LV_CLAMP(0, l, 255)], fog * 3 / 4), D3_TINT);
+            for (int32_t y = r0; y < top; y++) {     /* up to the column before (its top pixel antialiased) */
+                *d3_at(o, x, y) = ridge;
             }
-            for (; y < bottom; y++, k--) {
+            int32_t y = top + 1;
+            int32_t ridge_end = LV_MIN(r1 + 1, bottom);
+
+            for (; y < ridge_end; y++) {
                 p += step;
-                *p = fill_lut[k > 0 ? k : 0];
+                *p = ridge;
+            }
+            if (o->mono) {
+                for (; y < bottom; y++) {
+                    p += step;
+                    *p = paper;
+                }
+            } else if (y < bottom) {
+                int32_t k = foot_px - y;                /* px above the foot, down to 0 at it */
+
+                while (fill_n <= k) {                   /* the colour of the level at that height */
+                    int32_t l = (fill_n + foot_frac) * per_px;
+
+                    /* a little see-through: blended over the panel once here, not over each pixel under it */
+                    fill_lut[fill_n++] = d3_blend(d3_panel, d3_dim(pal[LV_CLAMP(0, l, 255)], fog * 3 / 4), D3_TINT);
+                }
+                for (; y < bottom; y++, k--) {
+                    p += step;
+                    *p = fill_lut[k > 0 ? k : 0];
+                }
             }
         }
         horizon[x] = LV_MIN(r0, top);
@@ -1235,21 +1319,89 @@ static const uint8_t *d3_levels_of(const wf_row_t *row, int32_t center, uint32_t
 static void d3_background(const d3_target_t *o, const d3_scene_t *sc, uint32_t bg, int32_t tilt,
                           const int32_t *ref_x, int n_refs) {
     size_t n = (size_t) WIDTH * o->h;
-    bool   same = d3_bg && d3_bg_of.h == o->h && d3_bg_of.stride == o->stride && d3_bg_of.hv == (int32_t) sc->hv &&
-                  d3_bg_of.cx == (int32_t) sc->cx && d3_bg_of.tilt == tilt && d3_bg_of.panel == bg &&
-                  d3_bg_of.portrait == o->portrait && d3_bg_of.mono == o->mono &&
+    bool   is16 = o->buf16 != NULL;
+    bool   have_bg = is16 ? (d3_bg16 != NULL) : (d3_bg != NULL);
+    bool   same = have_bg && d3_bg_of.is16 == is16 && d3_bg_of.h == o->h && d3_bg_of.stride == o->stride &&
+                  d3_bg_of.hv == (int32_t) sc->hv && d3_bg_of.cx == (int32_t) sc->cx && d3_bg_of.tilt == tilt &&
+                  d3_bg_of.panel == bg && d3_bg_of.portrait == o->portrait && d3_bg_of.mono == o->mono &&
                   d3_bg_of.n_refs == n_refs && !memcmp(d3_bg_of.ref_x, ref_x, n_refs * sizeof(int32_t));
+
+    if (is16) {
+        if (!d3_bg16) {
+            d3_bg16 = malloc(sizeof(uint16_t) * WIDTH * MAX_HEIGHT);
+        }
+        uint16_t  bg16 = rgb32_to_565(bg);
+        uint16_t *bgbuf = d3_bg16 ? d3_bg16 + (o->buf16 - (uint16_t *) d3_drawn_base) : NULL;
+
+        if (!same && d3_bg16) {
+            d3_target_t b = *o;
+
+            b.buf = NULL;
+            b.buf16 = bgbuf;
+            size_t total = (size_t) WIDTH * MAX_HEIGHT;
+            size_t i = 0;
+#ifdef __ARM_NEON
+            uint16x8_t vbg = vdupq_n_u16(bg16);
+            for (; i + 8 <= total; i += 8) vst1q_u16(d3_bg16 + i, vbg);
+#endif
+            for (; i < total; i++) d3_bg16[i] = bg16;
+            d3_grid(&b, sc, ref_x, n_refs);
+            d3_bg_of.h = o->h;
+            d3_bg_of.stride = o->stride;
+            d3_bg_of.hv = sc->hv;
+            d3_bg_of.cx = sc->cx;
+            d3_bg_of.tilt = tilt;
+            d3_bg_of.panel = bg;
+            d3_bg_of.portrait = o->portrait;
+            d3_bg_of.mono = o->mono;
+            d3_bg_of.is16 = true;
+            d3_bg_of.n_refs = n_refs;
+            memcpy(d3_bg_of.ref_x, ref_x, n_refs * sizeof(int32_t));
+        }
+        if (d3_bg16 && same && d3_drawn_buf == o->buf16) {
+            for (int32_t x = 0; x < WIDTH; x++) {
+                int32_t lo = d3_dirty_lo[x], hi = LV_MIN(d3_dirty_hi[x], o->h - 1);
+
+                if (lo > hi) continue;
+                if (o->portrait) {
+                    size_t at = (size_t)(WIDTH - 1 - x) * o->stride + lo;
+                    memcpy(o->buf16 + at, bgbuf + at, (size_t)(hi - lo + 1) * sizeof(uint16_t));
+                } else {
+                    for (int32_t y = lo; y <= hi; y++) o->buf16[y * WIDTH + x] = bgbuf[y * WIDTH + x];
+                }
+            }
+        } else if (d3_bg16 && (!o->portrait || o->stride == o->h)) {
+            memcpy(o->buf16, bgbuf, n * sizeof(uint16_t));
+        } else if (d3_bg16) {
+            for (int32_t x = 0; x < WIDTH; x++) {
+                size_t at = (size_t) x * o->stride;
+                memcpy(o->buf16 + at, bgbuf + at, (size_t) o->h * sizeof(uint16_t));
+            }
+        } else {
+            for (int32_t x = 0; x < WIDTH; x++) {
+                for (int32_t y = 0; y < o->h; y++) *d3_at16(o, x, y) = bg16;
+            }
+            d3_grid(o, sc, ref_x, n_refs);
+        }
+        for (int32_t x = 0; x < WIDTH; x++) {
+            d3_dirty_lo[x] = INT16_MAX;
+            d3_dirty_hi[x] = -1;
+        }
+        d3_drawn_buf = d3_bg16 ? o->buf16 : NULL;
+        return;
+    }
 
     if (!d3_bg) {
         d3_bg = malloc(sizeof(uint32_t) * WIDTH * MAX_HEIGHT);
     }
     /* The background at the same place in its buffer as the picture in its own (under the close-up's strip) */
-    uint32_t *bgbuf = d3_bg ? d3_bg + (o->buf - d3_drawn_base) : NULL;
+    uint32_t *bgbuf = d3_bg ? d3_bg + (o->buf - (uint32_t *) d3_drawn_base) : NULL;
 
     if (!same && d3_bg) {
         d3_target_t b = *o;
 
         b.buf = bgbuf;
+        b.buf16 = NULL;
         for (size_t i = 0; i < (size_t) WIDTH * MAX_HEIGHT; i++) {
             d3_bg[i] = bg;
         }
@@ -1262,6 +1414,7 @@ static void d3_background(const d3_target_t *o, const d3_scene_t *sc, uint32_t b
         d3_bg_of.panel = bg;
         d3_bg_of.portrait = o->portrait;
         d3_bg_of.mono = o->mono;
+        d3_bg_of.is16 = false;
         d3_bg_of.n_refs = n_refs;
         memcpy(d3_bg_of.ref_x, ref_x, n_refs * sizeof(int32_t));
     }
@@ -1307,18 +1460,19 @@ static void d3_background(const d3_target_t *o, const d3_scene_t *sc, uint32_t b
 }
 
 
-/* One picture of pic's view into buf, under the close-up's strip (pic->strip px; the GUI thread paints the strip,
- * closeup_paint()). The GUI thread's, or the 3D thread's while the GUI thread waits for nothing of it (d3_job): what
- * it keeps from one picture to the next (the background, the levels, the peaks, what was drawn) is of the thread
- * that draws */
+/* One picture of pic's view into buf (or native RGB565 buf16), under the close-up's strip (pic->strip px; the GUI
+ * thread paints the strip, closeup_paint()). The GUI thread's, or the 3D thread's while the GUI thread waits for
+ * nothing of it (d3_job): what it keeps from one picture to the next (the background, the levels, the peaks, what was
+ * drawn) is of the thread that draws */
 __attribute__((noinline))
-static void d3_draw(uint32_t *buf, bool portrait, d3_pic_t *pic, const int32_t *ref_x, int n_refs) {
+static void d3_draw(uint32_t *buf, uint16_t *buf16, bool portrait, d3_pic_t *pic, const int32_t *ref_x, int n_refs) {
     /* Under the strip, if any: the 3D's own height, from its first pixel */
-    d3_target_t     o = {buf + (portrait ? pic->strip : pic->strip * WIDTH), portrait, height - pic->strip,
-                         theme_shape.mono, height};
+    size_t          strip_off = portrait ? (size_t) pic->strip : (size_t) pic->strip * WIDTH;
+    d3_target_t     o = {buf ? buf + strip_off : NULL, buf16 ? buf16 + strip_off : NULL, portrait,
+                         height - pic->strip, theme_shape.mono, height};
     int32_t         h = o.h;
 
-    d3_drawn_base = buf;
+    d3_drawn_base = buf16 ? (void *) buf16 : (void *) buf;
     uint32_t        span = pic->span;
     uint32_t        accent;
     const uint32_t *pal = d3_palette(&accent);
@@ -1411,6 +1565,7 @@ static void d3_draw(uint32_t *buf, bool portrait, d3_pic_t *pic, const int32_t *
 
     if (!o.mono) {
         uint32_t ga = (uint32_t)(D3_GLOW_OP * 255.0f);
+        uint16_t lc16 = rgb32_to_565(lc);
 
         for (int32_t x = 0; x < WIDTH; x++) {
             if (isnan(front[x])) {
@@ -1421,10 +1576,16 @@ static void d3_draw(uint32_t *buf, bool portrait, d3_pic_t *pic, const int32_t *
             int32_t y0 = LV_MAX(0, (int32_t) LV_MIN(ya, front[x]) - D3_GLOW_PX);
             int32_t y1 = LV_MIN(o.h - 1, (int32_t) LV_MAX(ya, front[x]) + 2 + D3_GLOW_PX);   /* the 3D's own */
 
-            for (int32_t y = y0; y <= y1; y++) {
-                uint32_t *p = d3_at(&o, x, y);
-
-                *p = d3_blend(*p, lc, ga);
+            if (o.buf16) {
+                for (int32_t y = y0; y <= y1; y++) {
+                    uint16_t *p = d3_at16(&o, x, y);
+                    *p = d3_blend16(*p, lc16, ga);
+                }
+            } else {
+                for (int32_t y = y0; y <= y1; y++) {
+                    uint32_t *p = d3_at(&o, x, y);
+                    *p = d3_blend(*p, lc, ga);
+                }
             }
             if (y0 <= y1) {
                 d3_dirty(x, y0, y1);
@@ -1506,13 +1667,18 @@ static uint32_t *d3_columns_get(void) {
 }
 
 __attribute__((noinline))   /* measurable on its own */
-static void d3_render(uint32_t *buf, bool portrait, d3_pic_t *pic, const int32_t *ref_x, int n_refs) {
+static void d3_render(uint32_t *buf, uint16_t *buf16, bool portrait, d3_pic_t *pic, const int32_t *ref_x, int n_refs) {
+    if (buf16) {
+        d3_draw(NULL, buf16, portrait, pic, ref_x, n_refs);
+        closeup_paint16(buf16, portrait, height, pic->strip, pic->fresh);
+        return;
+    }
     if (portrait || !d3_columns_get()) {    /* (no memory for them: drawn in rows) */
-        d3_draw(buf, portrait, pic, ref_x, n_refs);
+        d3_draw(buf, NULL, portrait, pic, ref_x, n_refs);
         closeup_paint(buf, portrait, height, pic->strip, pic->fresh);
         return;
     }
-    d3_draw(d3_columns, true, pic, ref_x, n_refs);
+    d3_draw(d3_columns, NULL, true, pic, ref_x, n_refs);
     closeup_paint(d3_columns, true, height, pic->strip, pic->fresh);
     d3_transpose(buf, d3_columns, height);
 }
@@ -1572,7 +1738,8 @@ static void d3_redraw(void);
 static pthread_mutex_t d3_mx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t  d3_cv = PTHREAD_COND_INITIALIZER;
 static struct {
-    uint32_t *buf;                  /* portrait columns */
+    uint32_t *buf;                  /* portrait columns (32-bit fallback) */
+    uint16_t *buf16;                /* portrait columns (native RGB565) */
     d3_pic_t  pic;
     int32_t   ref_x[MAX_D3_REFS], n;
     uint32_t  seq, drawn;           /* the newest job's number, and the newest drawn */
@@ -1603,12 +1770,13 @@ static void *d3_thread_fn(void *arg) {
         }
         seq = d3_job.seq;
         uint32_t *buf = d3_job.buf;
+        uint16_t *buf16 = d3_job.buf16;
         d3_pic_t  pic = d3_job.pic;
         int32_t   ref_x[MAX_D3_REFS], n = d3_job.n;
 
         memcpy(ref_x, d3_job.ref_x, sizeof(ref_x));
         pthread_mutex_unlock(&d3_mx);
-        d3_draw(buf, true, &pic, ref_x, n);
+        d3_draw(buf, buf16, true, &pic, ref_x, n);
         pthread_mutex_lock(&d3_mx);
         d3_job.pic = pic;
         d3_job.drawn = seq;
@@ -1638,12 +1806,18 @@ static void d3_job_show(void) {
     d3_pic_t pic = d3_job.pic;
     pthread_mutex_unlock(&d3_mx);
     /* The close-up's strip over the 3D, here on the GUI thread: the 3D thread leaves those pixels alone */
-    closeup_paint(direct ? wfp : d3_columns, true, height, pic.strip, pic.fresh);
-    if (direct) {
+    if (direct && wfp16) {
+        closeup_paint16(wfp16, true, height, pic.strip, pic.fresh);
+#if USE_DRM
+        drm_wf_present_ring16(wfp16, d3_job_y, height, wfp_head);
+#endif
+    } else if (direct) {
+        closeup_paint(wfp, true, height, pic.strip, pic.fresh);
 #if USE_DRM
         drm_wf_present_ring(wfp, d3_job_y, height, wfp_head);
 #endif
     } else {
+        closeup_paint(d3_columns, true, height, pic.strip, pic.fresh);
         d3_transpose((uint32_t *) frame->data, d3_columns, height);
         lv_obj_invalidate(img);
     }
@@ -1677,10 +1851,10 @@ static void d3_wait(void) {
     d3_again = false;
 }
 
-/* A picture of pic's view asked of the thread, into the columns buf; false: none (no thread, no columns): drawn
- * by the caller then */
-static bool d3_job_start(uint32_t *buf, const d3_pic_t *pic, const int32_t *ref_x, int n, int32_t y) {
-    if (d3_thread_failed || !buf) {
+/* A picture of pic's view asked of the thread, into the columns buf (or buf16); false: none (no thread, no columns):
+ * drawn by the caller then */
+static bool d3_job_start(uint32_t *buf, uint16_t *buf16, const d3_pic_t *pic, const int32_t *ref_x, int n, int32_t y) {
+    if (d3_thread_failed || (!buf && !buf16)) {
         return false;
     }
     if (!d3_thread_on) {
@@ -1696,6 +1870,7 @@ static bool d3_job_start(uint32_t *buf, const d3_pic_t *pic, const int32_t *ref_
     }
     pthread_mutex_lock(&d3_mx);
     d3_job.buf = buf;
+    d3_job.buf16 = buf16;
     d3_job.pic = *pic;
     d3_job.n = n;
     memcpy(d3_job.ref_x, ref_x, sizeof(d3_job.ref_x));
@@ -1814,14 +1989,21 @@ static void d3_redraw(void) {
     if (direct) {
         wfp_head = 0;
     }
-    if (!d3_job_start(direct ? wfp : d3_columns_get(), &pic, ref_x, n, a.y1)) {
-        if (direct) {
-            d3_render(wfp, true, &pic, ref_x, n);
+    uint16_t *jbuf16 = (direct && wfp16) ? wfp16 : NULL;
+    uint32_t *jbuf32 = jbuf16 ? NULL : (direct ? wfp : d3_columns_get());
+    if (!d3_job_start(jbuf32, jbuf16, &pic, ref_x, n, a.y1)) {
+        if (direct && wfp16) {
+            d3_render(NULL, wfp16, true, &pic, ref_x, n);
+#if USE_DRM
+            drm_wf_present_ring16(wfp16, a.y1, height, wfp_head);
+#endif
+        } else if (direct) {
+            d3_render(wfp, NULL, true, &pic, ref_x, n);
 #if USE_DRM
             drm_wf_present_ring(wfp, a.y1, height, wfp_head);
 #endif
         } else {
-            d3_render((uint32_t *) frame->data, false, &pic, ref_x, n);
+            d3_render((uint32_t *) frame->data, NULL, false, &pic, ref_x, n);
             lv_obj_invalidate(img);
         }
         d3_drawn_phase = pic.phase;
@@ -2556,13 +2738,15 @@ void waterfall_set_height(lv_coord_t h) {
     direct = drm_planes();
 #endif
     if (direct) {
-        wfp = calloc(WIDTH * MAX_HEIGHT, sizeof(uint32_t));
 #if USE_DRM
         if (drm_primary_is_rgb565()) {
             wfp16 = calloc(WIDTH * MAX_HEIGHT, sizeof(uint16_t));
             wf_palette16_sync();
         }
 #endif
+        if (!wfp16) {
+            wfp = calloc(WIDTH * MAX_HEIGHT, sizeof(uint32_t));
+        }
         lv_timer_create(do_scroll_timer, 16, NULL);
     } else {
         frame = lv_img_buf_alloc(WIDTH, height, LV_IMG_CF_TRUE_COLOR);

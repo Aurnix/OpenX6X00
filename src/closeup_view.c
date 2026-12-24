@@ -218,6 +218,10 @@ static void paint_marks(int32_t y0, int32_t y1, int32_t pb_half, uint32_t span) 
     }
 }
 
+static inline uint16_t cu_rgb32_to_565(uint32_t c) {
+    return (uint16_t)(((c >> 8) & 0xF800u) | ((c >> 5) & 0x07E0u) | ((c >> 3) & 0x001Fu));
+}
+
 static void copy_out(uint32_t *buf, bool portrait, int32_t stride, int32_t h, int32_t y0, int32_t y1) {
     if (!portrait) {
         memcpy(buf + y0 * WIDTH, img + y0 * WIDTH, (size_t)(y1 - y0) * WIDTH * sizeof(uint32_t));
@@ -230,7 +234,24 @@ static void copy_out(uint32_t *buf, bool portrait, int32_t stride, int32_t h, in
     }
 }
 
-void closeup_paint(uint32_t *buf, bool portrait, int32_t stride, int32_t strip_h, bool fresh) {
+static void copy_out16(uint16_t *buf, bool portrait, int32_t stride, int32_t h, int32_t y0, int32_t y1) {
+    if (!portrait) {
+        for (int32_t y = y0; y < y1 && y < h; y++) {
+            const uint32_t *src = img + (size_t)y * WIDTH;
+            uint16_t       *dst = buf + (size_t)y * WIDTH;
+            for (int32_t x = 0; x < WIDTH; x++) dst[x] = cu_rgb32_to_565(src[x]);
+        }
+        return;
+    }
+    for (int32_t x = 0; x < WIDTH; x++) {
+        uint16_t *col = buf + (size_t)(WIDTH - 1 - x) * stride;
+
+        for (int32_t y = y0; y < y1 && y < h; y++) col[y] = cu_rgb32_to_565(img[y * WIDTH + x]);
+    }
+}
+
+static void closeup_paint_impl(uint32_t *buf32, uint16_t *buf16, bool portrait, int32_t stride, int32_t strip_h,
+                               bool fresh) {
     if (!strip_h) {
         if (span_label) lv_obj_add_flag(span_label, LV_OBJ_FLAG_HIDDEN);
         off_label_update(0);
@@ -293,7 +314,10 @@ void closeup_paint(uint32_t *buf, bool portrait, int32_t stride, int32_t strip_h
     img_span = span;
     img_center = center;
     img_written = n_written;
-    copy_out(buf, portrait, stride, strip_h, 0, strip_h);
+    if (buf16)
+        copy_out16(buf16, portrait, stride, strip_h, 0, strip_h);
+    else if (buf32)
+        copy_out(buf32, portrait, stride, strip_h, 0, strip_h);
 
     if (span_label) {
         char s[16];
@@ -303,4 +327,12 @@ void closeup_paint(uint32_t *buf, bool portrait, int32_t stride, int32_t strip_h
         lv_obj_set_pos(span_label, 6, strip_h - 18);    /* at the bottom: the band names come over the top */
         lv_obj_clear_flag(span_label, LV_OBJ_FLAG_HIDDEN);
     }
+}
+
+void closeup_paint(uint32_t *buf, bool portrait, int32_t stride, int32_t strip_h, bool fresh) {
+    closeup_paint_impl(buf, NULL, portrait, stride, strip_h, fresh);
+}
+
+void closeup_paint16(uint16_t *buf, bool portrait, int32_t stride, int32_t strip_h, bool fresh) {
+    closeup_paint_impl(NULL, buf, portrait, stride, strip_h, fresh);
 }

@@ -33,3 +33,4 @@ void lcd_panel_levels(float *min, float *max);
 /* spectrum_view.c: its strip of points columns h high (column x at (points - 1 - x) * h) squeezed into
  * the first w, the rest bg; nothing when w is the full width (every theme but Amber Trey in CW) */
 void lcd_panel_squeeze(uint32_t *strip, int h, int points, int w, uint32_t bg);
+void lcd_panel_squeeze16(uint16_t *strip, int h, int points, int w, uint16_t bg);

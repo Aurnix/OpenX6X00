@@ -743,6 +743,9 @@ void drm_wf_present_ring16(const uint16_t *src, int32_t x, int32_t w, int32_t he
     if (!planes || !primary_rgb565 || portrait_mode || x < 0 || w <= 0 || x + w > PANEL_W) {
         return;
     }
+    if (wf_pan_active && x < wf_pan_x + wf_pan_w && x + w > wf_pan_x) {
+        wf_pan_disable = true;
+    }
     for (i = 0; i < nstrips && strips[i].x != x; i++) {}
     if (i == nstrips) {
         if (nstrips == MAX_STRIPS) {

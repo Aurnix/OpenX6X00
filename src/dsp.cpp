@@ -13,6 +13,7 @@
 
 #include "dsp.h"
 #include "dsp_math.h"
+#include "board.h"
 #include "cat.h"
 
 #include "cfg/settings_manager.h"
@@ -23,11 +24,15 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <vector>
 #ifdef __ARM_NEON
 #include <arm_neon.h>
+#endif
+#ifdef HAVE_FFTW3F
+#include <fftw3.h>
 #endif
 
 #include "dialog_msg_voice.h"
@@ -73,7 +78,11 @@ class Panorama {
     windowcf           hist;
     std::vector<float> win;
     cfloat            *t, *f;
+#ifdef HAVE_FFTW3F
+    fftwf_plan         plan;
+#else
     fftplan            plan;
+#endif
     std::vector<float> acc;
     std::vector<float> sp_acc;
     size_t             filled   = 0;
@@ -92,7 +101,14 @@ class Panorama {
         else memset(pf, 0, n * sizeof(cfloat));
         t    = (cfloat *)pt;
         f    = (cfloat *)pf;
+#ifdef HAVE_FFTW3F
+        plan = fftwf_plan_dft_1d((int)n, reinterpret_cast<fftwf_complex *>(t),
+                                 reinterpret_cast<fftwf_complex *>(f), FFTW_FORWARD, FFTW_MEASURE);
+        memset(t, 0, n * sizeof(cfloat));
+        memset(f, 0, n * sizeof(cfloat));
+#else
         plan = fft_create_plan(n, t, f, LIQUID_FFT_FORWARD, 0);
+#endif
         dsp_window_bh4(win.data(), n);
     }
 
@@ -141,7 +157,11 @@ class Panorama {
         for (; i < nfft; i++)
             t[i] = r[i] * win[i];
 
+#ifdef HAVE_FFTW3F
+        fftwf_execute(plan);
+#else
         fft_execute(plan);
+#endif
 
         i = 0;
 #ifdef __ARM_NEON
@@ -330,7 +350,13 @@ class Closeup {
         float k = 10.0f * log10f(4.0f * dec) + CLOSEUP_CAL_DB + LEVEL_DB + lift;
 
         pan.take(lin);
-        for (size_t i = 0; i < CLOSEUP_BINS; i++)
+        size_t i = 0;
+#ifdef __ARM_NEON
+        float32x4_t vk = vdupq_n_f32(k);
+        for (; i + 4 <= CLOSEUP_BINS; i += 4)
+            vst1q_f32(db + i, vaddq_f32(dsp_pow_to_db_neon4(vld1q_f32(lin + i)), vk));
+#endif
+        for (; i < CLOSEUP_BINS; i++)
             db[i] = dsp_pow_to_db(lin[i]) + k;
         return db;
     }
@@ -416,42 +442,43 @@ static bool spectrum_on() {
 
 /* * Panorama * */
 
-static void feed(cfloat *x, uint16_t n, firdecim_crcf decim, Panorama *sp, Panorama *wf) {
-    size_t i = 0;
+static void feed(cfloat *x, uint16_t n, firdecim_crcf decim, Panorama *sp, Panorama *wf, uint16_t iq_off = 0) {
+    cfloat *dst = iq + iq_off;
+    size_t  i   = 0;
 #ifdef __ARM_NEON
     /* Swap Q, I -> I, Q: 2 complex floats per instruction via vrev64q_f32 */
     const float *xp  = reinterpret_cast<const float *>(x);
-    float       *iqp = reinterpret_cast<float *>(iq);
+    float       *iqp = reinterpret_cast<float *>(dst);
     for (; i + 2 <= n; i += 2) {
         vst1q_f32(iqp + 2 * i, vrev64q_f32(vld1q_f32(xp + 2 * i)));
     }
 #endif
     for (; i < n; i++)
-        iq[i] = cfloat(x[i].imag(), x[i].real());   /* the base sends Q, I */
+        dst[i] = cfloat(x[i].imag(), x[i].real());   /* the base sends Q, I */
 
     if (!base_dc_block)
-        iirfilt_cccf_execute_block(dc_block, iq, n, iq);
+        iirfilt_cccf_execute_block(dc_block, dst, n, dst);
 
     bool sp_on = spectrum_on();
     if (wf) {
         /* When not decimating on the R16, reuse the waterfall's 1024-pt power-of-2 FFT
          * for the spectrum too, eliminating a redundant 800-pt non-power-of-2 FFT per packet. */
         bool share_fft = sp_on && !decim;
-        wf->push(iq, n, share_fft);
+        wf->push(dst, n, share_fft);
         if (sp_on && !share_fft) {
             size_t m = n / zoom;
 
-            firdecim_crcf_execute_block(decim, iq, m, iq_dec);
+            firdecim_crcf_execute_block(decim, dst, m, iq_dec);
             sp->push(iq_dec, m);
         }
     } else if (sp_on) {
         if (decim) {
             size_t m = n / zoom;
 
-            firdecim_crcf_execute_block(decim, iq, m, iq_dec);
+            firdecim_crcf_execute_block(decim, dst, m, iq_dec);
             sp->push(iq_dec, m);
         } else {
-            sp->push(iq, n);
+            sp->push(dst, n);
         }
     }
 }
@@ -526,8 +553,21 @@ static void spectrum_frame(Panorama *sp, Panorama *wf, bool shared_fft, uint64_t
 
     /* Quick to rise, slow to fall: a carrier shows at once, the noise trace stays calm
      * and a weak steady carrier stands out of it */
-    for (size_t i = 0; i < SPECTRUM_NFFT; i++) {
-        float v = dsp_pow_to_db(sp_psd[i]) + LEVEL_DB + zoom_db;
+    float  bias = LEVEL_DB + zoom_db;
+    size_t i    = 0;
+#ifdef __ARM_NEON
+    float32x4_t vbias = vdupq_n_f32(bias);
+    float32x4_t vup   = vdupq_n_f32(0.6f);
+    float32x4_t vdn   = vdupq_n_f32(0.2f);
+    for (; i + 4 <= SPECTRUM_NFFT; i += 4) {
+        float32x4_t v = vaddq_f32(dsp_pow_to_db_neon4(vld1q_f32(sp_psd + i)), vbias);
+        float32x4_t s = vld1q_f32(sp_shown + i);
+        float32x4_t k = vbslq_f32(vcgtq_f32(v, s), vup, vdn);
+        vst1q_f32(sp_shown + i, vmlaq_f32(s, vsubq_f32(v, s), k));
+    }
+#endif
+    for (; i < SPECTRUM_NFFT; i++) {
+        float v = dsp_pow_to_db(sp_psd[i]) + bias;
 
         sp_shown[i] += (v - sp_shown[i]) * (v > sp_shown[i] ? 0.6f : 0.2f);
     }
@@ -541,8 +581,15 @@ static bool waterfall_frame(Panorama *wf, uint64_t now) {
         return false;
 
     wf->take(wf_lin);
-    for (size_t i = 0; i < WATERFALL_NFFT; i++)
-        wf_db[i] = dsp_pow_to_db(wf_lin[i]) + LEVEL_DB + zoom_db;
+    float  bias = LEVEL_DB + zoom_db;
+    size_t i    = 0;
+#ifdef __ARM_NEON
+    float32x4_t vbias = vdupq_n_f32(bias);
+    for (; i + 4 <= WATERFALL_NFFT; i += 4)
+        vst1q_f32(wf_db + i, vaddq_f32(dsp_pow_to_db_neon4(vld1q_f32(wf_lin + i)), vbias));
+#endif
+    for (; i < WATERFALL_NFFT; i++)
+        wf_db[i] = dsp_pow_to_db(wf_lin[i]) + bias;
     wf_time = now;
     return true;
 }
@@ -643,14 +690,14 @@ void dsp_samples(cfloat *buf_samples, uint16_t size, bool tx, uint32_t base_freq
         uint16_t h2 = size - h1;
 
         pthread_mutex_lock(&mux);
-        feed(buf_samples, h1, NULL, sp, wf);
+        feed(buf_samples, h1, NULL, sp, wf, 0);
         pthread_mutex_unlock(&mux);
         if (waterfall_frame(wf, now)) {
             frame_out(now, tx, base_freq);
         }
 
         pthread_mutex_lock(&mux);
-        feed(buf_samples + h1, h2, NULL, sp, wf);
+        feed(buf_samples + h1, h2, NULL, sp, wf, h1);
         if (spectrum_on())
             spectrum_frame(sp, wf, true, now, tx, base_freq, fft_dec);
         pthread_mutex_unlock(&mux);
@@ -865,11 +912,22 @@ void dsp_init() {
     base_decim = (caps & HW_CAP_ZOOM) != 0;
     base_dc_block = base_ver.rev >= 8;
 
+#ifdef HAVE_FFTW3F
+    const char *wisdom_path = BOARD_DATA "/fftw_wisdom";
+    bool        have_wisdom = fftwf_import_wisdom_from_filename(wisdom_path) != 0;
+#endif
     sp_rx = new Panorama(SPECTRUM_NFFT);
     sp_tx = new Panorama(SPECTRUM_NFFT);
     wf_rx = new Panorama(WATERFALL_NFFT);
     wf_tx = new Panorama(WATERFALL_NFFT);
     closeup = new Closeup();
+#ifdef HAVE_FFTW3F
+    if (!have_wisdom) {
+        const char *tmp_path = BOARD_DATA "/fftw_wisdom.tmp";
+        if (fftwf_export_wisdom_to_filename(tmp_path) != 0)
+            rename(tmp_path, wisdom_path);
+    }
+#endif
     psd_sp_rx = new PsdFrames(RADIO_SAMPLES);
     psd_sp_tx = new PsdFrames(RADIO_SAMPLES);
     psd_wf_rx = new PsdFrames(RADIO_SAMPLES);

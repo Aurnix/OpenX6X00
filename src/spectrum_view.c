@@ -92,6 +92,7 @@ static bool             vfo_line_on = true;
  * row 799 - x, landscape y (from the top) its column y */
 static bool             direct;
 static uint32_t        *strip;
+static uint16_t        *strip16;
 static int32_t          strip_h;
 static int32_t          drawn_markers[16];
 
@@ -518,7 +519,21 @@ void spectrum_draw_cb(lv_event_t *e) {
     }
 }
 
-/* ---- Direct mode: the trace drawn into strip, antialiased ---- */
+/* ---- Direct mode: the trace drawn into strip (or native RGB565 strip16), antialiased ---- */
+
+static inline uint16_t sp_rgb32_to_565(uint32_t c) {
+    return (uint16_t)(((c >> 8) & 0xF800u) | ((c >> 5) & 0x07E0u) | ((c >> 3) & 0x001Fu));
+}
+
+static inline uint16_t blend_rgb565(uint16_t dst, uint16_t src, uint8_t a) {
+    uint32_t a5 = (a + 4u) >> 3;
+    if (a5 >= 32u) return src;
+    if (a5 == 0u) return dst;
+    uint32_t d = (dst | ((uint32_t)dst << 16)) & 0x07E0F81Fu;
+    uint32_t s = (src | ((uint32_t)src << 16)) & 0x07E0F81Fu;
+    uint32_t r = ((d * (32u - a5) + s * a5 + 0x02008010u) >> 5) & 0x07E0F81Fu;
+    return (uint16_t)(r | (r >> 16));
+}
 
 static inline uint32_t blend_xrgb(uint32_t dst, uint32_t src, uint8_t a) {
     uint32_t rb = ((dst & 0x00FF00FFu) * (255u - a) + (src & 0x00FF00FFu) * a + 0x00800080u);
@@ -531,9 +546,14 @@ static void plot(int x, int y, float c, uint32_t color) {
     if (x < 0 || x >= POINTS || y < 0 || y >= strip_h || c <= 0.0f) {
         return;
     }
-    uint32_t *p = &strip[(POINTS - 1 - x) * strip_h + y];
-
-    *p = blend_xrgb(*p, color, c >= 1.0f ? 255 : (uint8_t)(c * 255.0f + 0.5f));
+    uint8_t a = c >= 1.0f ? 255 : (uint8_t)(c * 255.0f + 0.5f);
+    if (strip16) {
+        uint16_t *p = &strip16[(POINTS - 1 - x) * strip_h + y];
+        *p = blend_rgb565(*p, sp_rgb32_to_565(color), a);
+    } else {
+        uint32_t *p = &strip[(POINTS - 1 - x) * strip_h + y];
+        *p = blend_xrgb(*p, color, a);
+    }
 }
 
 /* Antialiased line, Wu's algorithm (upstream spectrum_wu_line, landscape) */
@@ -634,23 +654,62 @@ static void markers_check(void) {
 }
 
 /* Filled: a column under each point, flat, fading to the panel, or by level (a copy of the level colours) */
+static uint16_t level_tab16[LEVEL_ROWS_MAX];
+
 static void fill_columns(float min, float max, lv_coord_t shift) {
     lv_color_t fc = fill_color(), pc = TC(panel);
     uint32_t   flat = fc.full | 0xff000000u;
+    uint16_t   flat16 = sp_rgb32_to_565(flat);
+    uint16_t   pc16 = sp_rgb32_to_565(pc.full);
     bool       lvl = fill_level() && strip_h <= LEVEL_ROWS_MAX, grad = !lvl && fill_grad();
     int32_t    h = strip_h;
 
-    if (lvl) level_colors(level_tab, h, min, max);
+    if (lvl) {
+        level_colors(level_tab, h, min, max);
+        if (strip16) {
+            for (int32_t y = 0; y < h; y++) level_tab16[y] = sp_rgb32_to_565(level_tab[y]);
+        }
+    }
     for (int i = 0; i < POINTS; i++) {
         int x = i + shift;
 
         if (x < 0 || x >= POINTS) {
             continue;
         }
-        int       top = (1.0f - (trace_db[i] - min) / (max - min)) * h;
-        uint32_t *col = &strip[(POINTS - 1 - x) * h];
-
+        int top = (1.0f - (trace_db[i] - min) / (max - min)) * h;
         top = LV_MAX(top, 0);
+
+        if (strip16) {
+            uint16_t *col = &strip16[(POINTS - 1 - x) * h];
+            if (lvl) {
+                if (top < h) memcpy(&col[top], &level_tab16[top], (size_t)(h - top) * sizeof(uint16_t));
+                continue;
+            }
+            if (grad) {
+                int32_t span = h - top;
+                if (span > 0) {
+                    uint32_t inv = (255u << 16) / (uint32_t)span;
+                    for (int y = top; y < h; y++) {
+                        uint8_t mix = (uint8_t)(((uint32_t)(h - y) * inv) >> 16);
+                        col[y] = blend_rgb565(pc16, flat16, mix);
+                    }
+                }
+            } else {
+                int y = top;
+#ifdef __ARM_NEON
+                uint16x8_t vflat = vdupq_n_u16(flat16);
+                for (; y + 8 <= h; y += 8) {
+                    vst1q_u16(&col[y], vflat);
+                }
+#endif
+                for (; y < h; y++) {
+                    col[y] = flat16;
+                }
+            }
+            continue;
+        }
+
+        uint32_t *col = &strip[(POINTS - 1 - x) * h];
         if (lvl) {
             if (top < h) memcpy(&col[top], &level_tab[top], (h - top) * sizeof(uint32_t));
             continue;
@@ -690,25 +749,49 @@ static void direct_render(void) {
     }
     if (h != strip_h) {
         free(strip);
-        strip = malloc(POINTS * h * sizeof(uint32_t));
-        strip_h = strip ? h : 0;
-        if (!strip) {
+        free(strip16);
+        strip = NULL;
+        strip16 = NULL;
+#if USE_DRM
+        if (drm_primary_is_rgb565()) {
+            strip16 = malloc((size_t)POINTS * h * sizeof(uint16_t));
+            strip_h = strip16 ? h : 0;
+        } else
+#endif
+        {
+            strip = malloc((size_t)POINTS * h * sizeof(uint32_t));
+            strip_h = strip ? h : 0;
+        }
+        if (!strip_h) {
             return;
         }
     }
     uint32_t bg = TC(panel).full | 0xff000000u;
+    uint16_t bg16 = sp_rgb32_to_565(bg);
     uint32_t line = trace_color().full | 0xff000000u;
 
     int32_t total = POINTS * h;
     int32_t i = 0;
+    if (strip16) {
 #ifdef __ARM_NEON
-    uint32x4_t vbg = vdupq_n_u32(bg);
-    for (; i + 4 <= total; i += 4) {
-        vst1q_u32(strip + i, vbg);
-    }
+        uint16x8_t vbg = vdupq_n_u16(bg16);
+        for (; i + 8 <= total; i += 8) {
+            vst1q_u16(strip16 + i, vbg);
+        }
 #endif
-    for (; i < total; i++) {
-        strip[i] = bg;
+        for (; i < total; i++) {
+            strip16[i] = bg16;
+        }
+    } else {
+#ifdef __ARM_NEON
+        uint32x4_t vbg = vdupq_n_u32(bg);
+        for (; i + 4 <= total; i += 4) {
+            vst1q_u32(strip + i, vbg);
+        }
+#endif
+        for (; i < total; i++) {
+            strip[i] = bg;
+        }
     }
     levels(&min, &max);
     if (max <= min) {
@@ -732,11 +815,17 @@ static void direct_render(void) {
         polyline(kept_db, from, to, min, max, 0, theme_shape.mono ? line : kept_color(trace_color(), TC(panel)).full,
                  true);
     }
-    lcd_panel_squeeze(strip, h, POINTS, lv_obj_get_width(obj), bg);   /* Amber Trey, CW: half wide */
-
+    if (strip16) {
+        lcd_panel_squeeze16(strip16, h, POINTS, lv_obj_get_width(obj), bg16);   /* Amber Trey, CW: half wide */
 #if USE_DRM
-    drm_wf_present(strip, obj->coords.y1, h);
+        drm_wf_present16(strip16, obj->coords.y1, h);
 #endif
+    } else {
+        lcd_panel_squeeze(strip, h, POINTS, lv_obj_get_width(obj), bg);   /* Amber Trey, CW: half wide */
+#if USE_DRM
+        drm_wf_present(strip, obj->coords.y1, h);
+#endif
+    }
 }
 
 static void spectrum_refresh(void *data) {

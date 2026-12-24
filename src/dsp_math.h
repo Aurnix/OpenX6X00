@@ -17,6 +17,9 @@
 #include <cstdint>
 #include <cstring>
 #include <vector>
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+#endif
 
 /* dB to power and back without powf and log10f, for the loops that convert every bin of every frame: the IQ
  * spectrum and waterfall of the X6100, the base's spectrum averaged in power on the X6200, some 30 000 to 100 000
@@ -73,6 +76,30 @@ static inline float dsp_pow_to_db(float p) {
     l = l * f - 6.308052795937077e-06f;             /* log2 of the mantissa */
     return 3.0102999566398120f * ((float)e + l);    /* 10 log10(2) */
 }
+
+#ifdef __ARM_NEON
+/* 4-wide NEON vector version of dsp_pow_to_db() with identical degree-5 Chebyshev coefficients */
+static inline float32x4_t dsp_pow_to_db_neon4(float32x4_t p) {
+    p = vmaxq_f32(p, vdupq_n_f32(1.1754944e-38f));
+    int32x4_t   bits = vreinterpretq_s32_f32(p);
+    int32x4_t   e    = vsubq_s32(vshrq_n_s32(bits, 23), vdupq_n_s32(127));
+    int32x4_t   m    = vorrq_s32(vandq_s32(bits, vdupq_n_s32(0x7fffff)), vdupq_n_s32(0x3f800000));
+    float32x4_t f    = vreinterpretq_f32_s32(m);
+
+    uint32x4_t gt = vcgtq_f32(f, vdupq_n_f32(1.41421356f));
+    f = vbslq_f32(gt, vmulq_f32(f, vdupq_n_f32(0.5f)), f);
+    e = vsubq_s32(e, vreinterpretq_s32_u32(gt));    /* gt lanes are 0 or -1 */
+    f = vsubq_f32(f, vdupq_n_f32(1.0f));
+
+    float32x4_t l = vdupq_n_f32(0.24327277823433333f);
+    l = vmlaq_f32(vdupq_n_f32(-0.3936896830253101f),    l, f);
+    l = vmlaq_f32(vdupq_n_f32( 0.48822569555232936f),   l, f);
+    l = vmlaq_f32(vdupq_n_f32(-0.7202141342183704f),    l, f);
+    l = vmlaq_f32(vdupq_n_f32( 1.442517608220981f),     l, f);
+    l = vmlaq_f32(vdupq_n_f32(-6.308052795937077e-06f), l, f);
+    return vmulq_f32(vdupq_n_f32(3.0102999566398120f), vaddq_f32(vcvtq_f32_s32(e), l));
+}
+#endif
 
 /* Four-term Blackman-Harris (periodic form, -92 dB sidelobes), scaled so that the
  * squares add up to 1: white noise then reads its variance in every bin, whatever
@@ -141,22 +168,34 @@ static inline float dsp_band_power(const float *psd, size_t n, float bin_hz, flo
  * carriers can fill most of the span without lifting it. 4% at each end is left out,
  * where the decimator rolls off. */
 static inline float dsp_noise_floor(const float *psd, size_t n, size_t group, float pct) {
-    size_t             edge = n / 25;
-    std::vector<float> groups;
+    size_t edge = n / 25;
+    if (group == 0 || n <= 2 * edge + group - 1)
+        return 0.0f;
 
+    size_t max_groups = (n - 2 * edge) / group;
+    float  stack_groups[256];
+    std::vector<float> heap_groups;
+    float *buf = stack_groups;
+    if (max_groups > 256) {
+        heap_groups.resize(max_groups);
+        buf = heap_groups.data();
+    }
+
+    size_t count = 0;
+    float  inv_group = 1.0f / (float)group;
     for (size_t i = edge; i + group <= n - edge; i += group) {
         float sum = 0.0f;
 
         for (size_t k = 0; k < group; k++)
             sum += psd[i + k];
-        groups.push_back(sum / group);
+        buf[count++] = sum * inv_group;
     }
-    if (groups.empty())
+    if (count == 0)
         return 0.0f;
 
-    auto at = groups.begin() + (size_t)(pct * (groups.size() - 1));
+    float *at = buf + (size_t)(pct * (count - 1));
 
-    std::nth_element(groups.begin(), at, groups.end());
+    std::nth_element(buf, at, buf + count);
     return *at;
 }
 
