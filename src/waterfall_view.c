@@ -642,7 +642,9 @@ static void direct_redraw(int new_row) {
 #if USE_DRM
     if (wfp16) {
         drm_wf_pan_present16(wfp16, a.y1, height, wfp_head, (!full && !px) ? new_row : 0);
-        wf_last_shown_vseq = drm_vblank_now(NULL) + 1;
+        if (full || new_row) {
+            wf_last_shown_vseq = drm_vblank_now(NULL) + 1;
+        }
     } else {
         drm_wf_present_ring(wfp, a.y1, height, wfp_head);
     }
@@ -2240,7 +2242,11 @@ void waterfall_vblank_tick(void) {
         update_middle_line();
     }
     uint32_t bw = shown_span();
-    if (wfp_full || wfp_bw != bw || wfp_center != wf_center_freq) {
+    int32_t  slide_px = 0;
+    if (!wfp_full && wfp_bw == bw && wfp_center != wf_center_freq) {
+        slide_px = (int32_t)(((int64_t) wf_center_freq - wfp_center) * WIDTH / (int64_t) bw);
+    }
+    if (wfp_full || wfp_bw != bw || LV_ABS(slide_px) >= WIDTH / 2) {
         __atomic_store_n(&new_rows, 0, __ATOMIC_RELEASE);
         direct_redraw(0);
         return;
@@ -2249,6 +2255,8 @@ void waterfall_vblank_tick(void) {
     uint16_t ring    = (uint16_t)(height + 1);
     uint16_t top     = __atomic_load_n(&newest, __ATOMIC_ACQUIRE);
     uint16_t cur     = __atomic_load_n(&shown_top, __ATOMIC_ACQUIRE);
+    if (top >= ring) top %= ring;
+    if (cur >= ring) cur = top;
     int      pending = (int)((top + ring - cur) % ring);
 
     /* Cap elastic queue depth after a modal/screen-off stall so latency never grows */
@@ -2257,47 +2265,56 @@ void waterfall_vblank_tick(void) {
         __atomic_store_n(&shown_top, cur, __ATOMIC_RELEASE);
         pending = 2;
     }
-    if (pending <= 0 || drm_flip_pending()) {
+    if (drm_flip_pending()) {
         return;
     }
 
     uint32_t div  = wf_vbl_div();
     uint64_t vseq = drm_vblank_now(NULL);
-    if (wf_last_shown_vseq > 0 && vseq + 1 < wf_last_shown_vseq + div) {
+    bool     due  = pending > 0 && (wf_last_shown_vseq == 0 || vseq + 1 >= wf_last_shown_vseq + div);
+
+    if (!due && slide_px == 0) {
         return;
     }
 
-    /* Pop exactly 1 row from the SPSC ring and commit for display on vblank (vseq + 1) */
-    uint16_t next_cur = (uint16_t)((cur + 1) % ring);
-    wf_palette16_sync();
-    wfp_head = (wfp_head - 1 + height) % height;
-    direct_column_row(0, &rows[next_cur], bw, 0, WIDTH);
-    __atomic_store_n(&shown_top, next_cur, __ATOMIC_RELEASE);
-    __atomic_store_n(&new_rows, 0, __ATOMIC_RELEASE);
+    if (due) {
+        /* Pop exactly 1 row from the SPSC ring for display on vblank (vseq + 1) */
+        uint16_t next_cur = (uint16_t)((cur + 1) % ring);
+        wf_palette16_sync();
+        wfp_head = (wfp_head - 1 + height) % height;
+        direct_column_row(0, &rows[next_cur], bw, 0, WIDTH);
+        __atomic_store_n(&shown_top, next_cur, __ATOMIC_RELEASE);
+        __atomic_store_n(&new_rows, 0, __ATOMIC_RELEASE);
 
-    lv_area_t a;
-    lv_obj_get_coords(obj, &a);
-    drm_wf_pan_present16(wfp16, a.y1, height, wfp_head, 1);
-
-    /* Cadence lock telemetry (logged once after 200 rows, or every 300 rows when perf HUD is on) */
-    static uint32_t stat_n, stat_exact, stat_early, stat_late, stat_logs;
-    uint64_t show_vseq = vseq + 1;
-    if (wf_last_shown_vseq > 0) {
-        int64_t dv = (int64_t)(show_vseq - wf_last_shown_vseq);
-        stat_n++;
-        if (dv == (int64_t)div) stat_exact++;
-        else if (dv < (int64_t)div) stat_early++;
-        else stat_late++;
-        uint32_t interval = stat_logs == 0 ? 150 : 300;
-        if (stat_n >= interval && (stat_logs < 2 || perf_hud_on())) {
-            fprintf(stderr, "wf_pll: div=%u (%.2f fps) exact=%u/%u (%.1f%%) early=%u late=%u q=%d\n",
-                    div, 1e6 / ((double)drm_vblank_period_us() * div),
-                    stat_exact, stat_n, 100.0 * stat_exact / stat_n, stat_early, stat_late, pending - 1);
-            stat_n = stat_exact = stat_early = stat_late = 0;
-            stat_logs++;
+        /* Cadence lock telemetry (logged once after 150 rows, or every 300 rows when perf HUD is on) */
+        static uint32_t stat_n, stat_exact, stat_early, stat_late, stat_logs;
+        uint64_t show_vseq = vseq + 1;
+        if (wf_last_shown_vseq > 0) {
+            int64_t dv = (int64_t)(show_vseq - wf_last_shown_vseq);
+            stat_n++;
+            if (dv == (int64_t)div) stat_exact++;
+            else if (dv < (int64_t)div) stat_early++;
+            else stat_late++;
+            uint32_t interval = stat_logs == 0 ? 150 : 300;
+            if (stat_n >= interval && (stat_logs < 2 || perf_hud_on())) {
+                fprintf(stderr, "wf_pll: div=%u (%.2f fps) exact=%u/%u (%.1f%%) early=%u late=%u q=%d\n",
+                        div, 1e6 / ((double)drm_vblank_period_us() * div),
+                        stat_exact, stat_n, 100.0 * stat_exact / stat_n, stat_early, stat_late, pending - 1);
+                stat_n = stat_exact = stat_early = stat_late = 0;
+                stat_logs++;
+            }
         }
+        wf_last_shown_vseq = show_vseq;
     }
-    wf_last_shown_vseq = show_vseq;
+
+    if (slide_px != 0) {
+        /* Slide horizontally (and upload the updated ring including any row just popped above) */
+        direct_redraw(0);
+    } else {
+        lv_area_t a;
+        lv_obj_get_coords(obj, &a);
+        drm_wf_pan_present16(wfp16, a.y1, height, wfp_head, 1);
+    }
 #endif
 }
 
