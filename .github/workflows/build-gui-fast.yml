@@ -87,7 +87,7 @@ jobs:
           mkdir -p /tmp/x6100-pgo
           tar -xzf x6100_gui/pgo/x6100-pgo.tar.gz -C /tmp/x6100-pgo
           echo "Loaded $(find /tmp/x6100-pgo -name '*.gcda' | wc -l) .gcda profile files"
-          PGO_C="-fprofile-use=/tmp/x6100-pgo -fprofile-correction -Wno-missing-profile"
+          PGO_C="-fprofile-use=/tmp/x6100-pgo -fprofile-correction -Wno-missing-profile -Wno-coverage-mismatch"
           PGO_LD="-fprofile-use=/tmp/x6100-pgo"
         fi
         # shellcheck disable=SC2086
