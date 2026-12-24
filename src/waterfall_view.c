@@ -41,8 +41,11 @@
 
 #include <math.h>
 #include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
+#include "perf_hud.h"
 
 #define WIDTH       BOARD_DISP_W
 #define MAX_HEIGHT  BOARD_DISP_H     /* the buffers: the height changes live (spectrum on/off, its height) */
@@ -117,7 +120,11 @@ static int32_t          wfp_center = 0;
 static uint32_t         wfp_bw = 0;
 static bool             wfp_full = true;
 static int              new_rows = 0;       /* rows from the DSP thread not drawn yet */
+static uint16_t         shown_top = 0;      /* SPSC read cursor into rows[] for vblank-locked 2D pacer */
+static uint64_t         wf_last_shown_vseq; /* hardware vblank sequence of last presented 2D row */
 static uint16_t         wfp_top;            /* no planes: the newest row in the image (image_redraw()) */
+
+static inline bool wf_vblank_paced(void);
 
 /* Fixed mode: RF frequency at the display centre, valid while view_fixed */
 static int32_t          view_center = 0;
@@ -387,7 +394,9 @@ void waterfall_data(float *db, uint16_t size, bool tx, uint32_t base_freq, uint3
     }
     __atomic_store_n(&newest, next, __ATOMIC_RELEASE);
     __atomic_add_fetch(&new_rows, 1, __ATOMIC_RELEASE);
-    scheduler_put_coalesced(refresh_waterfall);
+    if (!wf_vblank_paced() || wfp_full) {
+        scheduler_put_coalesced(refresh_waterfall);
+    }
 }
 
 /* ---- One row onto the screen's pixels ---- */
@@ -488,12 +497,10 @@ static inline uint16_t wf_pixel16(uint8_t v, int x, const wf_row_t *row) {
     return rgb32_to_565(mono_dither(theme_wf_density()[v], x, row->seq) ? theme_shape.ink : theme_shape.paper);
 }
 
-/* Pixels i0..i1-1 of a landscape row (src_age=0 is newest) into portrait column dst_age
- * of wfp (or native RGB565 wfp16), at the image's centre */
-static void direct_column_at(int32_t dst_age, int32_t src_age, uint32_t span, size_t i0, size_t i1) {
-    uint8_t         px[WIDTH];
-    const wf_row_t *row = row_at(src_age);
-    const int32_t   col = (wfp_head + dst_age) % height;
+/* Pixels i0..i1-1 of an explicit row pointer into portrait column dst_age of wfp/wfp16 */
+static void direct_column_row(int32_t dst_age, const wf_row_t *row, uint32_t span, size_t i0, size_t i1) {
+    uint8_t       px[WIDTH];
+    const int32_t col = (wfp_head + dst_age) % height;
 
     row_pixels(row, wfp_center, span, i0, i1, px);
     if (wfp16) {
@@ -511,6 +518,12 @@ static void direct_column_at(int32_t dst_age, int32_t src_age, uint32_t span, si
             wfp[(WIDTH - 1 - i) * height + col] = wf_pixel(px[i], i + dither_x, row) | 0xff000000;
         }
     }
+}
+
+/* Pixels i0..i1-1 of a landscape row (src_age=0 is newest) into portrait column dst_age
+ * of wfp (or native RGB565 wfp16), at the image's centre */
+static void direct_column_at(int32_t dst_age, int32_t src_age, uint32_t span, size_t i0, size_t i1) {
+    direct_column_row(dst_age, row_at(src_age), span, i0, i1);
 }
 
 static void direct_column(int32_t age, uint32_t span, size_t i0, size_t i1) {
@@ -577,20 +590,24 @@ static void direct_redraw(int new_row) {
         full = LV_ABS(px) >= WIDTH / 2;
     }
     if (full) {
+        uint16_t top = __atomic_load_n(&newest, __ATOMIC_ACQUIRE);
         wfp_center = wf_center_freq;
         wfp_bw = bandwidth;
         for (int32_t col = 0; col < height; col++) {
-            direct_column(col, bandwidth, 0, WIDTH);
+            direct_column_row(col, row_from(top, col), bandwidth, 0, WIDTH);
         }
+        __atomic_store_n(&shown_top, top, __ATOMIC_RELEASE);
         wfp_full = false;
     } else if (px || new_row) {
         /* The new rows first, at the old centre; then the slide moves them with the rest */
         if (new_row) {
+            uint16_t top = __atomic_load_n(&newest, __ATOMIC_ACQUIRE);
             /* The ring turns: nothing moves (a memmove of the whole image per row before) */
             wfp_head = (wfp_head - new_row + height) % height;
             for (int32_t col = 0; col < new_row; col++) {
-                direct_column(col, bandwidth, 0, WIDTH);
+                direct_column_row(col, row_from(top, col), bandwidth, 0, WIDTH);
             }
+            __atomic_store_n(&shown_top, top, __ATOMIC_RELEASE);
         }
         if (px) {
             size_t i0, i1;
@@ -613,8 +630,9 @@ static void direct_redraw(int new_row) {
                 i0 = 0;
                 i1 = -px;
             }
+            uint16_t base_top = __atomic_load_n(&shown_top, __ATOMIC_ACQUIRE);
             for (int32_t col = 0; col < height; col++) {
-                direct_column(col, bandwidth, i0, i1);
+                direct_column_row(col, row_from(base_top, col), bandwidth, i0, i1);
             }
         }
     } else {
@@ -624,6 +642,7 @@ static void direct_redraw(int new_row) {
 #if USE_DRM
     if (wfp16) {
         drm_wf_pan_present16(wfp16, a.y1, height, wfp_head, (!full && !px) ? new_row : 0);
+        wf_last_shown_vseq = drm_vblank_now(NULL) + 1;
     } else {
         drm_wf_present_ring(wfp, a.y1, height, wfp_head);
     }
@@ -2170,6 +2189,145 @@ bool waterfall_mini_draw(lv_color_t *buf, lv_coord_t w, lv_coord_t h, uint32_t c
     return true;
 }
 
+static inline bool wf_vblank_paced(void) {
+#if USE_DRM
+    return ready && direct && wfp16 && !d3_on() && !(radio_caps() & HW_CAP_PSD);
+#else
+    return false;
+#endif
+}
+
+static inline uint32_t wf_vbl_div(void) {
+    /* Exact integer divisors of 60 Hz panel vblank: 5 / 10 / 15 / 20 / 30 / 60 fps */
+    static const uint8_t divs[6] = {12, 6, 4, 3, 2, 1};
+    int spd = LV_CLAMP(1, param_i_get(cfg_waterfall_speed), 6);
+    uint32_t d = divs[spd - 1];
+    if (refresh_period > 1) d *= refresh_period;
+    return d;
+}
+
+int waterfall_pending_rows(void) {
+    if (!wf_vblank_paced() || !height) {
+        return 2;   /* neutral target queue depth -> open-loop crystal lock when not 2D-paced */
+    }
+    uint16_t ring = (uint16_t)(height + 1);
+    uint16_t top  = __atomic_load_n(&newest, __ATOMIC_ACQUIRE);
+    uint16_t cur  = __atomic_load_n(&shown_top, __ATOMIC_ACQUIRE);
+    if (top >= ring) top %= ring;
+    if (cur >= ring) cur = top;
+    return (int)((top + ring - cur) % ring);
+}
+
+static uint64_t wf_mono_us(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000ULL + (uint64_t)(ts.tv_nsec / 1000);
+}
+
+void waterfall_vblank_tick(void) {
+#if USE_DRM
+    if (!wf_vblank_paced()) {
+        return;
+    }
+    if (!shown(obj) || !backlight_seen()) {
+        wfp_full = true;
+        if (!shown(obj)) {
+            drm_wf_pan_hide();
+        }
+        return;
+    }
+    if (shown_zoom() != line_zoom) {
+        update_middle_line();
+    }
+    uint32_t bw = shown_span();
+    if (wfp_full || wfp_bw != bw || wfp_center != wf_center_freq) {
+        __atomic_store_n(&new_rows, 0, __ATOMIC_RELEASE);
+        direct_redraw(0);
+        return;
+    }
+
+    uint16_t ring    = (uint16_t)(height + 1);
+    uint16_t top     = __atomic_load_n(&newest, __ATOMIC_ACQUIRE);
+    uint16_t cur     = __atomic_load_n(&shown_top, __ATOMIC_ACQUIRE);
+    int      pending = (int)((top + ring - cur) % ring);
+
+    /* Cap elastic queue depth after a modal/screen-off stall so latency never grows */
+    if (pending > 6) {
+        cur = (uint16_t)((top + ring - 2) % ring);
+        __atomic_store_n(&shown_top, cur, __ATOMIC_RELEASE);
+        pending = 2;
+    }
+    if (pending <= 0 || drm_flip_pending()) {
+        return;
+    }
+
+    uint32_t div  = wf_vbl_div();
+    uint64_t vseq = drm_vblank_now(NULL);
+    if (wf_last_shown_vseq > 0 && vseq + 1 < wf_last_shown_vseq + div) {
+        return;
+    }
+
+    /* Pop exactly 1 row from the SPSC ring and commit for display on vblank (vseq + 1) */
+    uint16_t next_cur = (uint16_t)((cur + 1) % ring);
+    wf_palette16_sync();
+    wfp_head = (wfp_head - 1 + height) % height;
+    direct_column_row(0, &rows[next_cur], bw, 0, WIDTH);
+    __atomic_store_n(&shown_top, next_cur, __ATOMIC_RELEASE);
+    __atomic_store_n(&new_rows, 0, __ATOMIC_RELEASE);
+
+    lv_area_t a;
+    lv_obj_get_coords(obj, &a);
+    drm_wf_pan_present16(wfp16, a.y1, height, wfp_head, 1);
+
+    /* Cadence lock telemetry (logged once after 200 rows, or every 300 rows when perf HUD is on) */
+    static uint32_t stat_n, stat_exact, stat_early, stat_late, stat_logs;
+    uint64_t show_vseq = vseq + 1;
+    if (wf_last_shown_vseq > 0) {
+        int64_t dv = (int64_t)(show_vseq - wf_last_shown_vseq);
+        stat_n++;
+        if (dv == (int64_t)div) stat_exact++;
+        else if (dv < (int64_t)div) stat_early++;
+        else stat_late++;
+        uint32_t interval = stat_logs == 0 ? 150 : 300;
+        if (stat_n >= interval && (stat_logs < 2 || perf_hud_on())) {
+            fprintf(stderr, "wf_pll: div=%u (%.2f fps) exact=%u/%u (%.1f%%) early=%u late=%u q=%d\n",
+                    div, 1e6 / ((double)drm_vblank_period_us() * div),
+                    stat_exact, stat_n, 100.0 * stat_exact / stat_n, stat_early, stat_late, pending - 1);
+            stat_n = stat_exact = stat_early = stat_late = 0;
+            stat_logs++;
+        }
+    }
+    wf_last_shown_vseq = show_vseq;
+#endif
+}
+
+int32_t waterfall_next_tick_ms(void) {
+#if USE_DRM
+    if (!wf_vblank_paced() || !shown(obj) || !backlight_seen() || wfp_full) {
+        return -1;
+    }
+    uint32_t div          = wf_vbl_div();
+    uint64_t next_edge_us = 0;
+    uint64_t vseq         = drm_vblank_now(&next_edge_us);
+    uint64_t target_vseq  = (wf_last_shown_vseq > 0) ? (wf_last_shown_vseq + div - 1) : vseq;
+
+    if (vseq >= target_vseq) {
+        if (drm_flip_pending()) return 2;   /* hardware vblank IRQ wakes vfd immediately anyway */
+        return waterfall_pending_rows() > 0 ? 0 : 6;
+    }
+    uint64_t now_us    = wf_mono_us();
+    uint32_t per       = drm_vblank_period_us();
+    uint64_t wait_vbls = target_vseq - vseq;
+    /* Wake ~1 ms after the target vblank edge so vseq has cleanly incremented */
+    uint64_t wake_us   = next_edge_us + (wait_vbls - 1) * (uint64_t)per + 1000ULL;
+    if (wake_us <= now_us) return 1;
+    int32_t ms = (int32_t)((wake_us - now_us + 999ULL) / 1000ULL);
+    return ms < 1 ? 1 : (ms > 100 ? 100 : ms);
+#else
+    return -1;
+#endif
+}
+
 static void refresh_waterfall(void *arg) {
     if (!ready || ++refresh_count < refresh_period) {
         return;
@@ -2194,31 +2352,16 @@ static void refresh_waterfall(void *arg) {
     strip_set(closeup_height(height));  /* 0 out of 3D: the DSP stops the close-up */
     d3_drawn_buf = NULL;            /* 2D draws over it: 3D again from the whole background */
     {
-        int n = __atomic_load_n(&new_rows, __ATOMIC_ACQUIRE);
-
-        if (direct) {
-            /* Speed 6 (half-hop): two rows arrive per 35 ms packet; pace 1 row per 16 ms vblank
-             * so hardware SRC_X panning glides smoothly at ~56-60 fps instead of jumping 2 px @ 28 Hz. */
-            if (param_i_get(cfg_waterfall_speed) >= 6 && n == 2 && !wfp_full && wfp_center == wf_center_freq) {
-                __atomic_sub_fetch(&new_rows, 1, __ATOMIC_ACQ_REL);
-                uint32_t  bw = shown_span();
-                lv_area_t a;
-                if (shown(obj) && backlight_seen() && wfp_bw == bw) {
-                    if (wfp16) wf_palette16_sync();
-                    wfp_head = (wfp_head - 1 + height) % height;
-                    direct_column_at(0, 1, bw, 0, WIDTH);   /* older of the two half-hop rows first */
-                    lv_obj_get_coords(obj, &a);
-#if USE_DRM
-                    if (wfp16) drm_wf_pan_present16(wfp16, a.y1, height, wfp_head, 1);
-                    else       drm_wf_present_ring(wfp, a.y1, height, wfp_head);
-#endif
-                }
-            } else {
-                n = __atomic_exchange_n(&new_rows, 0, __ATOMIC_ACQUIRE);
-                direct_redraw(n);
-            }
+        if (wf_vblank_paced()) {
+            /* In vblank-locked 2D mode, refresh_waterfall only handles full/tune/zoom redraws;
+             * steady 1-row scrolling is driven strictly on vblank edges by waterfall_vblank_tick(). */
+            __atomic_store_n(&new_rows, 0, __ATOMIC_RELEASE);
+            direct_redraw(0);
+        } else if (direct) {
+            int n = __atomic_exchange_n(&new_rows, 0, __ATOMIC_ACQUIRE);
+            direct_redraw(n);
         } else {
-            n = __atomic_exchange_n(&new_rows, 0, __ATOMIC_ACQUIRE);
+            int n = __atomic_exchange_n(&new_rows, 0, __ATOMIC_ACQUIRE);
             image_redraw(n);
         }
     }
@@ -2363,11 +2506,6 @@ int32_t waterfall_view_shift(void) {
 
 /* One step of the horizontal scroll towards the VFO (direct mode: every 16 ms = 60 Hz) */
 static void do_scroll_timer(lv_timer_t *t) {
-    /* Drain any paced half-hop row queued by Speed 6 on the very next 60 Hz vblank */
-    if (!d3_on() && __atomic_load_n(&new_rows, __ATOMIC_ACQUIRE) > 0) {
-        refresh_waterfall(NULL);
-    }
-
     int32_t target = radio_center_freq - waterfall_view_shift();
 
     if (wf_center_freq == target) {
@@ -2702,6 +2840,7 @@ static void rows_keep(lv_coord_t was, lv_coord_t now) {
         rows[i].width = 0;
     }
     __atomic_store_n(&newest, n ? n - 1 : 0, __ATOMIC_RELEASE);
+    __atomic_store_n(&shown_top, n ? n - 1 : 0, __ATOMIC_RELEASE);
 }
 
 void waterfall_set_height(lv_coord_t h) {

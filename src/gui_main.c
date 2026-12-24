@@ -91,6 +91,7 @@
 #include "first_start.h"
 #include "perf_hud.h"
 #include "load_meter.h"
+#include "waterfall_view.h"
 
 /* LVGL draws the areas it refreshes here, then flushes them to the panel.
  * Sized to fit comfortably inside the Allwinner R16/A33's 512 KB shared L2 cache
@@ -190,6 +191,7 @@ static void panel_open(void) {
     signal(SIGUSR1, dump_signal);
     if (drm_init()) {
         screen_rec_out = drm_flush;
+        gui_wake_set_vblank_fd(drm_fd());
         fclose(fopen("/tmp/x6100_gui.drm", "w"));  /* the GUI owns the screen: the boot animation stops */
         return;
     }
@@ -454,6 +456,9 @@ static void gui_loop(void) {
     for (;;) {
         int64_t start = get_time();     /* the performance overlay's loop time */
 
+#if USE_DRM
+        drm_poll_events();
+#endif
         event_obj_check();
         scheduler_work();
         lv_tick_mono_set(get_time());   /* LVGL's timers on the clock's time, not up to 5 ms behind */
@@ -465,6 +470,7 @@ static void gui_loop(void) {
         uint32_t due     = lv_tick_mono_ms() + till;
         bool     drew    = refr_last_run() != frame;
 #if USE_DRM
+        waterfall_vblank_tick();
         drm_commit();
         if (dump_requested) {
             dump_requested = 0;
@@ -498,6 +504,10 @@ static void gui_loop(void) {
         perf_loop_time(end - start);
         load_meter_busy(end - woke);    /* the input's pass and this one: a key pressed meanwhile is read after both */
         if (draw_in >= 0 && draw_in < wait) wait = draw_in;
+#if USE_DRM
+        int32_t wf_in = waterfall_next_tick_ms();
+        if (wf_in >= 0 && wf_in < wait) wait = wf_in;
+#endif
         /* A timer due at once after a frame (a frame that ran past its period, 3D with FT8 on the X6100): 5 ms for
          * the other threads, as before #183; else 1 ms. Input wakes it all the same */
         int32_t least = drew && till == 0 ? 5 : 1;

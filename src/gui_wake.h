@@ -14,6 +14,8 @@ void gui_wake_init(void);
 
 /* An input device the GUI reads (its LVGL indev reads it): a wake when it has data */
 void gui_wake_add_fd(int fd);
+/* Hardware DRM vblank/flip event fd: wakes as WAKE_EVENT (not input) so drm_poll_events() drains immediately */
+void gui_wake_set_vblank_fd(int fd);
 
 /* From any thread: something for the GUI is waiting (an event queued) ... */
 void gui_wake(void);

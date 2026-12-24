@@ -55,6 +55,10 @@ extern "C" {
     #include <math.h>
     #include <pthread.h>
     #include <stdlib.h>
+    #include <time.h>
+#if USE_DRM
+    #include "lv_drivers/display/drm.h"
+#endif
 }
 
 #define SPAN_HZ         100000      /* IQ span at zoom 1 */
@@ -130,11 +134,11 @@ class Panorama {
         return sp_count > 0;
     }
 
-    void push(cfloat *x, size_t n, bool also_sp = false) {
+    void push(cfloat *x, size_t n, bool also_sp = false, bool run_fft = true) {
         windowcf_write(hist, x, n);
         filled += n;
         since += n;
-        if (filled < nfft || since < hop)
+        if (!run_fft || filled < nfft || since < hop)
             return;
         since = 0;
 
@@ -442,7 +446,7 @@ static bool spectrum_on() {
 
 /* * Panorama * */
 
-static void feed(cfloat *x, uint16_t n, firdecim_crcf decim, Panorama *sp, Panorama *wf, uint16_t iq_off = 0) {
+static void prepare_iq(cfloat *x, uint16_t n, uint16_t iq_off = 0) {
     cfloat *dst = iq + iq_off;
     size_t  i   = 0;
 #ifdef __ARM_NEON
@@ -458,6 +462,11 @@ static void feed(cfloat *x, uint16_t n, firdecim_crcf decim, Panorama *sp, Panor
 
     if (!base_dc_block)
         iirfilt_cccf_execute_block(dc_block, dst, n, dst);
+}
+
+static void feed(cfloat *x, uint16_t n, firdecim_crcf decim, Panorama *sp, Panorama *wf, uint16_t iq_off = 0) {
+    cfloat *dst = iq + iq_off;
+    prepare_iq(x, n, iq_off);
 
     bool sp_on = spectrum_on();
     if (wf) {
@@ -575,11 +584,7 @@ static void spectrum_frame(Panorama *sp, Panorama *wf, bool shared_fft, uint64_t
     sp_time = now;
 }
 
-static bool waterfall_frame(Panorama *wf, uint64_t now) {
-    uint8_t gate = wf_frame_ms();
-    if ((gate > 0 && now - wf_time <= gate) || settle || !wf->ready())
-        return false;
-
+static void waterfall_take_db(Panorama *wf, uint64_t now) {
     wf->take(wf_lin);
     float  bias = LEVEL_DB + zoom_db;
     size_t i    = 0;
@@ -591,6 +596,14 @@ static bool waterfall_frame(Panorama *wf, uint64_t now) {
     for (; i < WATERFALL_NFFT; i++)
         wf_db[i] = dsp_pow_to_db(wf_lin[i]) + bias;
     wf_time = now;
+}
+
+static bool waterfall_frame(Panorama *wf, uint64_t now) {
+    uint8_t gate = wf_frame_ms();
+    if ((gate > 0 && now - wf_time <= gate) || settle || !wf->ready())
+        return false;
+
+    waterfall_take_db(wf, now);
     return true;
 }
 
@@ -682,36 +695,113 @@ void dsp_samples(cfloat *buf_samples, uint16_t size, bool tx, uint32_t base_freq
     Panorama *wf = vary_freq ? NULL : (tx ? wf_tx : wf_rx);
 
     firdecim_crcf decim = tx ? decim_tx : decim_rx;
-    bool half_hop = (cfg_sm.p_waterfall_speed.get() >= 6) && wf && !tx && !decim && size >= 256;
-    if (half_hop) {
-        /* Speed 6 (~56-60 fps): split each 512-sample baseband packet into two 50%-overlapping
-         * 256-sample hops through the 1024-pt FFT so two real RF waterfall rows emit per packet. */
-        uint16_t h1 = size / 2;
-        uint16_t h2 = size - h1;
+    uint32_t cu_span = tx || !waterfall_enabled.load(std::memory_order_relaxed) ? 0 : closeup_span();
+    static int64_t cu_center;       /* the rows' centre: on another, the close-up again from new samples */
+
+    if (wf && !tx && !decim && size >= 64) {
+        /* Vblank-locked fractional-hop PLL: decouples waterfall row rate from STM32 UART cadence
+         * (~27.9 pkt/s) and locks it to exact integer divisors of the LCD's 60 Hz vblank clock
+         * (Speeds 1..6 -> 5 / 10 / 15 / 20 / 30 / 60 fps), eliminating 2-2-2-3 pull-down judder. */
+        static uint64_t pll_prev_us = 0;
+        static float    iq_rate_ema = 14260.0f;   /* ~27.85 pkt/s * 512 samples */
+        static float    pll_pos     = 0.0f;
+        static int      pll_speed   = 0;
+
+        struct timespec ts;
+        clock_gettime(CLOCK_MONOTONIC, &ts);
+        uint64_t now_us = (uint64_t)ts.tv_sec * 1000000ULL + (uint64_t)(ts.tv_nsec / 1000);
+        if (pll_prev_us && now_us > pll_prev_us) {
+            uint64_t dt_us = now_us - pll_prev_us;
+            if (dt_us >= 5000 && dt_us <= 200000) {
+                float inst = (float)size * 1e6f / (float)dt_us;
+                if (inst >= 4000.0f && inst <= 120000.0f) {
+                    iq_rate_ema = iq_rate_ema * 0.94f + inst * 0.06f;
+                }
+            }
+        }
+        pll_prev_us = now_us;
+
+        int spd = std::clamp(cfg_sm.p_waterfall_speed.get(), 1, 6);
+        if (spd != pll_speed) {
+            pll_speed = spd;
+            pll_pos   = 0.0f;
+        }
+        /* DSP vblank divisors (Speeds 1 & 2 emit at 15/20 Hz into waterfall_view's 3x/2x averager -> 5/10 Hz) */
+        static const uint8_t dsp_vbl_divs[6] = {4, 3, 4, 3, 2, 1};
+#if USE_DRM
+        uint32_t vbl_us = drm_vblank_period_us();
+#else
+        uint32_t vbl_us = 16667;
+#endif
+        if (vbl_us < 10000 || vbl_us > 30000) vbl_us = 16667;
+        float target_dsp_fps = 1e6f / ((float)vbl_us * (float)dsp_vbl_divs[spd - 1]);
+        int   q              = waterfall_pending_rows();
+        float pll_gain       = std::clamp(1.0f + 0.04f * (float)(q - 2), 0.85f, 1.15f);
+        float pll_hop        = std::clamp((iq_rate_ema / target_dsp_fps) * pll_gain, 64.0f, (float)size * 4.0f);
 
         pthread_mutex_lock(&mux);
-        feed(buf_samples, h1, NULL, sp, wf, 0);
+        prepare_iq(buf_samples, size, 0);
         pthread_mutex_unlock(&mux);
-        if (waterfall_frame(wf, now)) {
-            frame_out(now, tx, base_freq);
+
+        if (cu_span) {
+            closeup->set(cu_span, wf_span(), (filter_from + filter_to) / 2);
+            int64_t center = (int64_t)(base_freq ? base_freq : cur_freq) + closeup->middle();
+            if (center != cu_center) {
+                closeup->reset();
+                cu_center = center;
+            }
+            if (!settle)
+                closeup->push(iq, size);
         }
 
-        pthread_mutex_lock(&mux);
-        feed(buf_samples + h1, h2, NULL, sp, wf, h1);
-        if (spectrum_on())
+        bool sp_on       = spectrum_on();
+        bool smeter_done = false;
+        bool emitted     = false;
+        uint16_t off     = 0;
+
+        while (off < size) {
+            size_t   need        = (pll_pos >= pll_hop) ? 1 : (size_t)ceilf(pll_hop - pll_pos);
+            uint16_t chunk       = (uint16_t)std::min<size_t>(size - off, std::max<size_t>(1, need));
+            bool     at_boundary = (pll_pos + (float)chunk >= pll_hop - 1e-3f);
+            bool     run_fft     = at_boundary || (chunk >= 256);
+
+            pthread_mutex_lock(&mux);
+            wf->push(iq + off, chunk, sp_on, run_fft);
+            pthread_mutex_unlock(&mux);
+
+            off     += chunk;
+            pll_pos += (float)chunk;
+            if (at_boundary) {
+                pll_pos = std::max(0.0f, pll_pos - pll_hop);
+                if (!settle && wf->ready()) {
+                    waterfall_take_db(wf, now);
+                    if (!smeter_done) {
+                        s_meter();
+                        smeter_done = true;
+                    }
+                    frame_out(now, tx, base_freq);
+                    emitted = true;
+                }
+            }
+        }
+        if (sp_on) {
+            pthread_mutex_lock(&mux);
             spectrum_frame(sp, wf, true, now, tx, base_freq, fft_dec);
-        pthread_mutex_unlock(&mux);
-    } else {
-        pthread_mutex_lock(&mux);
-        feed(buf_samples, size, decim, sp, wf);
-        if (spectrum_on())
-            spectrum_frame(sp, wf, (wf != NULL && !decim), now, tx, base_freq, fft_dec);
-        pthread_mutex_unlock(&mux);
+            pthread_mutex_unlock(&mux);
+        }
+        if (emitted && cu_span && closeup->ready()) {
+            int sideband = cur_mode == radio_mode_usb ? 1 : cur_mode == radio_mode_lsb ? -1 : 0;
+            closeup_data(closeup->take(zoom_db), CLOSEUP_BINS, closeup->rate(), cu_center, (filter_to - filter_from) / 2,
+                         dial_at - closeup->middle(), sideband);
+        }
+        return;
     }
 
-    uint32_t cu_span = tx || !waterfall_enabled.load(std::memory_order_relaxed) ? 0 : closeup_span();
-
-    static int64_t cu_center;       /* the rows' centre: on another, the close-up again from new samples */
+    pthread_mutex_lock(&mux);
+    feed(buf_samples, size, decim, sp, wf);
+    if (spectrum_on())
+        spectrum_frame(sp, wf, (wf != NULL && !decim), now, tx, base_freq, fft_dec);
+    pthread_mutex_unlock(&mux);
 
     if (cu_span) {
         closeup->set(cu_span, wf_span(), (filter_from + filter_to) / 2);

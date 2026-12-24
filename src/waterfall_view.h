@@ -51,3 +51,8 @@ void waterfall_refresh_reset();
 /* Drawn again now, whole, at the next refresh even under a dialog: the screen seen again after the dark or the
  * screensaver (screen_light.c) */
 void waterfall_redraw();
+
+/* Vblank-locked 2D waterfall pacer (GUI loop + DSP PLL feedback) */
+int     waterfall_pending_rows(void);
+void    waterfall_vblank_tick(void);
+int32_t waterfall_next_tick_ms(void);

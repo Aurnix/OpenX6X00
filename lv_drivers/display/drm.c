@@ -31,6 +31,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 #ifdef __ARM_NEON
 #include <arm_neon.h>
@@ -108,6 +109,11 @@ static int32_t              wf_pan_x, wf_pan_w, wf_pan_head;
 static bool                 crtc_set;
 static void                 (*modeset_cb)(void);    /* drm_set_modeset_cb() */
 static volatile bool        flip_pending;
+static uint64_t             vblank_seq;     /* 64-bit monotonic hardware vblank counter */
+static uint32_t             vblank_seq32;   /* last raw 32-bit DRM sequence */
+static uint64_t             vblank_us;      /* CLOCK_MONOTONIC us of last hardware vblank IRQ */
+static uint32_t             vblank_period = 16667;  /* exact panel vblank period in us (atomic-read by DSP) */
+static bool                 vblank_have;
 static uint32_t             *shadow;        /* portrait copy of the GUI, cached RAM */
 static uint32_t             *wf_shadow;     /* portrait copy of the primary plane (screen dump) */
 static rects_t              frame[2];       /* this frame, previous frame */
@@ -307,6 +313,12 @@ static bool open_card(const char *path) {
         drmSetMaster(fd) == 0 && find_output())
     {
         if (mode.hdisplay == PANEL_W && mode.vdisplay == PANEL_H) {
+            if (mode.clock > 0 && mode.htotal > 0 && mode.vtotal > 0) {
+                uint32_t per = (uint32_t)(((uint64_t)mode.htotal * mode.vtotal * 1000ULL + mode.clock / 2) / mode.clock);
+                if (per >= 10000 && per <= 30000) {
+                    __atomic_store_n(&vblank_period, per, __ATOMIC_RELAXED);
+                }
+            }
             return true;
         }
         err("%s: mode %ux%u, %ux%u expected", path, mode.hdisplay, mode.vdisplay, PANEL_W, PANEL_H);
@@ -316,8 +328,81 @@ static bool open_card(const char *path) {
     return false;
 }
 
+static uint64_t drm_mono_us(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000ULL + (uint64_t)(ts.tv_nsec / 1000);
+}
+
 static void page_flip_handler(int fd, unsigned int sequence, unsigned int tv_sec, unsigned int tv_usec, void *data) {
+    (void)fd;
+    (void)data;
+    uint64_t now_us = drm_mono_us();
+    uint64_t ev_us  = (uint64_t)tv_sec * 1000000ULL + (uint64_t)tv_usec;
+    int64_t  skew   = (int64_t)(now_us - ev_us);
+    uint64_t ts_us  = (skew >= -500000 && skew <= 500000) ? ev_us : now_us;
+
+    if (!vblank_have) {
+        vblank_seq   = sequence;
+        vblank_seq32 = sequence;
+        vblank_us    = ts_us;
+        vblank_have  = true;
+    } else {
+        uint32_t dseq = (uint32_t)(sequence - vblank_seq32);
+        if (dseq > 0 && dseq < 600) {
+            uint64_t dt = ts_us > vblank_us ? ts_us - vblank_us : 0;
+            vblank_seq += dseq;
+            vblank_seq32 = sequence;
+            if (dseq <= 8 && dt > 0) {
+                uint32_t meas = (uint32_t)(dt / dseq);
+                if (meas >= 10000 && meas <= 30000) {
+                    uint32_t cur_p = __atomic_load_n(&vblank_period, __ATOMIC_RELAXED);
+                    uint32_t next_p = (cur_p * 15u + meas + 8u) >> 4;
+                    __atomic_store_n(&vblank_period, next_p, __ATOMIC_RELAXED);
+                }
+            }
+        }
+        vblank_us = ts_us;
+    }
     flip_pending = false;
+}
+
+void drm_poll_events(void) {
+    if (fd < 0) return;
+    drmEventContext ctx = { .version = 2, .page_flip_handler = page_flip_handler };
+    struct pollfd   pfd = { .fd = fd, .events = POLLIN };
+    while (poll(&pfd, 1, 0) > 0 && (pfd.revents & POLLIN)) {
+        if (drmHandleEvent(fd, &ctx) < 0) break;
+    }
+}
+
+int drm_fd(void) {
+    return fd;
+}
+
+bool drm_flip_pending(void) {
+    return flip_pending;
+}
+
+uint32_t drm_vblank_period_us(void) {
+    return __atomic_load_n(&vblank_period, __ATOMIC_RELAXED);
+}
+
+uint64_t drm_vblank_now(uint64_t *next_edge_us) {
+    uint64_t now_us = drm_mono_us();
+    uint32_t per    = __atomic_load_n(&vblank_period, __ATOMIC_RELAXED);
+    if (per < 1000) per = 16667;
+    if (!vblank_have) {
+        uint64_t seq = now_us / per;
+        if (next_edge_us) *next_edge_us = (seq + 1) * per;
+        return seq;
+    }
+    uint64_t elapsed = now_us > vblank_us ? now_us - vblank_us : 0;
+    uint64_t adv     = elapsed / per;
+    if (next_edge_us) {
+        *next_edge_us = vblank_us + (adv + 1) * per;
+    }
+    return vblank_seq + adv;
 }
 
 static void wait_flip(void) {
@@ -819,8 +904,16 @@ void drm_wf_pan_present16(const uint16_t *src, int32_t x, int32_t w, int32_t hea
             return;
         }
         wf_pan_tested = true;
-        fprintf(stderr, "drm: wf_plane HW SRC_X panning verified on plane %u (x=%d w=%d)\n",
-                wf_plane.id, x, w);
+        uint32_t per = drm_vblank_period_us();
+        fprintf(stderr, "drm: wf_plane HW SRC_X panning verified on plane %u (x=%d w=%d), mode clock=%u htot=%u vtot=%u vblank=%u us (%.3f Hz)\n",
+                wf_plane.id, x, w, mode.clock, mode.htotal, mode.vtotal, per, 1e6 / (double)per);
+        /* Probe whether sun4i-drm accepts fractional 16.16 SRC_X on wf_plane (diagnostic) */
+        drmModeAtomicReq *freq = drmModeAtomicAlloc();
+        add_wf_pan_props(freq, x, w, test_head);
+        add_prop(freq, wf_plane.id, wf_plane.p_sx, ((uint64_t)test_head << 16) | 0x8000ULL);
+        int fret = drmModeAtomicCommit(fd, freq, DRM_MODE_ATOMIC_TEST_ONLY, NULL);
+        drmModeAtomicFree(freq);
+        fprintf(stderr, "drm: wf_plane fractional SRC_X probe: %s\n", fret == 0 ? "accepted" : "rejected");
     }
 
     wait_flip();

@@ -64,6 +64,12 @@ void drm_commit(void);
 void drm_set_modeset_cb(void (*cb)(void));
 /* One frame of the panel's mode in ms, rounded up (17 at 60 Hz); 17 before drm_init or when the mode has no rate */
 uint32_t drm_frame_ms(void);
+/* Hardware vblank clock & non-blocking event drain for vblank-locked waterfall pacing */
+int      drm_fd(void);
+void     drm_poll_events(void);
+bool     drm_flip_pending(void);
+uint32_t drm_vblank_period_us(void);
+uint64_t drm_vblank_now(uint64_t *next_edge_us);
 /* The screen as /dev/fb0 would hold it (480x800 BGRX) into path; false if not active */
 bool drm_dump(const char *path);
 /* dst = top (ARGB) over bottom (XRGB), n pixels */

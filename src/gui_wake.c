@@ -17,7 +17,7 @@
 
 static struct pollfd fds[MAX_FDS];
 static int           nfds;
-static int           efd = -1, ifd = -1;   /* events, input from threads */
+static int           efd = -1, ifd = -1, vfd = -1;  /* events, input from threads, DRM vblank fd */
 static bool          draw_pending;
 static uint32_t      draw_at;               /* lv_tick of the put-off draw */
 static uint32_t      draw_after;            /* the refresh timer's last_run when it was put off */
@@ -35,6 +35,13 @@ void gui_wake_init(void) {
 
 void gui_wake_add_fd(int fd) {
     if (fd >= 0 && nfds < MAX_FDS) {
+        fds[nfds++] = (struct pollfd){.fd = fd, .events = POLLIN};
+    }
+}
+
+void gui_wake_set_vblank_fd(int fd) {
+    if (fd >= 0 && vfd < 0 && nfds < MAX_FDS) {
+        vfd = fd;
         fds[nfds++] = (struct pollfd){.fd = fd, .events = POLLIN};
     }
 }
@@ -77,6 +84,9 @@ gui_wake_t gui_wake_wait(int32_t ms) {
             if (read(fds[i].fd, &v, sizeof(v)) < 0) {}
             if (fds[i].fd == ifd) woken = WAKE_INPUT;
             else if (!woken) woken = WAKE_EVENT;
+        } else if (fds[i].fd == vfd) {
+            /* DRM flip/vblank event: caller drains via drm_poll_events() */
+            if (!woken) woken = WAKE_EVENT;
         } else if (r & (POLLERR | POLLHUP | POLLNVAL)) {
             /* Gone (unplugged, a driver rebind) or failed: dropped, or poll would return at once forever. Before
              * POLLIN: evdev gives a removed device that still had events POLLIN too, and its read() fails with
