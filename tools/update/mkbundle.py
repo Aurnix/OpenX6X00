@@ -59,7 +59,7 @@ def main():
         for line in f:
             p = line.strip()
             p = "/" + os.path.normpath(p).lstrip("/")   # CMake writes "//etc/..." for the rootfs files
-            if p != "/" and not p.startswith(SKIP_PREFIXES):
+            if p != "/" and not p.startswith(SKIP_PREFIXES) and not p.endswith(".a"):
                 paths.add(p)
     paths.update(WEB_FILES)
     paths.update(LIB_FILES)
