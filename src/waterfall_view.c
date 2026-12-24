@@ -36,6 +36,7 @@
 #include "button_bar.h"
 #include "walkie.h"
 #include "wf3d_shape.h"
+#include "wf3d_gl.h"
 #include "closeup_view.h"
 #include "lv_drivers/display/drm.h"
 
@@ -1253,10 +1254,12 @@ static void d3_shape(const wf_row_t *row, int32_t center, uint32_t span, int32_t
 /* The glide's pictures between two rows so often, by 3D glide (Off, 30, 20, 15 a second; 1 is 30, as the switch's
  * on was); 0: no glide. The tuning keeps D3_MIN_MS */
 static uint32_t d3_glide_ms(void) {
-    static const uint32_t ms[] = {0, 33, 50, 67};
+    static const uint32_t ms_cpu[] = {0, 33, 50, 67};
+    static const uint32_t ms_gpu[] = {0, 16, 33, 50};  /* Mali-400 GLES2 unlocks true 60 fps glide! */
+    const uint32_t       *ms = wf3d_gl_active() ? ms_gpu : ms_cpu;
     int32_t               i = param_i_get(cfg_wf_3d_glide);
 
-    return i > 0 && i < (int32_t)(sizeof(ms) / sizeof(ms[0])) ? ms[i] : 0;
+    return i > 0 && i < 4 ? ms[i] : 0;
 }
 
 /* How far the newest row is to the next, 0 when it came to 1 when the next is due (the rows' interval from the
@@ -1515,17 +1518,82 @@ static void d3_draw(uint32_t *buf, uint16_t *buf16, bool portrait, d3_pic_t *pic
     sc.cx = pic->cx;
     sc.span = LV_MAX(1, LV_MIN(param_i_get(cfg_wf_3d_depth) * D3_STEP, h - 1));
 
-    d3_background(&o, &sc, bg, tilt, ref_x, n_refs);
-    for (int32_t x = 0; x < WIDTH; x++) {
-        horizon[x] = h;
-        front[x] = NAN;
-    }
-
     /* The newest in front, then each D3_STEP-th row by its number, at its age's depth; all from the newest of
      * this moment */
     uint16_t        top = __atomic_load_n(&newest, __ATOMIC_ACQUIRE);
     const wf_row_t *newest_row = row_from(top, 0);
     float           phase = d3_phase(top);
+
+    /* Mali-400 MP2 (lima) OpenGL ES 2.0 3D Waterfall path (runtime dlopen, automatic CPU RGB565 fallback) */
+    if (buf16 && portrait && !o.mono && newest_row->width && wf3d_gl_init()) {
+        static uint8_t gl_lv_store[WF3D_GL_MAX_TRACES][WIDTH];
+        static float   gl_peak_lv[WIDTH];
+        static int32_t gl_peak_center;
+        static uint32_t gl_peak_span, gl_peak_tick;
+
+        wf3d_gl_frame_t glf;
+        memset(&glf, 0, sizeof(glf));
+        glf.h        = h;
+        glf.stride   = height;
+        glf.strip    = pic->strip;
+        glf.hv       = sc.hv;
+        glf.amp      = sc.amp;
+        glf.rise     = sc.rise;
+        glf.shrink   = sc.shrink;
+        glf.cx       = sc.cx;
+        glf.phase    = phase / (float)D3_STEP;
+        glf.panel_bg = bg;
+        glf.accent   = accent;
+        glf.palette  = pal;
+        glf.ref_x    = ref_x;
+        glf.n_refs   = n_refs;
+
+        int32_t n_gl = 0;
+        for (int32_t age = 0; age <= sc.span && n_gl < WF3D_GL_MAX_TRACES; age++) {
+            const wf_row_t *row = row_from(top, age);
+            float           t   = (age + phase) / sc.span;
+            if (!row->width || (age > 0 && row->num % D3_STEP) || t > 1.0f) continue;
+            const uint8_t *blk;
+            const uint8_t *levels = d3_levels_of(row, pic->center, span, base, scale, lv, lv_blk, &blk);
+            memcpy(gl_lv_store[n_gl], levels, WIDTH);
+            glf.levels[n_gl] = gl_lv_store[n_gl];
+            n_gl++;
+        }
+        glf.n_traces = n_gl;
+        glf.span     = LV_MAX(2, sc.span / D3_STEP + 1);
+
+        if (n_gl >= 2) {
+            bool peaks_on = param_i_get(cfg_wf_3d_peak);
+            if (peaks_on) {
+                uint32_t now_ms = lv_tick_get();
+                float    fall_lv = (now_ms - gl_peak_tick) / 1000.0f * D3_PEAK_DECAY;
+                if (gl_peak_center != pic->center || gl_peak_span != span || fall_lv > 255.0f) {
+                    memset(gl_peak_lv, 0, sizeof(gl_peak_lv));
+                    gl_peak_center = pic->center;
+                    gl_peak_span   = span;
+                    fall_lv        = 0.0f;
+                }
+                gl_peak_tick = now_ms;
+                for (int32_t x = 0; x < WIDTH; x++) {
+                    float cur_v = (float)gl_lv_store[0][x];
+                    float dec_v = gl_peak_lv[x] - fall_lv;
+                    gl_peak_lv[x] = cur_v > dec_v ? cur_v : (dec_v > 0.0f ? dec_v : 0.0f);
+                }
+                glf.peaks = gl_peak_lv;
+            }
+            if (wf3d_gl_draw(buf16, &glf)) {
+                pic->phase = phase;
+                pic->num   = newest_row->num;
+                return;
+            }
+        }
+    }
+
+    d3_background(&o, &sc, bg, tilt, ref_x, n_refs);
+    for (int32_t x = 0; x < WIDTH; x++) {
+        horizon[x] = h;
+        front[x] = NAN;
+    }
 
     for (int32_t age = 0; age <= sc.span; age++) {
         const wf_row_t *row = row_from(top, age);

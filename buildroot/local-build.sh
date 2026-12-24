@@ -147,6 +147,13 @@ grep -q "select BR2_PACKAGE_AVAHI_DAEMON" $GUI_CONFIG_IN || sed -i "s/^\tselect 
 grep -q "avahi" $GUI_MK || sed -i "/^${GUI_VAR}_DEPENDENCIES/s/$/ avahi/" $GUI_MK
 grep -q "libdrm" $GUI_MK || sed -i "/^${GUI_VAR}_DEPENDENCIES/s/$/ libdrm/" $GUI_MK
 
+if [ "$MODEL" = "x6100" ]; then
+    echo "== Mali-400 MP2 (lima) OpenGL ES 2.0 + EGL + GBM (runtime dlopen by wf3d_gl.c)"
+    for o in MESA3D MESA3D_GALLIUM_DRIVER_LIMA MESA3D_OPENGL_EGL MESA3D_OPENGL_ES; do
+        grep -q "^BR2_PACKAGE_${o}=y" $DEFCONFIG || echo "BR2_PACKAGE_${o}=y" >> $DEFCONFIG
+    done
+fi
+
 echo "== Speech: RHVoice with its four free English voices, not a dependency of the GUI"
 # The GUI does not link RHVoice: src/speech_engine.c opens libRHVoice.so.5 when speech is first asked for, so the GUI
 # package depends on PulseAudio only and the same binary runs on a card image from before speech. The package itself
