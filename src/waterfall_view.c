@@ -406,18 +406,35 @@ static void row_pixels(const wf_row_t *row, uint32_t center, uint32_t span, size
     uint32_t half = span / 2;
     bool     apart = row_lo > hi || row_hi < lo;
 
-    for (size_t i = i0; i < i1; i++) {
-        int32_t  hz = center + (span * i + half) / WIDTH - half;
-        int32_t  d = hz - grid_lo;
-        uint32_t pos = d < 0 ? 0 : (uint32_t) d * (WATERFALL_NFFT << 3) / row->width;
-        uint32_t k = pos >> 3;
+    if (apart) {
+        for (size_t i = i0; i < i1; i++) {
+            out[i] = noise_at(row, i);
+        }
+        return;
+    }
 
-        if (apart || d < 0 || k < first || k + 2 >= end) {
+    /* Fixed-point Q16.16 incremental bin position (1/8-bin units in integer part): eliminates
+     * two 32-bit runtime divisions per pixel across all 800 pixels of every waterfall row. */
+    const int64_t scale_q16 = (int64_t)WATERFALL_NFFT << 19; /* (WATERFALL_NFFT << 3) << 16 */
+    const int64_t step_q16  = ((int64_t)span * scale_q16) / ((int64_t)WIDTH * row->width);
+    const int64_t base_hz   = (int64_t)center - (int64_t)half - (int64_t)grid_lo;
+    int64_t       pos_q16   = (base_hz * scale_q16 + ((int64_t)half * scale_q16) / WIDTH) / row->width
+                              + (int64_t)i0 * step_q16;
+
+    for (size_t i = i0; i < i1; i++, pos_q16 += step_q16) {
+        if (pos_q16 < 0) {
+            out[i] = noise_at(row, i);
+            continue;
+        }
+        uint32_t pos = (uint32_t)(pos_q16 >> 16);
+        uint32_t k   = pos >> 3;
+
+        if (k < first || k + 2 >= end) {
             out[i] = noise_at(row, i);
         } else {
             int16_t a = row->values[k], b = row->values[k + 1];
 
-            out[i] = a + (((b - a) * (pos - (k << 3))) >> 3);
+            out[i] = (uint8_t)(a + (((b - a) * (int32_t)(pos & 7u)) >> 3));
         }
     }
 }
