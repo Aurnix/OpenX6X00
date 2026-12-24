@@ -93,6 +93,12 @@ static bool             vfo_line_on = true;
 static bool             direct;
 static uint32_t        *strip;
 static uint16_t        *strip16;
+static uint8_t         *phosphor;       /* 60 Hz Digital Phosphor hit-density grid (POINTS x strip_h, portrait) */
+static int32_t          phosphor_view;  /* RF centre (Hz) phosphor[] currently holds */
+static uint8_t          phosphor_zoom;
+static uint16_t         phosphor_lut16[256];
+static uint32_t         phosphor_lut32[256];
+static uint32_t         phosphor_lut_bg = 0xdeadbeefu;
 static int32_t          strip_h;
 static int32_t          drawn_markers[16];
 
@@ -738,6 +744,146 @@ static void fill_columns(float min, float max, lv_coord_t shift) {
     }
 }
 
+/* Build 256-entry Digital Phosphor (DPO) heat-map LUT: panel bg -> deep indigo -> electric cyan -> gold -> white-hot */
+static void phosphor_lut_sync(uint32_t bg) {
+    if (phosphor_lut_bg == bg) return;
+    static const struct { uint8_t idx, r, g, b; } stops[] = {
+        {  0,   0,   0,   0}, /* replaced by bg */
+        { 18,  10,  26,  72}, /* faint QRN midnight indigo */
+        { 64,  14,  88, 198}, /* electric royal blue */
+        {128,  20, 212, 255}, /* vivid electric cyan */
+        {192, 255, 184,  36}, /* RF.Guru luminous gold */
+        {240, 255, 240, 170}, /* hot yellow-white */
+        {255, 255, 255, 255}, /* white-hot core */
+    };
+    const int nstops = (int)(sizeof(stops) / sizeof(stops[0]));
+    uint8_t br = (bg >> 16) & 0xff, bgc = (bg >> 8) & 0xff, bb = bg & 0xff;
+
+    for (int v = 0; v < 256; v++) {
+        uint8_t r, g, b;
+        if (v == 0) {
+            r = br; g = bgc; b = bb;
+        } else {
+            int s = 0;
+            while (s + 1 < nstops && v > stops[s + 1].idx) s++;
+            uint8_t r0 = s == 0 ? br  : stops[s].r;
+            uint8_t g0 = s == 0 ? bgc : stops[s].g;
+            uint8_t b0 = s == 0 ? bb  : stops[s].b;
+            uint8_t r1 = stops[s + 1].r, g1 = stops[s + 1].g, b1 = stops[s + 1].b;
+            int     span = stops[s + 1].idx - stops[s].idx;
+            int     t    = span > 0 ? (v - stops[s].idx) : 0;
+            r = (uint8_t)(r0 + (r1 - r0) * t / span);
+            g = (uint8_t)(g0 + (g1 - g0) * t / span);
+            b = (uint8_t)(b0 + (b1 - b0) * t / span);
+        }
+        uint32_t c32 = 0xff000000u | ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
+        phosphor_lut32[v] = c32;
+        phosphor_lut16[v] = sp_rgb32_to_565(c32);
+    }
+    phosphor_lut_bg = bg;
+}
+
+static inline void phosphor_add(uint8_t *col, int y, int h, uint8_t amt) {
+    if (y < 0 || y >= h) return;
+    unsigned v = (unsigned)col[y] + amt;
+    col[y] = v > 255u ? 255u : (uint8_t)v;
+}
+
+static void phosphor_render(float min, float max, lv_coord_t shift, uint32_t bg) {
+    int32_t h     = strip_h;
+    int32_t total = POINTS * h;
+
+    if (!phosphor) {
+        phosphor = calloc((size_t)total, 1);
+        if (!phosphor) return;
+        phosphor_view = vfo_hz - if_shift - waterfall_view_shift();
+        phosphor_zoom = zoom;
+    }
+
+    /* Slide phosphor density buffer horizontally when VFO tunes so persistent trails stay glued to RF signals */
+    int32_t cur_view = vfo_hz - if_shift - waterfall_view_shift();
+    int32_t span_hz  = SPAN_HZ / (zoom ? zoom : 1);
+    if (zoom != phosphor_zoom) {
+        memset(phosphor, 0, (size_t)total);
+        phosphor_view = cur_view;
+        phosphor_zoom = zoom;
+    } else if (cur_view != phosphor_view) {
+        int32_t px = (int32_t)(((int64_t)cur_view - phosphor_view) * POINTS / span_hz);
+        if (LV_ABS(px) >= POINTS / 2) {
+            memset(phosphor, 0, (size_t)total);
+            phosphor_view = cur_view;
+        } else if (px != 0) {
+            phosphor_view += (int32_t)((int64_t)px * span_hz / POINTS);
+            if (px > 0) {
+                memmove(phosphor + (size_t)px * h, phosphor, (size_t)(POINTS - px) * h);
+                memset(phosphor, 0, (size_t)px * h);
+            } else {
+                int32_t apx = -px;
+                memmove(phosphor, phosphor + (size_t)apx * h, (size_t)(POINTS - apx) * h);
+                memset(phosphor + (size_t)(POINTS - apx) * h, 0, (size_t)apx * h);
+            }
+        }
+    }
+
+    /* NEON exponential persistence decay: v -= (v + 7) >> 3 (~12.5% per frame, 16 px/insn) */
+    int32_t i = 0;
+#ifdef __ARM_NEON
+    uint8x16_t v7 = vdupq_n_u8(7);
+    for (; i + 16 <= total; i += 16) {
+        uint8x16_t v   = vld1q_u8(phosphor + i);
+        uint8x16_t dec = vshrq_n_u8(vqaddq_u8(v, v7), 3);
+        vst1q_u8(phosphor + i, vqsubq_u8(v, dec));
+    }
+#endif
+    for (; i < total; i++) {
+        uint8_t v = phosphor[i];
+        if (v) phosphor[i] = (uint8_t)(v - ((v + 7u) >> 3));
+    }
+
+    /* Deposit live spectrum trace hits (electron-beam vertical segment + soft bloom + subtle skirt) */
+    float   inv_range = (float)(h - 1) / (max - min);
+    int     prev_y    = -1;
+    bool    filled    = params.spectrum_filled.x;
+
+    for (int k = 0; k < POINTS; k++) {
+        int x = k + shift;
+        if (x < 0 || x >= POINTS) {
+            prev_y = -1;
+            continue;
+        }
+        float yf = (max - trace_db[k]) * inv_range;
+        int   y  = yf < 0.0f ? 0 : yf >= (float)(h - 1) ? (h - 1) : (int)(yf + 0.5f);
+        uint8_t *col = &phosphor[(POINTS - 1 - x) * h];
+
+        int y0 = prev_y < 0 ? y : LV_MIN(prev_y, y);
+        int y1 = prev_y < 0 ? y : LV_MAX(prev_y, y);
+        for (int yy = y0; yy <= y1; yy++) {
+            phosphor_add(col, yy, h, 88);
+        }
+        phosphor_add(col, y0 - 1, h, 36);
+        phosphor_add(col, y1 + 1, h, 36);
+        if (filled) {
+            /* Subtle luminous curtain underneath persistent peaks */
+            for (int yy = y1 + 1; yy < h; yy++) {
+                phosphor_add(col, yy, h, 10);
+            }
+        }
+        prev_y = y;
+    }
+
+    /* Map hit-density buffer through RGB565 / XRGB8888 phosphor heat-map LUT */
+    phosphor_lut_sync(bg);
+    if (strip16) {
+        for (int32_t j = 0; j < total; j++) {
+            strip16[j] = phosphor_lut16[phosphor[j]];
+        }
+    } else {
+        for (int32_t j = 0; j < total; j++) {
+            strip[j] = phosphor_lut32[phosphor[j]];
+        }
+    }
+}
+
 static void direct_render(void) {
     lv_coord_t h = lv_obj_get_height(obj);
     float      min, max;
@@ -750,8 +896,10 @@ static void direct_render(void) {
     if (h != strip_h) {
         free(strip);
         free(strip16);
+        free(phosphor);
         strip = NULL;
         strip16 = NULL;
+        phosphor = NULL;
 #if USE_DRM
         if (drm_primary_is_rgb565()) {
             strip16 = malloc((size_t)POINTS * h * sizeof(uint16_t));
@@ -769,30 +917,8 @@ static void direct_render(void) {
     uint32_t bg = TC(panel).full | 0xff000000u;
     uint16_t bg16 = sp_rgb32_to_565(bg);
     uint32_t line = trace_color().full | 0xff000000u;
+    bool     dpo  = param_i_get(cfg_spectrum_phosphor) && !theme_shape.mono;
 
-    int32_t total = POINTS * h;
-    int32_t i = 0;
-    if (strip16) {
-#ifdef __ARM_NEON
-        uint16x8_t vbg = vdupq_n_u16(bg16);
-        for (; i + 8 <= total; i += 8) {
-            vst1q_u16(strip16 + i, vbg);
-        }
-#endif
-        for (; i < total; i++) {
-            strip16[i] = bg16;
-        }
-    } else {
-#ifdef __ARM_NEON
-        uint32x4_t vbg = vdupq_n_u32(bg);
-        for (; i + 4 <= total; i += 4) {
-            vst1q_u32(strip + i, vbg);
-        }
-#endif
-        for (; i < total; i++) {
-            strip[i] = bg;
-        }
-    }
     levels(&min, &max);
     if (max <= min) {
         max = min + 1.0f;
@@ -800,17 +926,49 @@ static void direct_render(void) {
     lv_coord_t shift = trace_px(POINTS);
     int        from, to;
 
-    pthread_mutex_lock(&data_mux);
-    if (params.spectrum_peak.x && !data_tx) {
-        polyline(peak_db, 0, POINTS, min, max, shift, theme_shape.mono ? line : TC(off).full, false);
+    if (dpo) {
+        pthread_mutex_lock(&data_mux);
+        phosphor_render(min, max, shift, bg);
+        if (params.spectrum_peak.x && !data_tx) {
+            polyline(peak_db, 0, POINTS, min, max, shift, TC(off).full, false);
+        }
+        pthread_mutex_unlock(&data_mux);
+    } else {
+        int32_t total = POINTS * h;
+        int32_t i = 0;
+        if (strip16) {
+#ifdef __ARM_NEON
+            uint16x8_t vbg = vdupq_n_u16(bg16);
+            for (; i + 8 <= total; i += 8) {
+                vst1q_u16(strip16 + i, vbg);
+            }
+#endif
+            for (; i < total; i++) {
+                strip16[i] = bg16;
+            }
+        } else {
+#ifdef __ARM_NEON
+            uint32x4_t vbg = vdupq_n_u32(bg);
+            for (; i + 4 <= total; i += 4) {
+                vst1q_u32(strip + i, vbg);
+            }
+#endif
+            for (; i < total; i++) {
+                strip[i] = bg;
+            }
+        }
+        pthread_mutex_lock(&data_mux);
+        if (params.spectrum_peak.x && !data_tx) {
+            polyline(peak_db, 0, POINTS, min, max, shift, theme_shape.mono ? line : TC(off).full, false);
+        }
+        if (params.spectrum_filled.x) {
+            fill_columns(min, max, shift);
+        }
+        if (!params.spectrum_filled.x || fill_own() || fill_grad() || fill_level()) {
+            polyline(trace_db, 0, POINTS, min, max, shift, line, false);
+        }
+        pthread_mutex_unlock(&data_mux);
     }
-    if (params.spectrum_filled.x) {
-        fill_columns(min, max, shift);
-    }
-    if (!params.spectrum_filled.x || fill_own() || fill_grad() || fill_level()) {
-        polyline(trace_db, 0, POINTS, min, max, shift, line, false);
-    }
-    pthread_mutex_unlock(&data_mux);
     if (kept_side(&from, &to)) {   /* 1bit: dotted ink, no half tone */
         polyline(kept_db, from, to, min, max, 0, theme_shape.mono ? line : kept_color(trace_color(), TC(panel)).full,
                  true);
