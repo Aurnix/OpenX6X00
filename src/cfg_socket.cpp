@@ -96,7 +96,7 @@ static const struct {
     {"wf_fixed_jump", &cfg_sm.p_wf_fixed_jump, 0, 2},  /* Fixed mode: live, waterfall_view.c reads them */
     {"wf_fixed_after", &cfg_sm.p_wf_fixed_after, 0, 2},
     {"auto_level", &cfg_sm.p_auto_level_enabled, 0, 1},
-    {"wf_speed", &cfg_sm.p_waterfall_speed, 1, 5},
+    {"wf_speed", &cfg_sm.p_waterfall_speed, 1, 6},
     {"band_plan", &cfg_sm.p_band_plan, 0, 1},
     {"cluster_spots_wf", &cfg_sm.p_cluster_spots_wf, 0, 1},
     {"cluster_column", &cfg_sm.p_cluster_column, 0, 1},

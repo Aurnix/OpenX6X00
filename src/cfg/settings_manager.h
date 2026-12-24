@@ -354,8 +354,8 @@ class SettingsManager {
     Parameter<int32_t> p_smeter_rfg{"smeter_rfg", 60, 0, 200,
         StorageType::GLOBAL, pending_writes_, &global_params_};
     // Waterfall lines/s: 1 = 5, 2 = 7.5 (frames averaged, less noisy),
-    // 3 = 15 (default), 4 = 20, 5 = 30
-    Parameter<int32_t> p_waterfall_speed{"waterfall_speed", 3, 1, 5,
+    // 3 = 15 (default), 4 = 20, 5 = 30 (1:1 baseband), 6 = 60 (half-hop 50% overlap)
+    Parameter<int32_t> p_waterfall_speed{"waterfall_speed", 3, 1, 6,
         StorageType::GLOBAL, pending_writes_, &global_params_};
     // Spectrum and waterfall: 0 = VFO centered (the view follows it), 1 = fixed span (the VFO line moves)
     Parameter<int32_t> p_wf_mode{"wf_mode", 0, 0, 1,

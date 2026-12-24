@@ -301,13 +301,13 @@ void waterfall_data(float *db, uint16_t size, bool tx, uint32_t base_freq, uint3
     }
 
     /* Speed 1 and 2 average 3 and 2 frames into one line (5 and 7.5 lines/s);
-     * 4 and 5 get faster frames from the DSP */
-    static const uint8_t speed_frames[] = {3, 2, 1, 1, 1};
+     * 4, 5 and 6 get faster frames from the DSP (6 = 60 fps half-hop) */
+    static const uint8_t speed_frames[] = {3, 2, 1, 1, 1, 1};
     static float    acc[WATERFALL_NFFT];
     static int      acc_n, acc_frames;     /* the frames in the line, and since the line before */
     static bool     acc_fresh;
     static uint32_t acc_freq;
-    int             frames = speed_frames[LV_CLAMP(1, param_i_get(cfg_waterfall_speed), 5) - 1];
+    int             frames = speed_frames[LV_CLAMP(1, param_i_get(cfg_waterfall_speed), 6) - 1];
     /* Where the frame was taken: with no frequency from the base (the OEM X6100 base) the GUI's,
      * else a line averaged frames of several tuning steps. In TX where the frame is drawn centred
      * then: the key tone over the zoom from the dial with Xiegu's X6100 base from 1.1.9 on
@@ -488,12 +488,12 @@ static inline uint16_t wf_pixel16(uint8_t v, int x, const wf_row_t *row) {
     return rgb32_to_565(mono_dither(theme_wf_density()[v], x, row->seq) ? theme_shape.ink : theme_shape.paper);
 }
 
-/* Pixels i0..i1-1 of a landscape row (age 0 the newest) into portrait column age
+/* Pixels i0..i1-1 of a landscape row (src_age=0 is newest) into portrait column dst_age
  * of wfp (or native RGB565 wfp16), at the image's centre */
-static void direct_column(int32_t age, uint32_t span, size_t i0, size_t i1) {
+static void direct_column_at(int32_t dst_age, int32_t src_age, uint32_t span, size_t i0, size_t i1) {
     uint8_t         px[WIDTH];
-    const wf_row_t *row = row_at(age);
-    const int32_t   col = (wfp_head + age) % height;
+    const wf_row_t *row = row_at(src_age);
+    const int32_t   col = (wfp_head + dst_age) % height;
 
     row_pixels(row, wfp_center, span, i0, i1, px);
     if (wfp16) {
@@ -511,6 +511,10 @@ static void direct_column(int32_t age, uint32_t span, size_t i0, size_t i1) {
             wfp[(WIDTH - 1 - i) * height + col] = wf_pixel(px[i], i + dither_x, row) | 0xff000000;
         }
     }
+}
+
+static void direct_column(int32_t age, uint32_t span, size_t i0, size_t i1) {
+    direct_column_at(age, age, span, i0, i1);
 }
 
 /* Direct mode: the waterfall area of the GUI fully transparent (alpha 0), drawn
@@ -2008,11 +2012,31 @@ static void refresh_waterfall(void *arg) {
     strip_set(closeup_height(height));  /* 0 out of 3D: the DSP stops the close-up */
     d3_drawn_buf = NULL;            /* 2D draws over it: 3D again from the whole background */
     {
-        int n = __atomic_exchange_n(&new_rows, 0, __ATOMIC_ACQUIRE);
+        int n = __atomic_load_n(&new_rows, __ATOMIC_ACQUIRE);
 
         if (direct) {
-            direct_redraw(n);
+            /* Speed 6 (half-hop): two rows arrive per 35 ms packet; pace 1 row per 16 ms vblank
+             * so hardware SRC_X panning glides smoothly at ~56-60 fps instead of jumping 2 px @ 28 Hz. */
+            if (param_i_get(cfg_waterfall_speed) >= 6 && n == 2 && !wfp_full && wfp_center == wf_center_freq) {
+                __atomic_sub_fetch(&new_rows, 1, __ATOMIC_ACQ_REL);
+                uint32_t  bw = shown_span();
+                lv_area_t a;
+                if (shown(obj) && backlight_seen() && wfp_bw == bw) {
+                    if (wfp16) wf_palette16_sync();
+                    wfp_head = (wfp_head - 1 + height) % height;
+                    direct_column_at(0, 1, bw, 0, WIDTH);   /* older of the two half-hop rows first */
+                    lv_obj_get_coords(obj, &a);
+#if USE_DRM
+                    if (wfp16) drm_wf_pan_present16(wfp16, a.y1, height, wfp_head, 1);
+                    else       drm_wf_present_ring(wfp, a.y1, height, wfp_head);
+#endif
+                }
+            } else {
+                n = __atomic_exchange_n(&new_rows, 0, __ATOMIC_ACQUIRE);
+                direct_redraw(n);
+            }
         } else {
+            n = __atomic_exchange_n(&new_rows, 0, __ATOMIC_ACQUIRE);
             image_redraw(n);
         }
     }
@@ -2155,8 +2179,13 @@ int32_t waterfall_view_shift(void) {
     return rc - view_center;
 }
 
-/* One step of the horizontal scroll towards the VFO (direct mode: every 20 ms) */
+/* One step of the horizontal scroll towards the VFO (direct mode: every 16 ms = 60 Hz) */
 static void do_scroll_timer(lv_timer_t *t) {
+    /* Drain any paced half-hop row queued by Speed 6 on the very next 60 Hz vblank */
+    if (!d3_on() && __atomic_load_n(&new_rows, __ATOMIC_ACQUIRE) > 0) {
+        refresh_waterfall(NULL);
+    }
+
     int32_t target = radio_center_freq - waterfall_view_shift();
 
     if (wf_center_freq == target) {
@@ -2534,7 +2563,7 @@ void waterfall_set_height(lv_coord_t h) {
             wf_palette16_sync();
         }
 #endif
-        lv_timer_create(do_scroll_timer, 20, NULL);
+        lv_timer_create(do_scroll_timer, 16, NULL);
     } else {
         frame = lv_img_buf_alloc(WIDTH, height, LV_IMG_CF_TRUE_COLOR);
     }

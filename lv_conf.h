@@ -38,7 +38,7 @@
 #define LV_TICK_CUSTOM_SYS_TIME_EXPR (lv_tick_mono_ms())
 
 /* Screen refresh about 30 per second; keys and knobs read every 10 ms */
-#define LV_DISP_DEF_REFR_PERIOD 33      /*[ms]*/
+#define LV_DISP_DEF_REFR_PERIOD 16      /*[ms] 60 Hz panel refresh */
 #define LV_INDEV_DEF_READ_PERIOD 10     /*[ms]*/
 
 /* Layer buffers big enough for a whole 800x480 transparent window strip */

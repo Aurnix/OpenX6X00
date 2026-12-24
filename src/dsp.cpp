@@ -503,17 +503,18 @@ static void spectrum_follow_tx(bool tx, uint32_t freq) {
     was_tx = tx;
 }
 
-/* Waterfall speed 4 and 5 run at 20 and full baseband packet rate (~28-30 fps; 25 ms threshold
- * avoids skipping 33-35 ms STM32 packets due to jitter). Spectrum follows the same cadence. */
+/* Waterfall speed 4 = 20 fps, 5 = full baseband packet rate (~28-30 fps), 6 = 60 fps half-hop.
+ * Spectrum follows the same cadence (capped at ~30 fps on speed 6 so spectrum stays crisp). */
 static uint8_t wf_frame_ms() {
-    static const uint8_t frame_ms[] = {FRAME_MS, FRAME_MS, FRAME_MS, 1000 / 20, 25};
+    static const uint8_t frame_ms[] = {FRAME_MS, FRAME_MS, FRAME_MS, 1000 / 20, 25, 0};
 
-    return frame_ms[std::clamp(cfg_sm.p_waterfall_speed.get(), 1, 5) - 1];
+    return frame_ms[std::clamp(cfg_sm.p_waterfall_speed.get(), 1, 6) - 1];
 }
 
 static void spectrum_frame(Panorama *sp, Panorama *wf, bool shared_fft, uint64_t now, bool tx, uint32_t freq, uint8_t fft_dec) {
-    bool has_data = shared_fft ? (wf && wf->sp_ready()) : sp->ready();
-    if (now - sp_time <= wf_frame_ms() || !has_data)
+    bool    has_data = shared_fft ? (wf && wf->sp_ready()) : sp->ready();
+    uint8_t gate     = std::max<uint8_t>(wf_frame_ms(), 16);
+    if (now - sp_time <= gate || !has_data)
         return;
 
     if (shared_fft)
@@ -535,7 +536,8 @@ static void spectrum_frame(Panorama *sp, Panorama *wf, bool shared_fft, uint64_t
 }
 
 static bool waterfall_frame(Panorama *wf, uint64_t now) {
-    if (now - wf_time <= wf_frame_ms() || settle || !wf->ready())
+    uint8_t gate = wf_frame_ms();
+    if ((gate > 0 && now - wf_time <= gate) || settle || !wf->ready())
         return false;
 
     wf->take(wf_lin);
@@ -633,11 +635,32 @@ void dsp_samples(cfloat *buf_samples, uint16_t size, bool tx, uint32_t base_freq
     Panorama *wf = vary_freq ? NULL : (tx ? wf_tx : wf_rx);
 
     firdecim_crcf decim = tx ? decim_tx : decim_rx;
-    pthread_mutex_lock(&mux);
-    feed(buf_samples, size, decim, sp, wf);
-    if (spectrum_on())
-        spectrum_frame(sp, wf, (wf != NULL && !decim), now, tx, base_freq, fft_dec);
-    pthread_mutex_unlock(&mux);
+    bool half_hop = (cfg_sm.p_waterfall_speed.get() >= 6) && wf && !tx && !decim && size >= 256;
+    if (half_hop) {
+        /* Speed 6 (~56-60 fps): split each 512-sample baseband packet into two 50%-overlapping
+         * 256-sample hops through the 1024-pt FFT so two real RF waterfall rows emit per packet. */
+        uint16_t h1 = size / 2;
+        uint16_t h2 = size - h1;
+
+        pthread_mutex_lock(&mux);
+        feed(buf_samples, h1, NULL, sp, wf);
+        pthread_mutex_unlock(&mux);
+        if (waterfall_frame(wf, now)) {
+            frame_out(now, tx, base_freq);
+        }
+
+        pthread_mutex_lock(&mux);
+        feed(buf_samples + h1, h2, NULL, sp, wf);
+        if (spectrum_on())
+            spectrum_frame(sp, wf, true, now, tx, base_freq, fft_dec);
+        pthread_mutex_unlock(&mux);
+    } else {
+        pthread_mutex_lock(&mux);
+        feed(buf_samples, size, decim, sp, wf);
+        if (spectrum_on())
+            spectrum_frame(sp, wf, (wf != NULL && !decim), now, tx, base_freq, fft_dec);
+        pthread_mutex_unlock(&mux);
+    }
 
     uint32_t cu_span = tx || !waterfall_enabled.load(std::memory_order_relaxed) ? 0 : closeup_span();
 

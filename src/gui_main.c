@@ -168,6 +168,15 @@ bool main_display_portrait(bool on) {
 #endif
 }
 
+#ifdef TURBO_PGO_GEN
+extern void __gcov_dump(void);
+static volatile sig_atomic_t pgo_dump_requested;
+static void pgo_dump_signal(int sig) {
+    (void)sig;
+    pgo_dump_requested = 1;
+}
+#endif
+
 /* The panel: DRM planes (the GUI over the waterfall) when the kernel has them, the old
  * framebuffer otherwise */
 static void panel_open(void) {
@@ -469,6 +478,13 @@ static void gui_loop(void) {
             if (host_panel_dump("/tmp/screen.raw.tmp")) rename("/tmp/screen.raw.tmp", "/tmp/screen.raw");
         }
 #endif
+#ifdef TURBO_PGO_GEN
+        if (pgo_dump_requested) {
+            pgo_dump_requested = 0;
+            __gcov_dump();
+            fprintf(stderr, "pgo: profile counters flushed\n");
+        }
+#endif
         if (!drawn) {
             drawn = true;
             start_trace("first frame");
@@ -515,6 +531,9 @@ static void gui_loop(void) {
 }
 
 int main(void) {
+#ifdef TURBO_PGO_GEN
+    signal(SIGUSR2, pgo_dump_signal);
+#endif
     tick_start();       /* LVGL's clock, from the start */
     gui_wake_init();    /* the loop's wake, before any thread that posts to it */
     scheduler_init();   /* this is the GUI thread */

@@ -3,6 +3,15 @@ name: Fast GUI Build (X6100)
 on:
   workflow_dispatch:
     inputs:
+      pgo_mode:
+        description: 'Profile-Guided Optimization mode'
+        required: false
+        default: 'none'
+        type: choice
+        options:
+          - none
+          - generate
+          - use
       extra_cmake_args:
         description: 'Extra CMake arguments (optional)'
         required: false
@@ -56,6 +65,7 @@ jobs:
 
     - name: Configure and build x6100_gui
       env:
+        PGO_MODE: ${{ inputs.pgo_mode }}
         EXTRA_CMAKE_ARGS: ${{ inputs.extra_cmake_args }}
       run: |
         SDK="$RUNNER_TEMP/sdk"
@@ -64,12 +74,31 @@ jobs:
         if [ -f "$RADE_DIR/lib/librade.a" ]; then
           RADE_OPT="-DRADE_PREFIX=$RADE_DIR"
         fi
+        PGO_C=""
+        PGO_LD=""
+        if [ "$PGO_MODE" = "generate" ]; then
+          PGO_C="-DTURBO_PGO_GEN=1 -fprofile-generate=/tmp/x6100-pgo -fprofile-correction"
+          PGO_LD="-fprofile-generate=/tmp/x6100-pgo"
+        elif [ "$PGO_MODE" = "use" ]; then
+          if [ ! -f x6100_gui/pgo/x6100-pgo.tar.gz ]; then
+            echo "::error::Missing x6100_gui/pgo/x6100-pgo.tar.gz for pgo_mode=use"
+            exit 1
+          fi
+          mkdir -p /tmp/x6100-pgo
+          tar -xzf x6100_gui/pgo/x6100-pgo.tar.gz -C /tmp/x6100-pgo
+          echo "Loaded $(find /tmp/x6100-pgo -name '*.gcda' | wc -l) .gcda profile files"
+          PGO_C="-fprofile-use=/tmp/x6100-pgo -fprofile-correction -Wno-missing-profile"
+          PGO_LD="-fprofile-use=/tmp/x6100-pgo"
+        fi
         # shellcheck disable=SC2086
         cmake -S x6100_gui -B build \
           -DCMAKE_TOOLCHAIN_FILE="$SDK/share/buildroot/toolchainfile.cmake" \
           -DCMAKE_AR="$SDK/bin/arm-buildroot-linux-gnueabihf-gcc-ar" \
           -DCMAKE_RANLIB="$SDK/bin/arm-buildroot-linux-gnueabihf-gcc-ranlib" \
           -DCMAKE_BUILD_TYPE=Release \
+          -DCMAKE_C_FLAGS="$PGO_C" \
+          -DCMAKE_CXX_FLAGS="$PGO_C" \
+          -DCMAKE_EXE_LINKER_FLAGS="$PGO_LD" \
           -DHW_BACKEND=x6100 \
           $RADE_OPT \
           $EXTRA_CMAKE_ARGS
