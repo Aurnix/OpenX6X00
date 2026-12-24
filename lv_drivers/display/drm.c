@@ -96,8 +96,15 @@ static uint32_t             conn_id, crtc_id;
 static int                  crtc_idx;
 static drmModeModeInfo      mode;
 static plane_t              primary, overlay;
+static plane_t              wf_plane;       /* dedicated 2D waterfall plane (zpos=1, RGB565, 2x-wide SRC_X ring) */
 static plane_t              *gui;           /* the plane LVGL draws to */
 static bool                 planes;         /* the GUI on the overlay, the waterfall on the primary */
+static bool                 primary_rgb565; /* primary waterfall plane uses 16-bit RGB565 (half DRAM bandwidth) */
+static bool                 wf_pan_avail;   /* 3rd plane allocated for hardware SRC_X ring panning */
+static bool                 wf_pan_active;  /* wf_plane is currently enabled on CRTC */
+static bool                 wf_pan_disable; /* disable wf_plane on next atomic commit */
+static bool                 wf_pan_tested;  /* ATOMIC_TEST_ONLY passed for SRC_X panning */
+static int32_t              wf_pan_x, wf_pan_w, wf_pan_head;
 static bool                 crtc_set;
 static void                 (*modeset_cb)(void);    /* drm_set_modeset_cb() */
 static volatile bool        flip_pending;
@@ -233,8 +240,9 @@ static bool find_plane(plane_t *pl, uint64_t type, uint32_t fourcc, uint32_t ski
     return ok;
 }
 
-static bool alloc_buf(struct drm_buffer *buf, uint32_t fourcc) {
-    struct drm_mode_create_dumb creq = { .width = PANEL_W, .height = PANEL_H, .bpp = 32 };
+static bool alloc_buf_wh(struct drm_buffer *buf, uint32_t width, uint32_t height, uint32_t fourcc) {
+    uint32_t bpp = (fourcc == DRM_FORMAT_RGB565) ? 16 : 32;
+    struct drm_mode_create_dumb creq = { .width = width, .height = height, .bpp = bpp };
     struct drm_mode_map_dumb    mreq = { 0 };
     uint32_t                    handles[4] = { 0 }, pitches[4] = { 0 }, offsets[4] = { 0 };
 
@@ -262,11 +270,15 @@ static bool alloc_buf(struct drm_buffer *buf, uint32_t fourcc) {
     /* The byte order of lv_color32_t (B, G, R, A) */
     handles[0] = buf->handle;
     pitches[0] = buf->pitch;
-    if (drmModeAddFB2(fd, PANEL_W, PANEL_H, fourcc, handles, pitches, offsets, &buf->fb_id, 0)) {
+    if (drmModeAddFB2(fd, width, height, fourcc, handles, pitches, offsets, &buf->fb_id, 0)) {
         err("add fb: %s", strerror(errno));
         return false;
     }
     return true;
+}
+
+static bool alloc_buf(struct drm_buffer *buf, uint32_t fourcc) {
+    return alloc_buf_wh(buf, PANEL_W, PANEL_H, fourcc);
 }
 
 static bool alloc_plane(plane_t *pl, uint32_t fourcc) {
@@ -343,27 +355,38 @@ static void rotate_area(const lv_area_t *a, const uint32_t *src) {
     int32_t x = 0, y = 0;
 
 #ifdef __ARM_NEON
-    /* 4x4 blocks: transpose in registers, store 4 portrait rows of 4 pixels */
-    for (y = 0; y + 4 <= h; y += 4) {
-        for (x = 0; x + 4 <= w; x += 4) {
-            const uint32_t *s = src + y * w + x;
-            uint32_t *d = shadow + (LAND_W - 1 - (a->x1 + x)) * PANEL_W + a->y1 + y;
+    /* 16x16 L1-tiled 4x4 NEON transpose: improves cache locality across the 1,920-byte portrait
+     * row stride on the Cortex-A7's 32 KB 4-way L1D cache. */
+    const int32_t w4 = w & ~3;
+    const int32_t h4 = h & ~3;
+    for (int32_t y0 = 0; y0 < h4; y0 += 16) {
+        int32_t y1 = y0 + 16 < h4 ? y0 + 16 : h4;
+        for (int32_t x0 = 0; x0 < w4; x0 += 16) {
+            int32_t x1 = x0 + 16 < w4 ? x0 + 16 : w4;
+            for (int32_t yy = y0; yy < y1; yy += 4) {
+                for (int32_t xx = x0; xx < x1; xx += 4) {
+                    const uint32_t *s = src + yy * w + xx;
+                    uint32_t *d = shadow + (LAND_W - 1 - (a->x1 + xx)) * PANEL_W + a->y1 + yy;
 
-            uint32x4x2_t t0 = vtrnq_u32(vld1q_u32(s), vld1q_u32(s + w));
-            uint32x4x2_t t1 = vtrnq_u32(vld1q_u32(s + 2 * w), vld1q_u32(s + 3 * w));
+                    __builtin_prefetch(s + 4 * w, 0, 1);
+                    uint32x4x2_t t0 = vtrnq_u32(vld1q_u32(s), vld1q_u32(s + w));
+                    uint32x4x2_t t1 = vtrnq_u32(vld1q_u32(s + 2 * w), vld1q_u32(s + 3 * w));
 
-            vst1q_u32(d, vcombine_u32(vget_low_u32(t0.val[0]), vget_low_u32(t1.val[0])));
-            vst1q_u32(d - PANEL_W, vcombine_u32(vget_low_u32(t0.val[1]), vget_low_u32(t1.val[1])));
-            vst1q_u32(d - 2 * PANEL_W, vcombine_u32(vget_high_u32(t0.val[0]), vget_high_u32(t1.val[0])));
-            vst1q_u32(d - 3 * PANEL_W, vcombine_u32(vget_high_u32(t0.val[1]), vget_high_u32(t1.val[1])));
-        }
-        /* right edge of this band */
-        for (int32_t yy = y; yy < y + 4; yy++) {
-            for (int32_t xx = x; xx < w; xx++) {
-                shadow[(LAND_W - 1 - (a->x1 + xx)) * PANEL_W + a->y1 + yy] = src[yy * w + xx];
+                    vst1q_u32(d, vcombine_u32(vget_low_u32(t0.val[0]), vget_low_u32(t1.val[0])));
+                    vst1q_u32(d - PANEL_W, vcombine_u32(vget_low_u32(t0.val[1]), vget_low_u32(t1.val[1])));
+                    vst1q_u32(d - 2 * PANEL_W, vcombine_u32(vget_high_u32(t0.val[0]), vget_high_u32(t1.val[0])));
+                    vst1q_u32(d - 3 * PANEL_W, vcombine_u32(vget_high_u32(t0.val[1]), vget_high_u32(t1.val[1])));
+                }
             }
         }
     }
+    /* right edge of the NEON-covered rows */
+    for (int32_t yy = 0; yy < h4; yy++) {
+        for (int32_t xx = w4; xx < w; xx++) {
+            shadow[(LAND_W - 1 - (a->x1 + xx)) * PANEL_W + a->y1 + yy] = src[yy * w + xx];
+        }
+    }
+    y = h4;
 #endif
 
     /* bottom rows (all rows without NEON) */
@@ -459,25 +482,58 @@ bool drm_init(void) {
     }
 
     drmSetClientCap(fd, DRM_CLIENT_CAP_UNIVERSAL_PLANES, 1);
-    planes = drmSetClientCap(fd, DRM_CLIENT_CAP_ATOMIC, 1) == 0 &&
-             find_plane(&primary, DRM_PLANE_TYPE_PRIMARY, DRM_FORMAT_XRGB8888, 0) &&
-             find_plane(&overlay, DRM_PLANE_TYPE_OVERLAY, DRM_FORMAT_ARGB8888, primary.id);
+    bool atomic_ok = drmSetClientCap(fd, DRM_CLIENT_CAP_ATOMIC, 1) == 0;
+    primary_rgb565 = false;
+    wf_pan_avail = false;
+    wf_pan_active = false;
+    wf_pan_disable = false;
+    wf_pan_tested = false;
+    planes = false;
+    /* Probe 3-plane layout first: primary (zpos=0, RGB565), wf_plane (zpos=1, RGB565 2x-wide SRC_X ring),
+     * overlay (zpos=2, ARGB8888 GUI — 1 alpha layer, honoring Allwinner DE1.0 NUM_ALPHA_LAYERS=1). */
+    if (atomic_ok && find_plane(&primary, DRM_PLANE_TYPE_PRIMARY, DRM_FORMAT_RGB565, 0)) {
+        if (find_plane(&wf_plane, DRM_PLANE_TYPE_OVERLAY, DRM_FORMAT_RGB565, primary.id) &&
+            find_plane(&overlay, DRM_PLANE_TYPE_OVERLAY, DRM_FORMAT_ARGB8888, wf_plane.id))
+        {
+            planes = true;
+            primary_rgb565 = true;
+            wf_pan_avail = true;
+        } else if (find_plane(&overlay, DRM_PLANE_TYPE_OVERLAY, DRM_FORMAT_ARGB8888, primary.id)) {
+            planes = true;
+            primary_rgb565 = true;
+        }
+    }
+    if (!planes && atomic_ok &&
+        find_plane(&primary, DRM_PLANE_TYPE_PRIMARY, DRM_FORMAT_XRGB8888, 0) &&
+        find_plane(&overlay, DRM_PLANE_TYPE_OVERLAY, DRM_FORMAT_ARGB8888, primary.id))
+    {
+        planes = true;
+    }
 
+    uint32_t primary_fmt = primary_rgb565 ? DRM_FORMAT_RGB565 : DRM_FORMAT_XRGB8888;
     shadow = calloc(PANEL_W * PANEL_H, 4);
     wf_shadow = planes ? calloc(PANEL_W * PANEL_H, 4) : NULL;
 
-    if (!shadow || (planes && !wf_shadow) || !alloc_plane(&primary, DRM_FORMAT_XRGB8888) ||
+    if (!shadow || (planes && !wf_shadow) || !alloc_plane(&primary, primary_fmt) ||
         (planes && !alloc_plane(&overlay, DRM_FORMAT_ARGB8888)))
     {
         err("buffers not allocated, fbdev is used");
         free_plane(&primary);
         free_plane(&overlay);
+        free_plane(&wf_plane);
         free(shadow);
         free(wf_shadow);
         shadow = wf_shadow = NULL;
+        primary_rgb565 = false;
+        wf_pan_avail = false;
         close(fd);              /* also frees the dumb buffers and their fbs */
         fd = -1;
         return false;
+    }
+    if (wf_pan_avail && !alloc_buf_wh(&wf_plane.bufs[0], PANEL_W * 2, PANEL_H, DRM_FORMAT_RGB565)) {
+        err("wf_plane 2x buffer alloc failed, falling back to 2-plane RGB565");
+        free_plane(&wf_plane);
+        wf_pan_avail = false;
     }
     gui = planes ? &overlay : &primary;
 
@@ -485,8 +541,13 @@ bool drm_init(void) {
     frame[0].full = true;
     frame[1].full = true;
 
-    fprintf(stderr, "drm: %ux%u, connector %u, crtc %u, %s\n", mode.hdisplay, mode.vdisplay, conn_id, crtc_id,
-            planes ? "GUI on the overlay plane, waterfall on the primary" : "one plane");
+    fprintf(stderr, "drm: %ux%u, connector %u, crtc %u, %s (pri=%u ovl=%u wf=%u)\n",
+            mode.hdisplay, mode.vdisplay, conn_id, crtc_id,
+            planes ? (wf_pan_avail ? "3-plane: GUI(ARGB8888) + WF(RGB565 HW-pan) + PRI(RGB565)"
+                      : primary_rgb565 ? "GUI on overlay (ARGB8888), waterfall on primary (RGB565 zero-copy)"
+                                       : "GUI on overlay (ARGB8888), waterfall on primary (XRGB8888 zero-copy)")
+                   : "one plane",
+            primary.id, planes ? overlay.id : 0, wf_pan_avail ? wf_plane.id : 0);
     return true;
 #endif /* BOARD_FB_ROTATE_90 */
 }
@@ -495,8 +556,15 @@ bool drm_planes(void) {
     return planes;
 }
 
+bool drm_primary_is_rgb565(void) {
+    return planes && primary_rgb565;
+}
+
 void drm_set_portrait(bool on) {
     portrait_mode = on;
+    if (on && wf_pan_active) {
+        wf_pan_disable = true;
+    }
     frame[0].full = true;       /* both buffers get the whole GUI again */
     frame[1].full = true;
 }
@@ -554,9 +622,70 @@ static struct {
 } strips[MAX_STRIPS];
 static int nstrips;
 
-static void copy_cols(struct drm_buffer *buf, int32_t x, int32_t w) {
+static inline void copy_xrgb_to_rgb565(uint16_t *dst, const uint32_t *src, int32_t n) {
+    int32_t i = 0;
+#ifdef __ARM_NEON
+    /* lv_color32_t is (B, G, R, A) in memory -> DRM_FORMAT_RGB565 (R5<<11 | G6<<5 | B5) */
+    for (; i + 8 <= n; i += 8) {
+        uint8x8x4_t px  = vld4_u8((const uint8_t *)(src + i));
+        uint16x8_t  out = vshll_n_u8(px.val[2], 8);
+        out = vsriq_n_u16(out, vshll_n_u8(px.val[1], 8), 5);
+        out = vsriq_n_u16(out, vshll_n_u8(px.val[0], 8), 11);
+        vst1q_u16(dst + i, out);
+    }
+#endif
+    for (; i < n; i++) {
+        uint32_t c = src[i];
+        dst[i] = (uint16_t)(((c >> 8) & 0xF800u) | ((c >> 5) & 0x07E0u) | ((c >> 3) & 0x001Fu));
+    }
+}
+
+static void copy_cols_between(struct drm_buffer *dst, const struct drm_buffer *src, int32_t x, int32_t w) {
+    size_t bpp = primary_rgb565 ? 2 : 4;
+    size_t n   = (size_t)w * bpp;
+    size_t off = (size_t)x * bpp;
+
     for (int32_t y = 0; y < PANEL_H; y++) {
-        memcpy(buf->map + y * buf->pitch + x * 4, wf_shadow + y * PANEL_W + x, w * 4);
+        memcpy(dst->map + y * dst->pitch + off, src->map + y * src->pitch + off, n);
+    }
+}
+
+/* Reconstruct cached 32-bit wf_shadow on demand (only for screenshots, screen rec, or remote browser) */
+static void wf_shadow_sync(void) {
+    if (!planes || !wf_shadow) {
+        return;
+    }
+    const struct drm_buffer *buf = &primary.bufs[primary.ready ? primary.back : (primary.back ^ 1)];
+    if (!primary_rgb565) {
+        for (int32_t y = 0; y < PANEL_H; y++) {
+            memcpy(wf_shadow + y * PANEL_W, buf->map + y * buf->pitch, PANEL_W * 4);
+        }
+    } else {
+        for (int32_t y = 0; y < PANEL_H; y++) {
+            const uint16_t *s = (const uint16_t *)(buf->map + y * buf->pitch);
+            uint32_t       *d = wf_shadow + y * PANEL_W;
+            for (int32_t x = 0; x < PANEL_W; x++) {
+                uint16_t p = s[x];
+                uint32_t r = ((p >> 11) & 0x1Fu); r = (r << 3) | (r >> 2);
+                uint32_t g = ((p >> 5)  & 0x3Fu); g = (g << 2) | (g >> 4);
+                uint32_t b = (p         & 0x1Fu); b = (b << 3) | (b >> 2);
+                d[x] = 0xFF000000u | (r << 16) | (g << 8) | b;
+            }
+        }
+    }
+    if (wf_pan_active && wf_plane.bufs[0].map) {
+        const struct drm_buffer *wb = &wf_plane.bufs[0];
+        for (int32_t y = 0; y < PANEL_H; y++) {
+            const uint16_t *s = (const uint16_t *)(wb->map + y * wb->pitch) + wf_pan_head;
+            uint32_t       *d = wf_shadow + y * PANEL_W + wf_pan_x;
+            for (int32_t x = 0; x < wf_pan_w; x++) {
+                uint16_t p = s[x];
+                uint32_t r = ((p >> 11) & 0x1Fu); r = (r << 3) | (r >> 2);
+                uint32_t g = ((p >> 5)  & 0x3Fu); g = (g << 2) | (g >> 4);
+                uint32_t b = (p         & 0x1Fu); b = (b << 3) | (b >> 2);
+                d[x] = 0xFF000000u | (r << 16) | (g << 8) | b;
+            }
+        }
     }
 }
 
@@ -567,12 +696,9 @@ void drm_wf_present_ring(const uint32_t *src, int32_t x, int32_t w, int32_t head
     if (!planes || portrait_mode || x < 0 || w <= 0 || x + w > PANEL_W) {
         return;
     }
-    for (int32_t y = 0; y < PANEL_H; y++) {
-        const uint32_t *s = src + y * w;
-        uint32_t       *d = wf_shadow + y * PANEL_W + x;
-
-        memcpy(d, s + head, (w - head) * 4);
-        memcpy(d + w - head, s, head * 4);
+    /* If a 32-bit strip (e.g. 3D waterfall) draws into the wf_plane region, turn off wf_plane */
+    if (wf_pan_active && x < wf_pan_x + wf_pan_w && x + w > wf_pan_x) {
+        wf_pan_disable = true;
     }
     for (i = 0; i < nstrips && strips[i].x != x; i++) {}
     if (i == nstrips) {
@@ -584,12 +710,150 @@ void drm_wf_present_ring(const uint32_t *src, int32_t x, int32_t w, int32_t head
         strips[i].x = x;
     }
     strips[i].w = w;
+
+    /* Single-copy write directly from caller's ring into the primary back buffer (no wf_shadow copy) */
     wait_flip();
     b = primary.back;
-    copy_cols(&primary.bufs[b], x, w);
+    struct drm_buffer *buf = &primary.bufs[b];
+    const int32_t tail = w - head;
+
+    if (primary_rgb565) {
+        for (int32_t y = 0; y < PANEL_H; y++) {
+            const uint32_t *s = src + y * w;
+            uint16_t       *d = (uint16_t *)(buf->map + y * buf->pitch) + x;
+            if (tail > 0) copy_xrgb_to_rgb565(d, s + head, tail);
+            if (head > 0) copy_xrgb_to_rgb565(d + tail, s, head);
+        }
+    } else {
+        for (int32_t y = 0; y < PANEL_H; y++) {
+            const uint32_t *s = src + y * w;
+            uint32_t       *d = (uint32_t *)(buf->map + y * buf->pitch) + x;
+            if (tail > 0) memcpy(d, s + head, (size_t)tail * 4);
+            if (head > 0) memcpy(d + tail, s, (size_t)head * 4);
+        }
+    }
     strips[i].stale[b] = false;
     strips[i].stale[b ^ 1] = true;
     primary.ready = true;
+}
+
+void drm_wf_present_ring16(const uint16_t *src, int32_t x, int32_t w, int32_t head) {
+    int i, b;
+
+    if (!planes || !primary_rgb565 || portrait_mode || x < 0 || w <= 0 || x + w > PANEL_W) {
+        return;
+    }
+    for (i = 0; i < nstrips && strips[i].x != x; i++) {}
+    if (i == nstrips) {
+        if (nstrips == MAX_STRIPS) {
+            i = 0;
+        } else {
+            nstrips++;
+        }
+        strips[i].x = x;
+    }
+    strips[i].w = w;
+
+    wait_flip();
+    b = primary.back;
+    struct drm_buffer *buf = &primary.bufs[b];
+    const int32_t tail = w - head;
+    const size_t  tail_bytes = (size_t)tail * 2;
+    const size_t  head_bytes = (size_t)head * 2;
+
+    for (int32_t y = 0; y < PANEL_H; y++) {
+        const uint16_t *s = src + y * w;
+        uint16_t       *d = (uint16_t *)(buf->map + y * buf->pitch) + x;
+        if (tail > 0) memcpy(d, s + head, tail_bytes);
+        if (head > 0) memcpy(d + tail, s, head_bytes);
+    }
+    strips[i].stale[b] = false;
+    strips[i].stale[b ^ 1] = true;
+    primary.ready = true;
+}
+
+void drm_wf_present16(const uint16_t *src, int32_t x, int32_t w) {
+    drm_wf_present_ring16(src, x, w, 0);
+}
+
+static void add_wf_pan_props(drmModeAtomicReq *req, int32_t x, int32_t w, int32_t head) {
+    add_prop(req, wf_plane.id, wf_plane.p_crtc, crtc_id);
+    add_prop(req, wf_plane.id, wf_plane.p_fb, wf_plane.bufs[0].fb_id);
+    add_prop(req, wf_plane.id, wf_plane.p_sx, (uint64_t)head << 16);
+    add_prop(req, wf_plane.id, wf_plane.p_sy, 0);
+    add_prop(req, wf_plane.id, wf_plane.p_sw, (uint64_t)w << 16);
+    add_prop(req, wf_plane.id, wf_plane.p_sh, (uint64_t)PANEL_H << 16);
+    add_prop(req, wf_plane.id, wf_plane.p_cx, (uint64_t)x);
+    add_prop(req, wf_plane.id, wf_plane.p_cy, 0);
+    add_prop(req, wf_plane.id, wf_plane.p_cw, (uint64_t)w);
+    add_prop(req, wf_plane.id, wf_plane.p_ch, (uint64_t)PANEL_H);
+}
+
+void drm_wf_pan_hide(void) {
+    if (wf_pan_active) {
+        wf_pan_disable = true;
+    }
+}
+
+void drm_wf_pan_present16(const uint16_t *src, int32_t x, int32_t w, int32_t head, int32_t new_cols) {
+    if (!wf_pan_avail || portrait_mode || x < 0 || w <= 0 || x + w > PANEL_W) {
+        drm_wf_present_ring16(src, x, w, head);
+        return;
+    }
+
+    /* On first use after modeset, probe hardware SRC_X panning via ATOMIC_TEST_ONLY so any
+     * kernel/driver restriction degrades cleanly to 2-plane RGB565 without ever dropping a frame. */
+    if (!wf_pan_tested && crtc_set) {
+        drmModeAtomicReq *treq = drmModeAtomicAlloc();
+        int32_t test_head = (w > 1) ? 1 : 0;
+        add_wf_pan_props(treq, x, w, test_head);
+        int tret = drmModeAtomicCommit(fd, treq, DRM_MODE_ATOMIC_TEST_ONLY, NULL);
+        drmModeAtomicFree(treq);
+        if (tret != 0) {
+            err("wf_plane SRC_X rejected (%s), falling back to 2-plane RGB565", strerror(errno));
+            wf_pan_avail = false;
+            drm_wf_present_ring16(src, x, w, head);
+            return;
+        }
+        wf_pan_tested = true;
+        fprintf(stderr, "drm: wf_plane HW SRC_X panning verified on plane %u (x=%d w=%d)\n",
+                wf_plane.id, x, w);
+    }
+
+    wait_flip();
+    struct drm_buffer *buf = &wf_plane.bufs[0];
+    bool incremental = wf_pan_active && !wf_pan_disable && x == wf_pan_x && w == wf_pan_w &&
+                       new_cols > 0 && new_cols < w;
+
+    if (incremental) {
+        /* Hot path (99% of frames): write ONLY the new column(s) mirrored at col and col+w (~3.2 KB vs 448 KB!) */
+        for (int32_t c = 0; c < new_cols; c++) {
+            int32_t col = (head + c) % w;
+            int32_t col2 = col + w;
+            for (int32_t y = 0; y < PANEL_H; y++) {
+                uint16_t px = src[y * w + col];
+                uint16_t *d = (uint16_t *)(buf->map + y * buf->pitch);
+                d[col]  = px;
+                d[col2] = px;
+            }
+        }
+    } else {
+        /* Full upload (first frame, VFO tune slide, zoom/palette/height change): mirror 0..w-1 at w..2w-1 */
+        const size_t row_bytes = (size_t)w * 2;
+        for (int32_t y = 0; y < PANEL_H; y++) {
+            const uint16_t *s = src + y * w;
+            uint16_t       *d = (uint16_t *)(buf->map + y * buf->pitch);
+            memcpy(d, s, row_bytes);
+            memcpy(d + w, s, row_bytes);
+        }
+        wf_pan_x = x;
+        wf_pan_w = w;
+    }
+
+    wf_pan_head    = head;
+    wf_pan_active  = true;
+    wf_pan_disable = false;
+    wf_plane.ready = true;
 }
 
 void drm_set_modeset_cb(void (*cb)(void)) {
@@ -604,19 +868,21 @@ void drm_commit(void) {
     static bool failed;
     int         ret;
 
-    if (fd < 0 || !(gui->ready || (planes && primary.ready))) {
+    if (fd < 0 || !(gui->ready || (planes && (primary.ready || wf_plane.ready || wf_pan_disable)))) {
         return;
     }
     wait_flip();
     if (planes && primary.ready) {
         for (int i = 0; i < nstrips; i++) {
             if (strips[i].stale[primary.back]) {
-                copy_cols(&primary.bufs[primary.back], strips[i].x, strips[i].w);
+                copy_cols_between(&primary.bufs[primary.back], &primary.bufs[primary.back ^ 1],
+                                  strips[i].x, strips[i].w);
                 strips[i].stale[primary.back] = false;
             }
         }
     }
 
+    bool was_set = crtc_set;
     if (!crtc_set) {
         ret = first_commit();
         crtc_set = ret == 0;
@@ -631,6 +897,12 @@ void drm_commit(void) {
         }
         if (primary.ready) {
             add_prop(req, primary.id, primary.p_fb, primary.bufs[primary.back].fb_id);
+        }
+        if (wf_pan_disable) {
+            add_prop(req, wf_plane.id, wf_plane.p_fb, 0);
+            add_prop(req, wf_plane.id, wf_plane.p_crtc, 0);
+        } else if (wf_plane.ready) {
+            add_wf_pan_props(req, wf_pan_x, wf_pan_w, wf_pan_head);
         }
         /* shown at the next vblank, the event clears flip_pending */
         ret = drmModeAtomicCommit(fd, req, DRM_MODE_ATOMIC_NONBLOCK | DRM_MODE_PAGE_FLIP_EVENT, NULL);
@@ -665,6 +937,13 @@ void drm_commit(void) {
         primary.ready = false;
         primary.back ^= 1;
     }
+    if (planes && was_set) {
+        if (wf_pan_disable) {
+            wf_pan_active = false;
+            wf_pan_disable = false;
+        }
+        wf_plane.ready = false;
+    }
 }
 
 bool drm_dump(const char *path) {
@@ -678,6 +957,7 @@ bool drm_dump(const char *path) {
         /* What the panel shows: the GUI over the waterfall */
         static uint32_t row[PANEL_W];
 
+        wf_shadow_sync();
         ok = true;
         for (int32_t y = 0; y < PANEL_H && ok; y++) {
             drm_blend_under(row, shadow + y * PANEL_W, wf_shadow + y * PANEL_W, PANEL_W);
@@ -713,13 +993,18 @@ void drm_blend_under(uint32_t *dst, const uint32_t *top, const uint32_t *bottom,
 }
 
 const uint32_t * drm_wf_pixels(void) {
-    return planes ? wf_shadow : NULL;
+    if (!planes) {
+        return NULL;
+    }
+    wf_shadow_sync();
+    return wf_shadow;
 }
 
 bool drm_under_copy(uint32_t *under) {
     if (!planes) {
         return false;
     }
+    wf_shadow_sync();
     memcpy(under, wf_shadow, (size_t) PANEL_W * PANEL_H * 4);
     return true;
 }
@@ -749,6 +1034,7 @@ void drm_compose_landscape(uint32_t *px) {
     if (!planes) {
         return;
     }
+    wf_shadow_sync();
     drm_compose_landscape_from(px, wf_shadow);
 }
 

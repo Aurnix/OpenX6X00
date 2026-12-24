@@ -87,13 +87,18 @@
 #include "perf_hud.h"
 #include "load_meter.h"
 
-/* LVGL draws the areas it refreshes here, then flushes them to the panel */
-#define DISP_BUF_SIZE (BOARD_DISP_W * BOARD_DISP_H * 4)
+/* LVGL draws the areas it refreshes here, then flushes them to the panel.
+ * Sized to fit comfortably inside the Allwinner R16/A33's 512 KB shared L2 cache
+ * (800 * 64 * 4 B = 204.8 KB per strip) instead of spilling a 6 MB full-screen
+ * buffer out to single-channel 16-bit DDR3 on every draw pass. */
+#define DISP_BUF_LINES  64
+#define DISP_BUF_SIZE   (BOARD_DISP_W * DISP_BUF_LINES)
 
 rotary_t                    *vol;
 encoder_t                   *mfk;
 
-static lv_color_t           draw_mem[DISP_BUF_SIZE];
+static lv_color_t           draw_mem_a[DISP_BUF_SIZE] __attribute__((aligned(64)));
+static lv_color_t           draw_mem_b[DISP_BUF_SIZE] __attribute__((aligned(64)));
 static lv_disp_draw_buf_t   draw_buf;
 static lv_disp_drv_t        disp_drv;
 
@@ -188,7 +193,7 @@ static void panel_open(void) {
 static void display_register(void) {
     lv_disp_t *disp;
 
-    lv_disp_draw_buf_init(&draw_buf, draw_mem, NULL, DISP_BUF_SIZE);
+    lv_disp_draw_buf_init(&draw_buf, draw_mem_a, draw_mem_b, DISP_BUF_SIZE);
     lv_disp_drv_init(&disp_drv);
     disp_drv.draw_buf = &draw_buf;
     disp_drv.flush_cb = screen_rec_flush;
