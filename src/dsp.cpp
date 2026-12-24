@@ -23,7 +23,12 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cstdlib>
+#include <cstring>
 #include <vector>
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+#endif
 
 #include "dialog_msg_voice.h"
 #include "dialog_freedv.h"
@@ -70,16 +75,23 @@ class Panorama {
     cfloat            *t, *f;
     fftplan            plan;
     std::vector<float> acc;
-    size_t             filled = 0;
-    size_t             count  = 0;
-    size_t             hop    = 0;      /* new samples between two FFTs; 0: one at every push */
-    size_t             since  = 0;
+    std::vector<float> sp_acc;
+    size_t             filled   = 0;
+    size_t             count    = 0;
+    size_t             sp_count = 0;
+    size_t             hop      = 0;      /* new samples between two FFTs; 0: one at every push */
+    size_t             since    = 0;
 
   public:
-    explicit Panorama(size_t n, size_t hop_n = 0) : nfft(n), win(n), acc(n, 0.0f), hop(hop_n) {
+    explicit Panorama(size_t n, size_t hop_n = 0) : nfft(n), win(n), acc(n, 0.0f), sp_acc(n, 0.0f), hop(hop_n) {
         hist = windowcf_create(n);
-        t    = (cfloat *)calloc(n, sizeof(cfloat));
-        f    = (cfloat *)calloc(n, sizeof(cfloat));
+        void *pt = nullptr, *pf = nullptr;
+        if (posix_memalign(&pt, 64, n * sizeof(cfloat)) != 0) pt = calloc(n, sizeof(cfloat));
+        else memset(pt, 0, n * sizeof(cfloat));
+        if (posix_memalign(&pf, 64, n * sizeof(cfloat)) != 0) pf = calloc(n, sizeof(cfloat));
+        else memset(pf, 0, n * sizeof(cfloat));
+        t    = (cfloat *)pt;
+        f    = (cfloat *)pf;
         plan = fft_create_plan(n, t, f, LIQUID_FFT_FORWARD, 0);
         dsp_window_bh4(win.data(), n);
     }
@@ -89,14 +101,20 @@ class Panorama {
         filled = 0;
         since = 0;
         count = 0;
+        sp_count = 0;
         std::fill(acc.begin(), acc.end(), 0.0f);
+        std::fill(sp_acc.begin(), sp_acc.end(), 0.0f);
     }
 
     bool ready() const {
         return count > 0;
     }
 
-    void push(cfloat *x, size_t n) {
+    bool sp_ready() const {
+        return sp_count > 0;
+    }
+
+    void push(cfloat *x, size_t n, bool also_sp = false) {
         windowcf_write(hist, x, n);
         filled += n;
         since += n;
@@ -107,12 +125,47 @@ class Panorama {
         cfloat *r;
 
         windowcf_read(hist, &r);
-        for (size_t i = 0; i < nfft; i++)
+        size_t i = 0;
+#ifdef __ARM_NEON
+        const float *rp = reinterpret_cast<const float *>(r);
+        const float *wp = win.data();
+        float       *tp = reinterpret_cast<float *>(t);
+        for (; i + 4 <= nfft; i += 4) {
+            float32x4x2_t c = vld2q_f32(rp + 2 * i);
+            float32x4_t   w = vld1q_f32(wp + i);
+            c.val[0] = vmulq_f32(c.val[0], w);
+            c.val[1] = vmulq_f32(c.val[1], w);
+            vst2q_f32(tp + 2 * i, c);
+        }
+#endif
+        for (; i < nfft; i++)
             t[i] = r[i] * win[i];
+
         fft_execute(plan);
-        for (size_t i = 0; i < nfft; i++)
-            acc[i] += std::norm(f[i]);
+
+        i = 0;
+#ifdef __ARM_NEON
+        const float *fp  = reinterpret_cast<const float *>(f);
+        float       *ap  = acc.data();
+        float       *sap = also_sp ? sp_acc.data() : nullptr;
+        for (; i + 4 <= nfft; i += 4) {
+            float32x4x2_t c = vld2q_f32(fp + 2 * i);
+            float32x4_t   p = vmulq_f32(c.val[0], c.val[0]);
+            p = vmlaq_f32(p, c.val[1], c.val[1]);
+            vst1q_f32(ap + i, vaddq_f32(vld1q_f32(ap + i), p));
+            if (sap)
+                vst1q_f32(sap + i, vaddq_f32(vld1q_f32(sap + i), p));
+        }
+#endif
+        for (; i < nfft; i++) {
+            float p = std::norm(f[i]);
+            acc[i] += p;
+            if (also_sp)
+                sp_acc[i] += p;
+        }
         count++;
+        if (also_sp)
+            sp_count++;
     }
 
     /* Mean power per bin, DC in the middle; starts a new average */
@@ -123,6 +176,25 @@ class Panorama {
             out[i] = std::max(acc[(i + nfft / 2) % nfft] * k, 1e-20f);
         std::fill(acc.begin(), acc.end(), 0.0f);
         count = 0;
+    }
+
+    /* Resampled mean power per bin (nfft -> m, DC centered) so spectrum reuses waterfall's FFT */
+    void take_sp_resampled(float *out, size_t m) {
+        float       k     = 1.0f / sp_count;
+        const size_t half = nfft / 2;
+        const float  step = (float)(nfft - 1) / (float)(m - 1);
+
+        for (size_t j = 0; j < m; j++) {
+            float  x  = j * step;
+            size_t i0 = (size_t)x;
+            float  fr = x - (float)i0;
+            size_t b0 = (i0 + half) & (nfft - 1);
+            size_t b1 = (i0 + 1 < nfft) ? ((i0 + 1 + half) & (nfft - 1)) : b0;
+            float  p  = sp_acc[b0] * (1.0f - fr) + sp_acc[b1] * fr;
+            out[j]    = std::max(p * k, 1e-20f);
+        }
+        std::fill(sp_acc.begin(), sp_acc.end(), 0.0f);
+        sp_count = 0;
     }
 };
 
@@ -259,7 +331,7 @@ class Closeup {
 
         pan.take(lin);
         for (size_t i = 0; i < CLOSEUP_BINS; i++)
-            db[i] = 10.0f * log10f(lin[i]) + k;
+            db[i] = dsp_pow_to_db(lin[i]) + k;
         return db;
     }
 };
@@ -345,13 +417,34 @@ static bool spectrum_on() {
 /* * Panorama * */
 
 static void feed(cfloat *x, uint16_t n, firdecim_crcf decim, Panorama *sp, Panorama *wf) {
-    for (size_t i = 0; i < n; i++)
+    size_t i = 0;
+#ifdef __ARM_NEON
+    /* Swap Q, I -> I, Q: 2 complex floats per instruction via vrev64q_f32 */
+    const float *xp  = reinterpret_cast<const float *>(x);
+    float       *iqp = reinterpret_cast<float *>(iq);
+    for (; i + 2 <= n; i += 2) {
+        vst1q_f32(iqp + 2 * i, vrev64q_f32(vld1q_f32(xp + 2 * i)));
+    }
+#endif
+    for (; i < n; i++)
         iq[i] = cfloat(x[i].imag(), x[i].real());   /* the base sends Q, I */
 
     if (!base_dc_block)
         iirfilt_cccf_execute_block(dc_block, iq, n, iq);
 
-    if (spectrum_on()) {
+    bool sp_on = spectrum_on();
+    if (wf) {
+        /* When not decimating on the R16, reuse the waterfall's 1024-pt power-of-2 FFT
+         * for the spectrum too, eliminating a redundant 800-pt non-power-of-2 FFT per packet. */
+        bool share_fft = sp_on && !decim;
+        wf->push(iq, n, share_fft);
+        if (sp_on && !share_fft) {
+            size_t m = n / zoom;
+
+            firdecim_crcf_execute_block(decim, iq, m, iq_dec);
+            sp->push(iq_dec, m);
+        }
+    } else if (sp_on) {
         if (decim) {
             size_t m = n / zoom;
 
@@ -361,8 +454,6 @@ static void feed(cfloat *x, uint16_t n, firdecim_crcf decim, Panorama *sp, Panor
             sp->push(iq, n);
         }
     }
-    if (wf)
-        wf->push(iq, n);   /* also when hidden: the S-meter reads it */
 }
 
 /* The smoothed trace on the same frequencies, its centre moved up by hz */
@@ -412,11 +503,23 @@ static void spectrum_follow_tx(bool tx, uint32_t freq) {
     was_tx = tx;
 }
 
-static void spectrum_frame(Panorama *sp, uint64_t now, bool tx, uint32_t freq, uint8_t fft_dec) {
-    if (now - sp_time <= FRAME_MS || !sp->ready())
+/* Waterfall speed 4 and 5 run at 20 and full baseband packet rate (~28-30 fps; 25 ms threshold
+ * avoids skipping 33-35 ms STM32 packets due to jitter). Spectrum follows the same cadence. */
+static uint8_t wf_frame_ms() {
+    static const uint8_t frame_ms[] = {FRAME_MS, FRAME_MS, FRAME_MS, 1000 / 20, 25};
+
+    return frame_ms[std::clamp(cfg_sm.p_waterfall_speed.get(), 1, 5) - 1];
+}
+
+static void spectrum_frame(Panorama *sp, Panorama *wf, bool shared_fft, uint64_t now, bool tx, uint32_t freq, uint8_t fft_dec) {
+    bool has_data = shared_fft ? (wf && wf->sp_ready()) : sp->ready();
+    if (now - sp_time <= wf_frame_ms() || !has_data)
         return;
 
-    sp->take(sp_psd);
+    if (shared_fft)
+        wf->take_sp_resampled(sp_psd, SPECTRUM_NFFT);
+    else
+        sp->take(sp_psd);
     spectrum_follow(freq);
     spectrum_follow_tx(tx, freq);
 
@@ -429,14 +532,6 @@ static void spectrum_frame(Panorama *sp, uint64_t now, bool tx, uint32_t freq, u
     }
     spectrum_data(sp_shown, SPECTRUM_NFFT, tx, freq, fft_dec);
     sp_time = now;
-}
-
-/* Waterfall speed 4 and 5 run at 20 and 30 frames/s, the slower ones at 15 and
- * waterfall_data() averages them */
-static uint8_t wf_frame_ms() {
-    static const uint8_t frame_ms[] = {FRAME_MS, FRAME_MS, FRAME_MS, 1000 / 20, 1000 / 30};
-
-    return frame_ms[std::clamp(cfg_sm.p_waterfall_speed.get(), 1, 5) - 1];
 }
 
 static bool waterfall_frame(Panorama *wf, uint64_t now) {
@@ -537,10 +632,11 @@ void dsp_samples(cfloat *buf_samples, uint16_t size, bool tx, uint32_t base_freq
     Panorama *sp = tx ? sp_tx : sp_rx;
     Panorama *wf = vary_freq ? NULL : (tx ? wf_tx : wf_rx);
 
+    firdecim_crcf decim = tx ? decim_tx : decim_rx;
     pthread_mutex_lock(&mux);
-    feed(buf_samples, size, tx ? decim_tx : decim_rx, sp, wf);
+    feed(buf_samples, size, decim, sp, wf);
     if (spectrum_on())
-        spectrum_frame(sp, now, tx, base_freq, fft_dec);
+        spectrum_frame(sp, wf, (wf != NULL && !decim), now, tx, base_freq, fft_dec);
     pthread_mutex_unlock(&mux);
 
     uint32_t cu_span = tx || !waterfall_enabled.load(std::memory_order_relaxed) ? 0 : closeup_span();

@@ -11,6 +11,9 @@
  */
 
 #include "spectrum_view.h"
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+#endif
 
 #include "cfg/cfg_api.h"
 #include "filter_shade.h"
@@ -652,8 +655,26 @@ static void fill_columns(float min, float max, lv_coord_t shift) {
             if (top < h) memcpy(&col[top], &level_tab[top], (h - top) * sizeof(uint32_t));
             continue;
         }
-        for (int y = top; y < h; y++) {
-            col[y] = grad ? lv_color_mix(fc, pc, (h - y) * 255 / (h - top)).full | 0xff000000u : flat;
+        if (grad) {
+            int32_t span = h - top;
+            if (span > 0) {
+                uint32_t inv = (255u << 16) / (uint32_t)span;
+                for (int y = top; y < h; y++) {
+                    uint8_t mix = (uint8_t)(((uint32_t)(h - y) * inv) >> 16);
+                    col[y] = lv_color_mix(fc, pc, mix).full | 0xff000000u;
+                }
+            }
+        } else {
+            int y = top;
+#ifdef __ARM_NEON
+            uint32x4_t vflat = vdupq_n_u32(flat);
+            for (; y + 4 <= h; y += 4) {
+                vst1q_u32(&col[y], vflat);
+            }
+#endif
+            for (; y < h; y++) {
+                col[y] = flat;
+            }
         }
     }
 }
@@ -678,7 +699,15 @@ static void direct_render(void) {
     uint32_t bg = TC(panel).full | 0xff000000u;
     uint32_t line = trace_color().full | 0xff000000u;
 
-    for (int32_t i = 0; i < POINTS * h; i++) {
+    int32_t total = POINTS * h;
+    int32_t i = 0;
+#ifdef __ARM_NEON
+    uint32x4_t vbg = vdupq_n_u32(bg);
+    for (; i + 4 <= total; i += 4) {
+        vst1q_u32(strip + i, vbg);
+    }
+#endif
+    for (; i < total; i++) {
         strip[i] = bg;
     }
     levels(&min, &max);
