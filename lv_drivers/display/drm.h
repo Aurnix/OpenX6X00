@@ -52,6 +52,11 @@ void drm_wf_present_ring(const uint32_t *src, int32_t x, int32_t w, int32_t head
 /* Native 16-bit RGB565 ring present (zero per-pixel conversion when drm_primary_is_rgb565()) */
 void drm_wf_present_ring16(const uint16_t *src, int32_t x, int32_t w, int32_t head);
 void drm_wf_present16(const uint16_t *src, int32_t x, int32_t w);
+/* Hardware DRM SRC_X ring panning on a dedicated 3rd plane (falls back to drm_wf_present_ring16):
+ * new_cols > 0 && new_cols < w writes only the new column(s) and pans SRC_X in silicon;
+ * new_cols <= 0 or >= w uploads the full strip. */
+void drm_wf_pan_present16(const uint16_t *src, int32_t x, int32_t w, int32_t head, int32_t new_cols);
+void drm_wf_pan_hide(void);
 /* Shows what was flushed or presented since the last call, at the next vblank:
  * once per main loop, after lv_timer_handler() */
 void drm_commit(void);

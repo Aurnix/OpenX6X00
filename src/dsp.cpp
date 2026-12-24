@@ -503,10 +503,10 @@ static void spectrum_follow_tx(bool tx, uint32_t freq) {
     was_tx = tx;
 }
 
-/* Waterfall speed 4 and 5 run at 20 and 30 frames/s, the slower ones at 15 and
- * waterfall_data() averages them. Spectrum follows the same cadence so speed 5 is 30 fps end-to-end. */
+/* Waterfall speed 4 and 5 run at 20 and full baseband packet rate (~28-30 fps; 25 ms threshold
+ * avoids skipping 33-35 ms STM32 packets due to jitter). Spectrum follows the same cadence. */
 static uint8_t wf_frame_ms() {
-    static const uint8_t frame_ms[] = {FRAME_MS, FRAME_MS, FRAME_MS, 1000 / 20, 1000 / 30};
+    static const uint8_t frame_ms[] = {FRAME_MS, FRAME_MS, FRAME_MS, 1000 / 20, 25};
 
     return frame_ms[std::clamp(cfg_sm.p_waterfall_speed.get(), 1, 5) - 1];
 }
