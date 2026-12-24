@@ -109,7 +109,8 @@ static int32_t              wf_pan_x, wf_pan_w, wf_pan_head;
 static bool                 crtc_set;
 static void                 (*modeset_cb)(void);    /* drm_set_modeset_cb() */
 static volatile bool        flip_pending;
-static uint64_t             vblank_seq;     /* 64-bit monotonic hardware vblank counter */
+static uint64_t             drm_init_us;    /* CLOCK_MONOTONIC us at drm_init(): single continuous vblank epoch */
+static uint64_t             vblank_seq;     /* 64-bit monotonic hardware vblank counter (continuous across 1st flip) */
 static uint32_t             vblank_seq32;   /* last raw 32-bit DRM sequence */
 static uint64_t             vblank_us;      /* CLOCK_MONOTONIC us of last hardware vblank IRQ */
 static uint32_t             vblank_period = 16667;  /* exact panel vblank period in us (atomic-read by DSP) */
@@ -343,7 +344,13 @@ static void page_flip_handler(int fd, unsigned int sequence, unsigned int tv_sec
     uint64_t ts_us  = (skew >= -500000 && skew <= 500000) ? ev_us : now_us;
 
     if (!vblank_have) {
-        vblank_seq   = sequence;
+        uint32_t per = __atomic_load_n(&vblank_period, __ATOMIC_RELAXED);
+        if (per < 1000) per = 16667;
+        /* Keep vblank_seq strictly monotonic with drm_vblank_now() before the first flip IRQ:
+         * sun4i-drm's raw sequence starts seconds after kernel boot, so assigning raw sequence
+         * directly jumped vblank_seq backwards by ~550 vblanks (~9s) on every cold/warm start! */
+        uint64_t base = (drm_init_us && ts_us > drm_init_us) ? (ts_us - drm_init_us) / per : 1;
+        vblank_seq   = base > 0 ? base : 1;
         vblank_seq32 = sequence;
         vblank_us    = ts_us;
         vblank_have  = true;
@@ -393,8 +400,10 @@ uint64_t drm_vblank_now(uint64_t *next_edge_us) {
     uint32_t per    = __atomic_load_n(&vblank_period, __ATOMIC_RELAXED);
     if (per < 1000) per = 16667;
     if (!vblank_have) {
-        uint64_t seq = now_us / per;
-        if (next_edge_us) *next_edge_us = (seq + 1) * per;
+        if (!drm_init_us) drm_init_us = now_us;
+        uint64_t elapsed = now_us > drm_init_us ? now_us - drm_init_us : 0;
+        uint64_t seq     = elapsed / per;
+        if (next_edge_us) *next_edge_us = drm_init_us + (seq + 1) * per;
         return seq;
     }
     uint64_t elapsed = now_us > vblank_us ? now_us - vblank_us : 0;
@@ -559,6 +568,7 @@ bool drm_init(void) {
     err("BOARD_FB_ROTATE_90=0 needs fbdev, DRM is unused");
     return false;
 #else
+    drm_init_us = drm_mono_us();
     const char *path = getenv("DRM_CARD");
 
     if (path ? !open_card(path) : !open_card("/dev/dri/card0") && !open_card("/dev/dri/card1")) {

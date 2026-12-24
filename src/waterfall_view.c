@@ -2271,6 +2271,9 @@ void waterfall_vblank_tick(void) {
 
     uint32_t div  = wf_vbl_div();
     uint64_t vseq = drm_vblank_now(NULL);
+    if (wf_last_shown_vseq > vseq + div + 4) {
+        wf_last_shown_vseq = vseq;  /* safety guard: never stall if vblank epoch shifts */
+    }
     bool     due  = pending > 0 && (wf_last_shown_vseq == 0 || vseq + 1 >= wf_last_shown_vseq + div);
 
     if (!due && slide_px == 0) {
