@@ -37,6 +37,8 @@ bool drm_init(void);
 /* true: the GUI is on the overlay plane and what it leaves transparent shows
  * the primary plane, where the waterfall is drawn (drm_wf_present) */
 bool drm_planes(void);
+/* true: the primary waterfall/spectrum plane uses native 16-bit RGB565 */
+bool drm_primary_is_rgb565(void);
 /* LVGL renders portrait 480x800 from now on: areas are turned 180 (the knobs on
  * top), not 90, and the waterfall plane is left alone; false: landscape again */
 void drm_set_portrait(bool on);
@@ -47,6 +49,9 @@ void drm_flush(lv_disp_drv_t * drv, const lv_area_t * area, lv_color_t * color_p
 void drm_wf_present(const uint32_t *src, int32_t x, int32_t w);
 /* The same with each row of src a ring: column x shows src[head], then on */
 void drm_wf_present_ring(const uint32_t *src, int32_t x, int32_t w, int32_t head);
+/* Native 16-bit RGB565 ring present (zero per-pixel conversion when drm_primary_is_rgb565()) */
+void drm_wf_present_ring16(const uint16_t *src, int32_t x, int32_t w, int32_t head);
+void drm_wf_present16(const uint16_t *src, int32_t x, int32_t w);
 /* Shows what was flushed or presented since the last call, at the next vblank:
  * once per main loop, after lv_timer_handler() */
 void drm_commit(void);

@@ -108,7 +108,11 @@ static uint8_t       refresh_count;
  * centre or zoom redraws it all */
 static bool             direct = false;
 static uint32_t         *wfp;
-static int32_t          wfp_head;   /* each portrait row of wfp is a ring: the newest column is at wfp_head */
+static uint16_t         *wfp16;     /* native RGB565 2D ring (~480 KB, L2-resident on R16) */
+static uint16_t          wf_palette16[256];
+static const uint32_t   *wf_palette16_src;
+static uint32_t          wf_palette16_sig;
+static int32_t           wfp_head;   /* each portrait row of wfp is a ring: the newest column is at wfp_head */
 static int32_t          wfp_center = 0;
 static uint32_t         wfp_bw = 0;
 static bool             wfp_full = true;
@@ -447,15 +451,48 @@ static inline uint32_t wf_pixel(uint8_t v, int x, const wf_row_t *row) {
     return (mono_dither(theme_wf_density()[v], x, row->seq) ? theme_shape.ink : theme_shape.paper) | 0xff000000;
 }
 
+static inline uint16_t rgb32_to_565(uint32_t c) {
+    return (uint16_t)(((c >> 8) & 0xF800u) | ((c >> 5) & 0x07E0u) | ((c >> 3) & 0x001Fu));
+}
+
+static void wf_palette16_sync(void) {
+    if (!wf_palette) return;
+    uint32_t sig = wf_palette[0] ^ (wf_palette[128] << 1) ^ (wf_palette[255] << 2);
+    if (wf_palette16_src == wf_palette && wf_palette16_sig == sig) return;
+    for (int i = 0; i < 256; i++) {
+        wf_palette16[i] = rgb32_to_565(wf_palette[i]);
+    }
+    wf_palette16_src = wf_palette;
+    wf_palette16_sig = sig;
+}
+
+static inline uint16_t wf_pixel16(uint8_t v, int x, const wf_row_t *row) {
+    if (!theme_shape.mono) return wf_palette16[v];
+    return rgb32_to_565(mono_dither(theme_wf_density()[v], x, row->seq) ? theme_shape.ink : theme_shape.paper);
+}
+
 /* Pixels i0..i1-1 of a landscape row (age 0 the newest) into portrait column age
- * of wfp, at the image's centre */
+ * of wfp (or native RGB565 wfp16), at the image's centre */
 static void direct_column(int32_t age, uint32_t span, size_t i0, size_t i1) {
     uint8_t         px[WIDTH];
     const wf_row_t *row = row_at(age);
+    const int32_t   col = (wfp_head + age) % height;
 
     row_pixels(row, wfp_center, span, i0, i1, px);
-    for (size_t i = i0; i < i1; i++) {
-        wfp[(WIDTH - 1 - i) * height + (wfp_head + age) % height] = wf_pixel(px[i], i + dither_x, row) | 0xff000000;
+    if (wfp16) {
+        if (!theme_shape.mono) {
+            for (size_t i = i0; i < i1; i++) {
+                wfp16[(WIDTH - 1 - i) * height + col] = wf_palette16[px[i]];
+            }
+        } else {
+            for (size_t i = i0; i < i1; i++) {
+                wfp16[(WIDTH - 1 - i) * height + col] = wf_pixel16(px[i], i + dither_x, row);
+            }
+        }
+    } else {
+        for (size_t i = i0; i < i1; i++) {
+            wfp[(WIDTH - 1 - i) * height + col] = wf_pixel(px[i], i + dither_x, row) | 0xff000000;
+        }
     }
 }
 
@@ -498,6 +535,9 @@ static void direct_redraw(int new_row) {
         wfp_full = true;            /* not up to date when shown again (the screen dark, the screensaver over it) */
         return;
     }
+    if (wfp16) {
+        wf_palette16_sync();
+    }
     /* Tuning moves the centre: the image slides by whole pixels and only the
      * columns coming in are computed (it was all of it at each VFO step, which
      * kept the GUI thread busy while tuning). Moves under a pixel wait. Rows
@@ -533,11 +573,17 @@ static void direct_redraw(int new_row) {
             wfp_center += (int64_t) px * bandwidth / WIDTH;
             dither_x += px;
             if (px > 0) {
-                memmove(wfp + px * height, wfp, (WIDTH - px) * height * sizeof(uint32_t));
+                if (wfp16)
+                    memmove(wfp16 + px * height, wfp16, (WIDTH - px) * height * sizeof(uint16_t));
+                else
+                    memmove(wfp + px * height, wfp, (WIDTH - px) * height * sizeof(uint32_t));
                 i0 = WIDTH - px;
                 i1 = WIDTH;
             } else {
-                memmove(wfp, wfp - px * height, (WIDTH + px) * height * sizeof(uint32_t));
+                if (wfp16)
+                    memmove(wfp16, wfp16 - px * height, (WIDTH + px) * height * sizeof(uint16_t));
+                else
+                    memmove(wfp, wfp - px * height, (WIDTH + px) * height * sizeof(uint32_t));
                 i0 = 0;
                 i1 = -px;
             }
@@ -550,7 +596,11 @@ static void direct_redraw(int new_row) {
     }
     lv_obj_get_coords(obj, &a);
 #if USE_DRM
-    drm_wf_present_ring(wfp, a.y1, height, wfp_head);
+    if (wfp16) {
+        drm_wf_present_ring16(wfp16, a.y1, height, wfp_head);
+    } else {
+        drm_wf_present_ring(wfp, a.y1, height, wfp_head);
+    }
 #endif
 }
 
@@ -2456,6 +2506,12 @@ void waterfall_set_height(lv_coord_t h) {
 #endif
     if (direct) {
         wfp = calloc(WIDTH * MAX_HEIGHT, sizeof(uint32_t));
+#if USE_DRM
+        if (drm_primary_is_rgb565()) {
+            wfp16 = calloc(WIDTH * MAX_HEIGHT, sizeof(uint16_t));
+            wf_palette16_sync();
+        }
+#endif
         lv_timer_create(do_scroll_timer, 20, NULL);
     } else {
         frame = lv_img_buf_alloc(WIDTH, height, LV_IMG_CF_TRUE_COLOR);

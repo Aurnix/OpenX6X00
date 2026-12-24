@@ -6,11 +6,16 @@
  *  Copyright (c) 2026
  */
 
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include "audio_worker.h"
 
 #include <errno.h>
 #include <math.h>
 #include <pthread.h>
+#include <sched.h>
+#include <sys/resource.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -343,6 +348,16 @@ static void *worker_main(void *arg) {
     audio_worker_t *w = (audio_worker_t *)arg;
     slot_info_t     info = { .odd = false, .answer_generated = false };
     decode_ctx_t    dc   = { .w = w, .info = &info };
+
+#ifndef HOST_BUILD
+    /* Keep FT8/FT4 audio FFT & decode workers on Cores 2-3, off Core 0 (radio/DSP) and Core 1 (GUI) */
+    cpu_set_t cpus;
+    CPU_ZERO(&cpus);
+    CPU_SET(2, &cpus);
+    CPU_SET(3, &cpus);
+    sched_setaffinity(0, sizeof(cpus), &cpus);
+    setpriority(PRIO_PROCESS, 0, 2);
+#endif
 
     diag_self = w->diag ? w : NULL;
     while (!atomic_load(&w->stop_req)) {

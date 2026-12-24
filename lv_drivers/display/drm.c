@@ -522,6 +522,10 @@ bool drm_planes(void) {
     return planes;
 }
 
+bool drm_primary_is_rgb565(void) {
+    return planes && primary_rgb565;
+}
+
 void drm_set_portrait(bool on) {
     portrait_mode = on;
     frame[0].full = true;       /* both buffers get the whole GUI again */
@@ -676,6 +680,45 @@ void drm_wf_present_ring(const uint32_t *src, int32_t x, int32_t w, int32_t head
     strips[i].stale[b] = false;
     strips[i].stale[b ^ 1] = true;
     primary.ready = true;
+}
+
+void drm_wf_present_ring16(const uint16_t *src, int32_t x, int32_t w, int32_t head) {
+    int i, b;
+
+    if (!planes || !primary_rgb565 || portrait_mode || x < 0 || w <= 0 || x + w > PANEL_W) {
+        return;
+    }
+    for (i = 0; i < nstrips && strips[i].x != x; i++) {}
+    if (i == nstrips) {
+        if (nstrips == MAX_STRIPS) {
+            i = 0;
+        } else {
+            nstrips++;
+        }
+        strips[i].x = x;
+    }
+    strips[i].w = w;
+
+    wait_flip();
+    b = primary.back;
+    struct drm_buffer *buf = &primary.bufs[b];
+    const int32_t tail = w - head;
+    const size_t  tail_bytes = (size_t)tail * 2;
+    const size_t  head_bytes = (size_t)head * 2;
+
+    for (int32_t y = 0; y < PANEL_H; y++) {
+        const uint16_t *s = src + y * w;
+        uint16_t       *d = (uint16_t *)(buf->map + y * buf->pitch) + x;
+        if (tail > 0) memcpy(d, s + head, tail_bytes);
+        if (head > 0) memcpy(d + tail, s, head_bytes);
+    }
+    strips[i].stale[b] = false;
+    strips[i].stale[b ^ 1] = true;
+    primary.ready = true;
+}
+
+void drm_wf_present16(const uint16_t *src, int32_t x, int32_t w) {
+    drm_wf_present_ring16(src, x, w, 0);
 }
 
 void drm_set_modeset_cb(void (*cb)(void)) {
