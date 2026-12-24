@@ -23,7 +23,10 @@
 
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
+#include <sys/socket.h>
 #include <unistd.h>
 
 /* Written by btcat: the number of connected Bluetooth CAT clients. */
@@ -501,30 +504,117 @@ static void status_update(void *arg) {
     set_icon(INFO_CLUSTER, st->cluster, theme_hex(TC_ok));
 }
 
+/* Direct Linux kernel HCI ioctl check: avoids forking 7 processes (sh/hciconfig/hcitool/pactl/grep)
+ * every 3 seconds, which previously caused ~475 page faults/sec continuously on receive. */
+#define TURBO_AF_BLUETOOTH      31
+#define TURBO_BTPROTO_HCI       1
+#define TURBO_HCIGETDEVINFO     _IOR('H', 211, int)
+#define TURBO_HCIGETCONNLIST    _IOR('H', 212, int)
+#define TURBO_HCI_UP            (1u << 0)
+#define TURBO_HCI_RUNNING       (1u << 2)
+#define TURBO_ACL_LINK          1
+
+struct turbo_hci_dev_info {
+    uint16_t dev_id;
+    char     name[8];
+    uint8_t  bdaddr[6];
+    uint32_t flags;
+    uint8_t  type;
+    uint8_t  features[8];
+    uint32_t pkt_type;
+    uint32_t link_policy;
+    uint32_t link_mode;
+    uint16_t acl_mtu;
+    uint16_t acl_pkts;
+    uint16_t sco_mtu;
+    uint16_t sco_pkts;
+    uint32_t stat[10];
+};
+
+struct turbo_hci_conn_info {
+    uint16_t handle;
+    uint8_t  bdaddr[6];
+    uint8_t  type;
+    uint8_t  out;
+    uint16_t state;
+    uint32_t link_mode;
+};
+
+struct turbo_hci_conn_list_req {
+    uint16_t dev_id;
+    uint16_t conn_num;
+    struct turbo_hci_conn_info conn_info[16];
+};
+
+static bool poll_bt_hci_fast(const char *hci, int *up_out, int *con_out) {
+    int dev_id = 0;
+    if (strncmp(hci, "hci", 3) == 0)
+        dev_id = atoi(hci + 3);
+    int fd = socket(TURBO_AF_BLUETOOTH, SOCK_RAW | SOCK_CLOEXEC, TURBO_BTPROTO_HCI);
+    if (fd < 0)
+        return false;
+
+    struct turbo_hci_dev_info di;
+    memset(&di, 0, sizeof(di));
+    di.dev_id = (uint16_t)dev_id;
+    int up = 0, con = 0;
+    if (ioctl(fd, TURBO_HCIGETDEVINFO, &di) == 0) {
+        if ((di.flags & (TURBO_HCI_UP | TURBO_HCI_RUNNING)) == (TURBO_HCI_UP | TURBO_HCI_RUNNING)) {
+            up = 1;
+            struct turbo_hci_conn_list_req cl;
+            memset(&cl, 0, sizeof(cl));
+            cl.dev_id = (uint16_t)dev_id;
+            cl.conn_num = 16;
+            if (ioctl(fd, TURBO_HCIGETCONNLIST, &cl) == 0) {
+                for (uint16_t i = 0; i < cl.conn_num && i < 16; i++) {
+                    if (cl.conn_info[i].type == TURBO_ACL_LINK)
+                        con++;
+                }
+            }
+        }
+    }
+    close(fd);
+    *up_out = up;
+    *con_out = con;
+    return true;
+}
+
 /* Bluetooth: adapter up, any device connected, an A2DP headset among them (or one hands-free on a dongle).
  * The adapter in use: hci0, or a USB dongle that took over (bt_adapter_sys). The tools are skipped while it is down. */
 static void poll_bluetooth(info_status_t *st) {
     int  up = 0, con = 0, a2dp = 0;
-    char hci[16] = "hci0", cmd[320];
+    char hci[16] = "hci0";
 
     bt_adapter_sys(hci, sizeof(hci), NULL);
-    snprintf(cmd, sizeof(cmd), "up=$(hciconfig %s 2>/dev/null | grep -c 'UP RUNNING'); echo $up; "
-             "[ \"$up\" = 1 ] && { hcitool con 2>/dev/null | grep -c ACL; "
-             "pactl list sinks short 2>/dev/null | grep -c bluez_sink; }", hci);
-    FILE *f = popen(cmd, "r");
-
-    if (f) {
-        if (fscanf(f, "%d %d %d", &up, &con, &a2dp) < 3) {
-            con = a2dp = 0;
+    if (poll_bt_hci_fast(hci, &up, &con)) {
+        /* Only query PulseAudio when an ACL Bluetooth device is actually connected */
+        if (up && con > 0) {
+            FILE *pf = popen("pactl list sinks short 2>/dev/null | grep -c bluez_sink", "r");
+            if (pf) {
+                if (fscanf(pf, "%d", &a2dp) != 1)
+                    a2dp = 0;
+                pclose(pf);
+            }
         }
-        pclose(f);
+    } else {
+        char cmd[320];
+        snprintf(cmd, sizeof(cmd), "up=$(hciconfig %s 2>/dev/null | grep -c 'UP RUNNING'); echo $up; "
+                 "[ \"$up\" = 1 ] && { hcitool con 2>/dev/null | grep -c ACL; "
+                 "pactl list sinks short 2>/dev/null | grep -c bluez_sink; }", hci);
+        FILE *f = popen(cmd, "r");
+        if (f) {
+            if (fscanf(f, "%d %d %d", &up, &con, &a2dp) < 3) {
+                con = a2dp = 0;
+            }
+            pclose(f);
+        }
     }
     st->bt = !up ? STATUS_OFF : con ? STATUS_ON : STATUS_IDLE;
     st->headphones = up && a2dp ? STATUS_ON : STATUS_OFF;
 
     /* The file exists while btcat runs */
     int clients = 0;
-    f = fopen(BTCAT_CLIENTS_FILE, "r");
+    FILE *f = fopen(BTCAT_CLIENTS_FILE, "r");
     if (f) {
         if (fscanf(f, "%d", &clients) != 1) {
             clients = 0;
