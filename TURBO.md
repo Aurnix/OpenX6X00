@@ -6,20 +6,20 @@ Every optimization was profiled and A/B-verified on live X6100 hardware (`perf s
 
 ---
 
-## Live Hardware Results (Stock `v0.3.15` vs. Turbo `v0.3.15-turbo.1`)
+## Live Hardware Results (Stock `v0.3.15` vs. Turbo `v0.3.15-turbo.2`)
 
-| Metric | Stock `v0.3.15` (15 fps) | Turbo Pass 3 (16 fps) | **Turbo Pass 4 + PGO (31 fps — 2× FPS)** |
+| Metric | Stock `v0.3.15` (15 fps) | Turbo Pass 4 + PGO (31 fps) | **Turbo Pass 5 + Vblank PLL (30.09 / 60.19 fps locked)** |
 |---|---:|---:|---:|
-| **Whole-system CPU busy (4 cores)** | ~8.4% (`0.335` CPUs) | ~3.0% (`0.119` CPUs) | **`4.0%` busy (`96.0%` idle at 2× FPS)** |
-| **Per-core breakdown (`cpu0/1/2/3`)** | unpinned / migrating | pinned | **`3.7% / 9.5% / 0.3% / 2.4%`** |
-| **HUD `draw` time (avg / max)** | `4.5–5.9 / 7–10 ms` | **`0.1–0.2 / 1–2 ms`** | `0.9–1.2 ms` avg @ 31 fps |
-| **HUD `loop` max** | `9–12 ms` | **`4–5 ms`** | `9–11 ms` @ 31 fps |
-| **Context switches (5 s)** | `20,204` (`12,047 /s`) | **`3,561`** (−82.4%) | `4,664` @ 2× FPS (−77.0%) |
-| **Page faults (5 s)** | `2,215` (`1,321 /s`) | `13` (−99.4%) | **`7` (`6.7 /s` — −99.7%)** |
-| **Binary size (`x6100_gui`)** | `23.2 MB` (+ `.so`s) | `14.0 MB` | **`13.0 MB`** (static LTO + PGO) |
-| **Max Waterfall Speed** | Speed 5 (~28 fps, 30 Hz LVGL cap) | Speed 5 (1:1 baseband) | **Speed 6 (~56–60 fps half-hop + 60 Hz LVGL)** |
+| **Whole-system CPU busy (4 cores)** | ~8.4% (`0.335` CPUs) | `4.0%` busy (`96.0%` idle) | **`~4–5.6%` busy (`~94–96%` idle)** |
+| **Waterfall vblank cadence lock** | unsynced (~28 Hz vs 60 Hz beat) | ~28 / ~56 Hz (2-2-3 judder) | **`300/300 (100.0%)` exact TCON vblank lock (`early=0, late=0`)** |
+| **GUI boot (`GUI start → first frame`)** | ~1.5+ s (9× `amixer` forks) | `1.48–1.54 s` | **`1.18 s`** (`base→screen` `0.44–0.47 s → 0.22 s`) |
+| **Page faults (5 s steady RX)** | `2,215` (`1,321 /s`) | `7` (`6.7 /s`) | **`0` (`0.0 /s` — −100%!)** |
+| **Context switches (5 s)** | `20,204` (`12,047 /s`) | `4,664` @ 2× FPS | **`3,714–3,781` (−81%)** |
+| **Binary size (`x6100_gui`)** | `23.2 MB` (+ `.so`s) | `13.0 MB` | **`13.0 MB`** (static LTO + PGO, `VmRSS 26.8 MB`) |
+| **Waterfall Speeds (1..6)** | ~5 / 7.5 / 14 / 14 / 28 fps | up to ~56 fps | **Exact `5.02 / 10.03 / 15.05 / 20.06 / 30.09 / 60.19 fps`** |
+| **DRM Display Pipeline** | 2-plane 32-bit double-copy | 2D RGB565 HW-pan, 32-bit Spec/3D | **Full native RGB565 (2D HW-pan + Spectrum + 3D + Close-Up)** |
+| **FFTW Backend** | `liquid` (`FFTW_ESTIMATE`) | `liquid` (`FFTW_ESTIMATE`) | **Direct `fftw3f` (`FFTW_MEASURE` NEON codelets + `/mnt/fftw_wisdom`)** |
 | **FT8 / FT4 LDPC Decode** | Single-threaded | Dual-core (Cores 2 & 3) | **Dual-core (Cores 2 & 3) + PGO** |
-| **DRM Display Pipeline** | 2-plane 32-bit double-copy | 3-plane DE1.0 HW `SRC_X` pan | **3-plane DE1.0 HW `SRC_X` pan (RGB565)** |
 
 ---
 
@@ -53,6 +53,19 @@ Every optimization was profiled and A/B-verified on live X6100 hardware (`perf s
 - **60 Hz LVGL refresh (`lv_conf.h`):** Changed `LV_DISP_DEF_REFR_PERIOD` from `33 ms` (30 Hz cap) to `16 ms` to match the X6100's 60 Hz LCD panel.
 - **Waterfall Speed 6 (~56–60 fps half-hop mode) (`src/dsp.cpp`, `src/waterfall_view.c`, `src/cfg/settings_manager.h`, `src/cfg_socket.cpp`, `src/settings_window.cpp`, `webserver/`):** Splits each 512-sample RX baseband packet into two 50%-overlapping 256-sample hops through the 1024-pt FFT and paces output at 1 row per 16 ms vblank on Plane 35. Selectable as `Speed = 6` in `Settings > Display > WATERFALL` and the web configurator.
 - **Profile-Guided Optimization (PGO) (`pgo/x6100-pgo.tar.gz`, `src/gui_main.c`, `.github/workflows/build-gui-fast.yml`):** Added a live `SIGUSR2` `__gcov_dump()` hook (`TURBO_PGO_GEN`), captured 456 `.gcda` counter files directly on live X6100 hardware, and compiled the release binary with `-fprofile-use` + `-flto=auto`. PGO alone dropped steady 31 fps system CPU from `6.4%` → **`4.0%`** and shrank the binary to `13.0 MB`.
+
+### Pass 5 — Full Native RGB565 (Spectrum + 3D + Close-Up), NEON dB, FFTW3F Wisdom & Native ALSA (`bbb7217`)
+- **Native RGB565 Spectrum (`src/spectrum_view.c`, `src/lcd_panel.c/.h`):** Replaced the 32-bit `strip` buffer with native `uint16_t *strip16`, 5-bit-alpha SWAR `blend_rgb565()`, NEON `vst1q_u16` clear/fills, `lcd_panel_squeeze16()` for Amber Trey CW mode, and direct `drm_wf_present16()` presentation (zero per-frame 32→16 conversion).
+- **Native RGB565 3D Waterfall & Close-Up (`src/waterfall_view.c`, `src/closeup_view.c/.h`, `lv_drivers/display/drm.c`):** Converted `d3_draw()` / `d3_trace()` / `d3_background()` / `closeup_paint16()` to render natively into shared `wfp16` + `d3_bg16` (768 KB vs. 1.54 MB) and skip allocating unused 32-bit `wfp` (~2.3 MB RAM saved).
+- **4-wide NEON `dsp_pow_to_db_neon4()` + stack `dsp_noise_floor()` (`src/dsp_math.h`, `src/dsp.cpp`):** Vectorized the degree-5 Chebyshev dB polynomial across waterfall (1024 bins), spectrum (800 bins + attack/decay blend), and close-up (256 bins), and eliminated 30–60/s heap allocations in `dsp_noise_floor()`.
+- **Direct `fftw3f` + cached `/mnt/fftw_wisdom` (`src/CMakeLists.txt`, `src/dsp.cpp`):** Replaced `liquid-dsp`'s `FFTW_ESTIMATE` wrapper with `fftwf_plan_dft_1d(..., FFTW_MEASURE)` and atomic `/mnt/fftw_wisdom` caching (measured NEON codelets `t2fv_{2,4,8}_neon`, `n1fv_128_neon`).
+- **Zero-fork native ALSA mixer setup (`src/audio.c`):** Replaced 9 sequential `system("amixer sset ...")` forks at startup with a single `snd_mixer_open()`/`snd_mixer_close()` pass via `libasound`, cutting warm GUI boot (`GUI start → first frame`) from `1.48–1.54 s` to **`1.18 s`**.
+- **Speed 6 Close-Up IQ fix (`src/dsp.cpp`):** Added `iq_off` to `feed()` so half-hop packets stay contiguous in `iq[0..511]` for `closeup->push()`.
+
+### Pass 5b — Hardware Vblank-Locked Fractional-Hop 2D Waterfall PLL (`56b9ad5`, `015f5b6`, `f819d89`)
+- **Hardware TCON vblank clock & IRQ wake (`lv_drivers/display/drm.c`, `src/gui_wake.c`, `src/gui_main.c`):** Measured exact panel timing (`27.5 MHz / (542 × 843) = 16,615 µs = 60.187 Hz`), registered `drm_fd` directly in `gui_wake` to wake `gui_loop()` within ~50 µs of hardware page-flip IRQs, and anchored a single monotonic `drm_init_us` vblank epoch so startup never jumps backwards against raw `sun4i-drm` sequence numbers.
+- **Fractional-hop sliding-window FFT PLL (`src/dsp.cpp`):** Decouples waterfall row generation from the STM32's ~27.85 pkt/s UART crystal by measuring `iq_rate_ema` and hopping through `windowcf` at exact fractional sample intervals locked to `drm_vblank_period_us()` with a 2-row (~33–66 ms) elastic jitter buffer and zero wasted tail FFTs.
+- **Lock-free SPSC vblank-locked 2D consumer (`src/waterfall_view.c`):** Drains 1 row per exact integer vblank divisor (`12 / 6 / 4 / 3 / 2 / 1` → **`5.02 / 10.03 / 15.05 / 20.06 / 30.09 / 60.19 fps`**) right before `drm_commit()`, eliminating 2-2-2-3 pull-down microstutter (`wf_pll: div=2 (30.09 fps) exact=300/300 (100.0%) early=0 late=0 q=2`) while keeping sub-pixel and multi-pixel VFO slides smooth.
 
 ---
 
