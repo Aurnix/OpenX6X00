@@ -17,6 +17,11 @@ on:
         required: false
         default: ''
         type: string
+      export_sdk:
+        description: 'Export cached Buildroot SDK + RADE bundle as artifact (skip GUI build)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -26,12 +31,14 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
     - name: Checkout GUI
+      if: ${{ !inputs.export_sdk }}
       uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       with:
         submodules: true
         path: x6100_gui
 
     - name: Install CMake 3.28.3
+      if: ${{ !inputs.export_sdk }}
       run: |
         CMAKE_VER=3.28.3
         wget -q "https://github.com/Kitware/CMake/releases/download/v${CMAKE_VER}/cmake-${CMAKE_VER}-linux-x86_64.sh" -O /tmp/cmake.sh
@@ -56,7 +63,16 @@ jobs:
           exit 1
         fi
 
+    - name: Upload cached SDK bundle
+      if: ${{ inputs.export_sdk }}
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      with:
+        name: x6100-sdk-bundle
+        path: ~/.x6100-sdk-cache
+        retention-days: 1
+
     - name: Unpack and relocate SDK
+      if: ${{ !inputs.export_sdk }}
       run: |
         mkdir -p "$RUNNER_TEMP/sdk"
         tar -xzf ~/.x6100-sdk-cache/sdk.tar.gz -C "$RUNNER_TEMP/sdk" --strip-components=1
@@ -64,6 +80,7 @@ jobs:
         ls -la "$RUNNER_TEMP/sdk"
 
     - name: Configure and build x6100_gui
+      if: ${{ !inputs.export_sdk }}
       env:
         PGO_MODE: ${{ inputs.pgo_mode }}
         EXTRA_CMAKE_ARGS: ${{ inputs.extra_cmake_args }}
@@ -113,6 +130,7 @@ jobs:
         file out/x6100_gui
 
     - name: Upload x6100_gui binary
+      if: ${{ !inputs.export_sdk }}
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
       with:
         name: x6100_gui-${{ github.ref_name }}-${{ github.run_number }}
