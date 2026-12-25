@@ -1,0 +1,803 @@
+/*
+ *  SPDX-License-Identifier: LGPL-2.1-or-later
+ *
+ *  OpenX6X00 Turbo - SigLab: Pocket R&S / SIGINT & Signal-Purity Analyzer
+ *  Live 20 Hz multi-view instrument:
+ *    View 0 (RF+CYC): Wideband ±48 kHz RF Spectrum (OBW, ACPR, Peak-Hold, Comb)
+ *                     + Continuous 0.54 Hz/bin Cyclostationary Envelope FFT (Baud/PRF)
+ *    View 1 (PURITY): High-Res 5.4 Hz/bin Passband FFT (Two-Tone IMD3, FSK Shift)
+ *                     + Sideband Symmetry & Shape-Factor Bars
+ *    View 2 (CONST):  Downconverted Baseband I/Q Vector Scope
+ *                     + Instantaneous Frequency f_i(t) & Envelope A(t) Time Traces
+ */
+
+#include "dialog_siglab.h"
+#include "siglab_dsp.h"
+
+#include "buttons.h"
+#include "cfg/cfg_api.h"
+#include "events.h"
+#include "fonts/font_select.h"
+#include "gui_styles.h"
+#include "keyboard.h"
+#include "key_input.h"
+#include "main_screen.h"
+#include "msg_box.h"
+#include "radio.h"
+#include "screen_main.h"
+#include "styles.h"
+#include "theme.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef enum {
+    VIEW_RF_CYC = 0,
+    VIEW_PURITY,
+    VIEW_CONST,
+    VIEW_COUNT,
+} siglab_view_t;
+
+static void open_cb(lv_obj_t *parent);
+static void close_cb(void);
+static void rotary_cb(int32_t steps);
+static void view_cb(button_data_t *b);
+static void snap_cb(button_data_t *b);
+static void qsy_cb(button_data_t *b);
+static void bw_cb(button_data_t *b);
+static void hold_cb(button_data_t *b);
+static void hold_long_cb(button_data_t *b);
+
+static const char *view_label(void);
+static const char *bw_label(void);
+static const char *hold_label(void);
+
+static button_data_t btn_view = {.type = BTN_TEXT_FN, .label_fn = view_label, .press = view_cb};
+static button_data_t btn_snap = {.type = BTN_TEXT,    .label = "Snap\nPeak",  .press = snap_cb};
+static button_data_t btn_qsy  = {.type = BTN_TEXT,    .label = "QSY\nCursor", .press = qsy_cb};
+static button_data_t btn_bw   = {.type = BTN_TEXT_FN, .label_fn = bw_label,   .press = bw_cb};
+static button_data_t btn_hold = {.type = BTN_TEXT_FN, .label_fn = hold_label, .press = hold_cb, .hold = hold_long_cb};
+
+static buttons_page_t page = {{&btn_view, &btn_snap, &btn_qsy, &btn_bw, &btn_hold}};
+
+static dialog_t dialog = {
+    .run          = false,
+    .construct_cb = open_cb,
+    .destruct_cb  = close_cb,
+    .btn_page     = &page,
+    .rotary_cb    = rotary_cb,
+};
+
+dialog_t *dialog_siglab = &dialog;
+
+static lv_obj_t       *plot;
+static lv_timer_t     *refresh_tmr;
+static siglab_view_t   cur_view = VIEW_RF_CYC;
+static siglab_report_t rep;
+static bool            have_rep = false;
+
+/* ---- Color helpers ---- */
+
+static lv_color_t mod_color(siglab_mod_t m) {
+    switch (m) {
+        case SIGLAB_MOD_CARRIER:  return lv_color_hex(0x4FC3F7); /* icy cyan */
+        case SIGLAB_MOD_CW:       return lv_color_hex(0x00E5FF); /* bright cyan */
+        case SIGLAB_MOD_FSK2:     return lv_color_hex(0x00E676); /* neon green */
+        case SIGLAB_MOD_MFSK:     return lv_color_hex(0x76FF03); /* lime */
+        case SIGLAB_MOD_PSK:      return lv_color_hex(0xEA80FC); /* magenta */
+        case SIGLAB_MOD_AM:       return lv_color_hex(0xFFD54F); /* gold */
+        case SIGLAB_MOD_USB:
+        case SIGLAB_MOD_LSB:      return lv_color_hex(0xFFB74D); /* warm amber */
+        case SIGLAB_MOD_WIDE_DIG: return lv_color_hex(0x80CBC4); /* teal */
+        case SIGLAB_MOD_FMCW:     return lv_color_hex(0xFF5252); /* radar red */
+        case SIGLAB_MOD_RFI_COMB: return lv_color_hex(0xFF6E40); /* alert orange */
+        case SIGLAB_MOD_NOISE:    return lv_color_hex(0x78909C); /* muted slate */
+        default:                  return lv_color_hex(0xB0BEC5);
+    }
+}
+
+static lv_color_t acpr_color(float worst_dbc) {
+    if (worst_dbc <= -28.0f) return lv_color_hex(0x69F0AE); /* clean */
+    if (worst_dbc <= -20.0f) return lv_color_hex(0xFFD54F); /* marginal */
+    return lv_color_hex(0xFF5252);                          /* splatter */
+}
+
+/* ---- Drawing primitives ---- */
+
+static void draw_txt(lv_draw_ctx_t *ctx, const lv_font_t *font, lv_color_t col,
+                     lv_coord_t x, lv_coord_t y, lv_coord_t w, lv_text_align_t align, const char *s) {
+    lv_draw_label_dsc_t d;
+    lv_area_t           a;
+    lv_draw_label_dsc_init(&d);
+    d.font  = font;
+    d.color = col;
+    d.align = align;
+    a.x1 = x;
+    a.y1 = y;
+    a.x2 = x + w - 1;
+    a.y2 = y + lv_font_get_line_height(font) + 2;
+    lv_draw_label(ctx, &d, &a, s, NULL);
+}
+
+static void draw_box(lv_draw_ctx_t *ctx, lv_coord_t x, lv_coord_t y, lv_coord_t w, lv_coord_t h,
+                     lv_color_t bg, lv_opa_t bg_opa, lv_color_t border, lv_opa_t border_opa, lv_coord_t rad) {
+    lv_draw_rect_dsc_t r;
+    lv_area_t          a = {x, y, x + w - 1, y + h - 1};
+    lv_draw_rect_dsc_init(&r);
+    r.bg_color     = bg;
+    r.bg_opa       = bg_opa;
+    r.border_color = border;
+    r.border_opa   = border_opa;
+    r.border_width = border_opa ? 1 : 0;
+    r.radius       = rad;
+    lv_draw_rect(ctx, &r, &a);
+}
+
+static void draw_seg(lv_draw_ctx_t *ctx, lv_coord_t x1, lv_coord_t y1, lv_coord_t x2, lv_coord_t y2,
+                     lv_color_t col, lv_coord_t width, lv_opa_t opa) {
+    lv_draw_line_dsc_t l;
+    lv_point_t         p1 = {x1, y1}, p2 = {x2, y2};
+    lv_draw_line_dsc_init(&l);
+    l.color = col;
+    l.width = width;
+    l.opa   = opa;
+    lv_draw_line(ctx, &l, &p1, &p2);
+}
+
+/* ---- View 0: RF Spectrum + Cyclostationary Envelope Spectrum ---- */
+
+static void draw_view_rf_cyc(lv_draw_ctx_t *ctx, lv_coord_t x0, lv_coord_t y0, lv_coord_t w, lv_coord_t h) {
+    lv_coord_t rf_h  = (h * 60) / 100;
+    lv_coord_t gap   = 8;
+    lv_coord_t cyc_y = y0 + rf_h + gap;
+    lv_coord_t cyc_h = h - rf_h - gap;
+
+    lv_color_t bg     = lv_color_hex(0x0A0E14);
+    lv_color_t grid   = lv_color_hex(0x1E2A38);
+    lv_color_t border = lv_color_hex(0x2E4054);
+    lv_color_t dim    = lv_color_hex(0x8899AA);
+
+    /* ---- Top box: Wideband RF Spectrum ---- */
+    draw_box(ctx, x0, y0, w, rf_h, bg, LV_OPA_COVER, border, LV_OPA_COVER, 4);
+
+    lv_coord_t px = x0 + 6, py = y0 + 18, pw = w - 12, ph = rf_h - 32;
+    float      span_hz = rep.span_hz ? (float)rep.span_hz : 100000.0f;
+    float      db_min  = rep.noise_db - 6.0f;
+    float      db_max  = rep.noise_db + 54.0f;
+    if (rep.peak_db + 6.0f > db_max) db_max = rep.peak_db + 6.0f;
+    float db_rng = db_max - db_min;
+    if (db_rng < 20.0f) db_rng = 20.0f;
+
+    /* Horizontal dB grid (every 15 dB) */
+    for (int g = 1; g <= 3; g++) {
+        lv_coord_t gy = py + (ph * g) / 4;
+        draw_seg(ctx, px, gy, px + pw, gy, grid, 1, LV_OPA_80);
+    }
+
+    /* Vertical frequency ticks (-40k, -20k, VFO, +20k, +40k) */
+    for (int q = -2; q <= 2; q++) {
+        float      off_hz = q * span_hz * 0.2f;
+        lv_coord_t gx     = px + (lv_coord_t)((0.5f + off_hz / span_hz) * (float)pw);
+        draw_seg(ctx, gx, py, gx, py + ph, q == 0 ? lv_color_hex(0x3A5068) : grid, 1, LV_OPA_80);
+        char lbl[16];
+        if (q == 0) snprintf(lbl, sizeof(lbl), "VFO");
+        else        snprintf(lbl, sizeof(lbl), "%+.0fk", off_hz * 1e-3f);
+        draw_txt(ctx, &sony_14, q == 0 ? lv_color_hex(0xB0C4DE) : dim, gx - 24, py + ph + 1, 48, LV_TEXT_ALIGN_CENTER, lbl);
+    }
+
+    /* Shaded 99% OBW & ACPR adjacent-channel brackets around cursor */
+    float      cur_norm = 0.5f + (float)rep.cursor_hz / span_hz;
+    lv_coord_t cx       = px + (lv_coord_t)(cur_norm * (float)pw);
+    float      obw_w    = (rep.obw99_hz > 250.0f ? rep.obw99_hz : rep.roi_bw_hz) / span_hz * (float)pw;
+    lv_coord_t half_obw = (lv_coord_t)(obw_w * 0.5f);
+    if (half_obw < 3) half_obw = 3;
+
+    lv_coord_t obw_x1 = cx - half_obw; if (obw_x1 < px) obw_x1 = px;
+    lv_coord_t obw_x2 = cx + half_obw; if (obw_x2 > px + pw) obw_x2 = px + pw;
+    if (obw_x2 > obw_x1) {
+        draw_box(ctx, obw_x1, py, obw_x2 - obw_x1, ph, lv_color_hex(0x00BCD4), LV_OPA_20, lv_color_hex(0x00BCD4), LV_OPA_40, 0);
+    }
+
+    /* Adjacent channel brackets */
+    float worst_acpr = rep.acpr_low_dbc > rep.acpr_hi_dbc ? rep.acpr_low_dbc : rep.acpr_hi_dbc;
+    lv_color_t ac_col = acpr_color(worst_acpr);
+    lv_coord_t adj_w  = (lv_coord_t)((rep.roi_bw_hz / span_hz) * (float)pw);
+    if (adj_w < 6) adj_w = 6;
+    if (obw_x1 - adj_w >= px)
+        draw_box(ctx, obw_x1 - adj_w, py + ph - 12, adj_w, 12, ac_col, LV_OPA_20, ac_col, LV_OPA_50, 0);
+    if (obw_x2 + adj_w <= px + pw)
+        draw_box(ctx, obw_x2, py + ph - 12, adj_w, 12, ac_col, LV_OPA_20, ac_col, LV_OPA_50, 0);
+
+    /* Harmonic comb tick marks along top if comb detected */
+    if (rep.comb_count >= 3 && rep.comb_step_hz >= 1500.0f) {
+        for (int k = -12; k <= 12; k++) {
+            float f_off = (float)rep.peak_off_hz + (float)k * rep.comb_step_hz;
+            if (fabsf(f_off) > span_hz * 0.48f) continue;
+            lv_coord_t tx = px + (lv_coord_t)((0.5f + f_off / span_hz) * (float)pw);
+            draw_seg(ctx, tx, py, tx, py + 7, lv_color_hex(0xFF6E40), 2, LV_OPA_COVER);
+        }
+    }
+
+    /* Peak-hold ghost trace (amber) + Live RF spectrum trace (cyan) */
+    lv_coord_t prev_x = px, prev_hy = py + ph, prev_ly = py + ph;
+    for (int i = 0; i < SIGLAB_RF_BINS; i++) {
+        lv_coord_t sx = px + (i * pw) / (SIGLAB_RF_BINS - 1);
+        float      hn = (rep.rf_hold_db[i] - db_min) / db_rng;
+        float      ln = (rep.rf_db[i]      - db_min) / db_rng;
+        if (hn < 0.0f) hn = 0.0f; else if (hn > 1.0f) hn = 1.0f;
+        if (ln < 0.0f) ln = 0.0f; else if (ln > 1.0f) ln = 1.0f;
+        lv_coord_t hy = py + ph - (lv_coord_t)(hn * (float)ph);
+        lv_coord_t ly = py + ph - (lv_coord_t)(ln * (float)ph);
+        if (i > 0) {
+            draw_seg(ctx, prev_x, prev_hy, sx, hy, lv_color_hex(0xFF9800), 1, LV_OPA_50);
+            draw_seg(ctx, prev_x, prev_ly, sx, ly, lv_color_hex(0x26C6DA), 2, LV_OPA_COVER);
+        }
+        prev_x = sx; prev_hy = hy; prev_ly = ly;
+    }
+
+    /* Cursor crosshair */
+    if (cx >= px && cx <= px + pw) {
+        draw_seg(ctx, cx, py, cx, py + ph, lv_color_hex(0xFFEE58), 1, LV_OPA_90);
+    }
+
+    /* Title overlays */
+    char hdr[64];
+    snprintf(hdr, sizeof(hdr), "RF SPECTRUM  %.0f kHz  |  ROI %.1f kHz", span_hz * 1e-3f, rep.roi_bw_hz * 1e-3f);
+    draw_txt(ctx, &sony_14, lv_color_hex(0xB0C4DE), x0 + 8, y0 + 2, 310, LV_TEXT_ALIGN_LEFT, hdr);
+    snprintf(hdr, sizeof(hdr), "Noise %.0f dBm", rep.noise_db);
+    draw_txt(ctx, &sony_14, dim, x0 + w - 140, y0 + 2, 132, LV_TEXT_ALIGN_RIGHT, hdr);
+
+    /* ---- Bottom box: Cyclostationary Envelope Spectrum (0..275 Hz) ---- */
+    draw_box(ctx, x0, cyc_y, w, cyc_h, bg, LV_OPA_COVER, border, LV_OPA_COVER, 4);
+
+    lv_coord_t cx0 = x0 + 6, cy0 = cyc_y + 18, cw = w - 12, ch = cyc_h - 32;
+    float      cmax = rep.cyc_max_hz > 10.0f ? rep.cyc_max_hz : 275.0f;
+
+    /* Known baud/PRF vertical reference lines (well-spaced so labels never collide) */
+    static const struct { float hz; const char *lbl; } refs[] = {
+        {6.25f, "FT8"}, {31.25f, "PSK"}, {60.0f, "60"},
+        {100.0f, "DSC"}, {125.0f, "ALE"}, {200.0f, "200"}, {250.0f, "250"},
+    };
+    for (size_t r = 0; r < sizeof(refs) / sizeof(refs[0]); r++) {
+        if (refs[r].hz > cmax) continue;
+        lv_coord_t rx = cx0 + (lv_coord_t)((refs[r].hz / cmax) * (float)cw);
+        draw_seg(ctx, rx, cy0, rx, cy0 + ch, grid, 1, LV_OPA_90);
+        draw_txt(ctx, &sony_14, dim, rx - 16, cy0 + ch + 1, 32, LV_TEXT_ALIGN_CENTER, refs[r].lbl);
+    }
+    /* Threshold line at +6 dB cyclic SNR */
+    lv_coord_t thr_y = cy0 + ch - (lv_coord_t)((6.0f / 30.0f) * (float)ch);
+    draw_seg(ctx, cx0, thr_y, cx0 + cw, thr_y, lv_color_hex(0x37474F), 1, LV_OPA_70);
+
+    /* Cyclic spectrum trace */
+    if (rep.audio_valid) {
+        lv_coord_t px_c = cx0, py_c = cy0 + ch;
+        for (int i = 0; i < SIGLAB_CYC_BINS; i++) {
+            lv_coord_t sx = cx0 + (i * cw) / (SIGLAB_CYC_BINS - 1);
+            float      n  = rep.cyc_db[i] / 30.0f;
+            if (n < 0.0f) n = 0.0f; else if (n > 1.0f) n = 1.0f;
+            lv_coord_t sy = cy0 + ch - (lv_coord_t)(n * (float)ch);
+            if (i > 0) draw_seg(ctx, px_c, py_c, sx, sy, lv_color_hex(0x00E676), 2, LV_OPA_COVER);
+            px_c = sx; py_c = sy;
+        }
+        /* Highlight dominant cyclic peak */
+        if (rep.cyc_snr_db >= 5.5f && rep.cyc_rate_hz <= cmax) {
+            lv_coord_t pkx = cx0 + (lv_coord_t)((rep.cyc_rate_hz / cmax) * (float)cw);
+            float      pkn = rep.cyc_snr_db / 30.0f; if (pkn > 1.0f) pkn = 1.0f;
+            lv_coord_t pky = cy0 + ch - (lv_coord_t)(pkn * (float)ch);
+            draw_seg(ctx, pkx, cy0, pkx, cy0 + ch, lv_color_hex(0xFF5252), 1, LV_OPA_80);
+            draw_box(ctx, pkx - 3, pky - 3, 7, 7, lv_color_hex(0xFF5252), LV_OPA_COVER, lv_color_white(), LV_OPA_COVER, 3);
+        }
+    }
+
+    draw_txt(ctx, &sony_14, lv_color_hex(0x80CBC4), x0 + 8, cyc_y + 2, 260, LV_TEXT_ALIGN_LEFT,
+             "CYCLIC ENVELOPE FFT (0.54 Hz/bin)");
+    if (abs(rep.cursor_hz) > 1800) {
+        draw_txt(ctx, &sony_14, lv_color_hex(0xFFD54F), x0 + w - 210, cyc_y + 2, 202, LV_TEXT_ALIGN_RIGHT,
+                 "Press QSY to lock audio");
+    } else if (rep.cyc_snr_db >= 5.5f) {
+        snprintf(hdr, sizeof(hdr), "Peak %.2f Hz (+%.0f dB)", rep.cyc_rate_hz, rep.cyc_snr_db);
+        draw_txt(ctx, &sony_14, lv_color_hex(0xFF8A80), x0 + w - 210, cyc_y + 2, 202, LV_TEXT_ALIGN_RIGHT, hdr);
+    } else {
+        draw_txt(ctx, &sony_14, dim, x0 + w - 180, cyc_y + 2, 172, LV_TEXT_ALIGN_RIGHT, "No cyclic peak");
+    }
+}
+
+/* ---- View 1: High-Res Passband FFT + IMD3 + Symmetry / Purity Bars ---- */
+
+static void draw_view_purity(lv_draw_ctx_t *ctx, lv_coord_t x0, lv_coord_t y0, lv_coord_t w, lv_coord_t h) {
+    lv_coord_t fft_h = (h * 70) / 100;
+    lv_coord_t gap   = 8;
+    lv_coord_t bar_y = y0 + fft_h + gap;
+    lv_coord_t bar_h = h - fft_h - gap;
+
+    lv_color_t bg     = lv_color_hex(0x0A0E14);
+    lv_color_t grid   = lv_color_hex(0x1E2A38);
+    lv_color_t border = lv_color_hex(0x2E4054);
+    lv_color_t dim    = lv_color_hex(0x8899AA);
+
+    draw_box(ctx, x0, y0, w, fft_h, bg, LV_OPA_COVER, border, LV_OPA_COVER, 4);
+
+    lv_coord_t px = x0 + 6, py = y0 + 20, pw = w - 12, ph = fft_h - 36;
+    float      amin = 100.0f, amax = 3200.0f, arng = amax - amin;
+
+    /* Grid: 500 Hz verticals + 15 dB horizontals */
+    for (int g = 1; g <= 3; g++)
+        draw_seg(ctx, px, py + (ph * g) / 4, px + pw, py + (ph * g) / 4, grid, 1, LV_OPA_80);
+    for (int f = 500; f <= 3000; f += 500) {
+        lv_coord_t gx = px + (lv_coord_t)((((float)f - amin) / arng) * (float)pw);
+        draw_seg(ctx, gx, py, gx, py + ph, grid, 1, LV_OPA_80);
+        char lbl[12];
+        snprintf(lbl, sizeof(lbl), "%.1fk", (float)f * 1e-3f);
+        draw_txt(ctx, &sony_14, dim, gx - 20, py + ph + 2, 40, LV_TEXT_ALIGN_CENTER, lbl);
+    }
+
+    if (rep.audio_valid) {
+        lv_coord_t ox = px, oy = py + ph;
+        for (int i = 0; i < SIGLAB_AUD_BINS; i++) {
+            lv_coord_t sx = px + (i * pw) / (SIGLAB_AUD_BINS - 1);
+            float      n  = (rep.aud_db[i] + 6.0f) / 60.0f;
+            if (n < 0.0f) n = 0.0f; else if (n > 1.0f) n = 1.0f;
+            lv_coord_t sy = py + ph - (lv_coord_t)(n * (float)ph);
+            if (i > 0) draw_seg(ctx, ox, oy, sx, sy, lv_color_hex(0x4FC3F7), 2, LV_OPA_COVER);
+            ox = sx; oy = sy;
+        }
+
+        /* Annotate Two-Tone IMD3 markers */
+        if (rep.imd_valid) {
+            float f_lo = 2.0f * rep.imd_f1_hz - rep.imd_f2_hz;
+            float f_hi = 2.0f * rep.imd_f2_hz - rep.imd_f1_hz;
+            lv_coord_t x1  = px + (lv_coord_t)(((rep.imd_f1_hz - amin) / arng) * (float)pw);
+            lv_coord_t x2  = px + (lv_coord_t)(((rep.imd_f2_hz - amin) / arng) * (float)pw);
+            lv_coord_t xlo = px + (lv_coord_t)(((f_lo - amin) / arng) * (float)pw);
+            lv_coord_t xhi = px + (lv_coord_t)(((f_hi - amin) / arng) * (float)pw);
+            draw_seg(ctx, x1, py, x1, py + ph, lv_color_hex(0x00E676), 1, LV_OPA_90);
+            draw_seg(ctx, x2, py, x2, py + ph, lv_color_hex(0x00E676), 1, LV_OPA_90);
+            draw_seg(ctx, xlo, py + 12, xlo, py + ph, lv_color_hex(0xFF5252), 1, LV_OPA_90);
+            draw_seg(ctx, xhi, py + 12, xhi, py + ph, lv_color_hex(0xFF5252), 1, LV_OPA_90);
+            char tag[32];
+            snprintf(tag, sizeof(tag), "IMD3 %.1f/%.1f dBc", rep.imd3_lo_dbc, rep.imd3_hi_dbc);
+            draw_txt(ctx, &sony_14, lv_color_hex(0xFF8A80), px + pw - 200, py + 2, 196, LV_TEXT_ALIGN_RIGHT, tag);
+        } else if (rep.fsk_shift_hz >= 80.0f) {
+            char tag[32];
+            snprintf(tag, sizeof(tag), "2-Tone / Shift: %.0f Hz", rep.fsk_shift_hz);
+            draw_txt(ctx, &sony_14, lv_color_hex(0x69F0AE), px + pw - 220, py + 2, 216, LV_TEXT_ALIGN_RIGHT, tag);
+        }
+    }
+
+    draw_txt(ctx, &sony_14, lv_color_hex(0xB0C4DE), x0 + 8, y0 + 2, 310, LV_TEXT_ALIGN_LEFT,
+             "HIGH-RES PASSBAND FFT (5.4 Hz/bin) & IMD3");
+
+    /* ---- Bottom box: Sideband Symmetry & Bandwidth Purity Bars ---- */
+    draw_box(ctx, x0, bar_y, w, bar_h, bg, LV_OPA_COVER, border, LV_OPA_COVER, 4);
+
+    lv_coord_t bx = x0 + 12, bw = w - 24;
+    /* Row 1: Sideband Symmetry gauge (LSB left .. SYM center .. USB right) */
+    draw_txt(ctx, &sony_14, dim, bx, bar_y + 6, 90, LV_TEXT_ALIGN_LEFT, "LSB");
+    draw_txt(ctx, &sony_14, lv_color_hex(0xCFD8DC), bx + bw / 2 - 70, bar_y + 6, 140, LV_TEXT_ALIGN_CENTER, "SIDEBAND SYM");
+    draw_txt(ctx, &sony_14, dim, bx + bw - 90, bar_y + 6, 90, LV_TEXT_ALIGN_RIGHT, "USB");
+
+    lv_coord_t g1y = bar_y + 24;
+    draw_box(ctx, bx, g1y, bw, 12, lv_color_hex(0x16202C), LV_OPA_COVER, grid, LV_OPA_COVER, 3);
+    lv_coord_t mid_x = bx + bw / 2;
+    draw_seg(ctx, mid_x, g1y - 2, mid_x, g1y + 14, lv_color_hex(0x90A4AE), 1, LV_OPA_COVER);
+    /* sym_p: +1 = LSB (left), -1 = USB (right) */
+    lv_coord_t sym_dx = (lv_coord_t)(-rep.sym_p * (float)(bw / 2 - 2));
+    if (sym_dx >= 0)
+        draw_box(ctx, mid_x, g1y + 2, sym_dx > 2 ? sym_dx : 2, 8, lv_color_hex(0xFFB74D), LV_OPA_COVER, bg, 0, 2);
+    else
+        draw_box(ctx, mid_x + sym_dx, g1y + 2, (-sym_dx) > 2 ? (-sym_dx) : 2, 8, lv_color_hex(0x4FC3F7), LV_OPA_COVER, bg, 0, 2);
+
+    /* Row 2: Bandwidth / Shape Factor summary */
+    float sf = (rep.bw6_hz > 50.0f) ? (rep.bw26_hz / rep.bw6_hz) : 0.0f;
+    char  sline[96];
+    snprintf(sline, sizeof(sline), "OBW99: %.2f kHz   |   -6 dB: %.2f kHz   |   -26 dB: %.2f kHz   |   SF: %.2f",
+             rep.obw99_hz * 1e-3f, rep.bw6_hz * 1e-3f, rep.bw26_hz * 1e-3f, sf);
+    draw_txt(ctx, &sony_14, lv_color_hex(0xE0E6ED), bx, bar_y + bar_h - 22, bw, LV_TEXT_ALIGN_LEFT, sline);
+}
+
+/* ---- View 2: Baseband I/Q Vector Scatter + Instantaneous Freq & Envelope Traces ---- */
+
+static void draw_view_const(lv_draw_ctx_t *ctx, lv_coord_t x0, lv_coord_t y0, lv_coord_t w, lv_coord_t h) {
+    lv_color_t bg     = lv_color_hex(0x0A0E14);
+    lv_color_t grid   = lv_color_hex(0x1E2A38);
+    lv_color_t border = lv_color_hex(0x2E4054);
+    lv_color_t dim    = lv_color_hex(0x8899AA);
+
+    lv_coord_t sq_w = h < (w / 2) ? h : (w / 2);
+    if (sq_w > 248) sq_w = 248;
+    lv_coord_t gap  = 8;
+    lv_coord_t rx0  = x0 + sq_w + gap;
+    lv_coord_t rw   = w - sq_w - gap;
+
+    /* ---- Left square: Baseband I/Q Vector Scope ---- */
+    draw_box(ctx, x0, y0, sq_w, h, bg, LV_OPA_COVER, border, LV_OPA_COVER, 4);
+    draw_txt(ctx, &sony_14, lv_color_hex(0xB0C4DE), x0 + 8, y0 + 4, sq_w - 16, LV_TEXT_ALIGN_LEFT, "BASEBAND I/Q VECTOR");
+
+    lv_coord_t cx = x0 + sq_w / 2;
+    lv_coord_t cy = y0 + 22 + (h - 28) / 2;
+    lv_coord_t rad = ((sq_w - 28) < (h - 44) ? (sq_w - 28) : (h - 44)) / 2;
+    if (rad < 30) rad = 30;
+
+    /* Crosshairs & reference circles (0.5 and 1.0) */
+    draw_seg(ctx, cx - rad, cy, cx + rad, cy, grid, 1, LV_OPA_90);
+    draw_seg(ctx, cx, cy - rad, cx, cy + rad, grid, 1, LV_OPA_90);
+    draw_box(ctx, cx - rad, cy - rad, rad * 2, rad * 2, bg, LV_OPA_TRANSP, grid, LV_OPA_90, rad);
+    draw_box(ctx, cx - rad / 2, cy - rad / 2, rad, rad, bg, LV_OPA_TRANSP, grid, LV_OPA_60, rad / 2);
+
+    /* Plot 192 I/Q dots (older dim cyan -> newer bright yellow-cyan) */
+    for (int i = 0; i < SIGLAB_IQ_PTS; i++) {
+        lv_coord_t px = cx + (lv_coord_t)(rep.iq_re[i] * (float)(rad - 2));
+        lv_coord_t py = cy - (lv_coord_t)(rep.iq_im[i] * (float)(rad - 2));
+        lv_color_t c  = (i > SIGLAB_IQ_PTS * 2 / 3) ? lv_color_hex(0x00E5FF) : lv_color_hex(0x00838F);
+        draw_box(ctx, px - 1, py - 1, 3, 3, c, LV_OPA_COVER, c, 0, 1);
+    }
+
+    /* ---- Right top: Instantaneous Frequency f_i(t) ---- */
+    lv_coord_t half_h = (h - gap) / 2;
+    draw_box(ctx, rx0, y0, rw, half_h, bg, LV_OPA_COVER, border, LV_OPA_COVER, 4);
+    char hdr[48];
+    snprintf(hdr, sizeof(hdr), "INST FREQ  SD=%.0f Hz", rep.freq_sigma_hz);
+    draw_txt(ctx, &sony_14, lv_color_hex(0x69F0AE), rx0 + 8, y0 + 3, rw - 16, LV_TEXT_ALIGN_LEFT, hdr);
+
+    lv_coord_t fx0 = rx0 + 6, fy0 = y0 + 22, fw = rw - 12, fh = half_h - 28;
+    lv_coord_t fmid = fy0 + fh / 2;
+    draw_seg(ctx, fx0, fmid, fx0 + fw, fmid, grid, 1, LV_OPA_90);
+    lv_coord_t prev_x = fx0, prev_y = fmid;
+    for (int i = 0; i < SIGLAB_TRACE_PTS; i++) {
+        lv_coord_t sx = fx0 + (i * fw) / (SIGLAB_TRACE_PTS - 1);
+        lv_coord_t sy = fmid - (lv_coord_t)(rep.freq_trace[i] * (float)(fh / 2 - 4));
+        if (i > 0) draw_seg(ctx, prev_x, prev_y, sx, sy, lv_color_hex(0x00E676), 2, LV_OPA_COVER);
+        prev_x = sx; prev_y = sy;
+    }
+
+    /* ---- Right bottom: Instantaneous Envelope A(t) ---- */
+    lv_coord_t ey_box = y0 + half_h + gap;
+    lv_coord_t eh_box = h - half_h - gap;
+    draw_box(ctx, rx0, ey_box, rw, eh_box, bg, LV_OPA_COVER, border, LV_OPA_COVER, 4);
+    snprintf(hdr, sizeof(hdr), "ENV A(t)  SD=%.2f  K=%.1f", rep.env_sigma, rep.env_kurt);
+    draw_txt(ctx, &sony_14, lv_color_hex(0xFFD54F), rx0 + 8, ey_box + 3, rw - 16, LV_TEXT_ALIGN_LEFT, hdr);
+
+    lv_coord_t ex0 = rx0 + 6, ey0 = ey_box + 22, ew = rw - 12, eh = eh_box - 28;
+    draw_seg(ctx, ex0, ey0 + eh / 2, ex0 + ew, ey0 + eh / 2, grid, 1, LV_OPA_80);
+    prev_x = ex0; prev_y = ey0 + eh;
+    for (int i = 0; i < SIGLAB_TRACE_PTS; i++) {
+        lv_coord_t sx = ex0 + (i * ew) / (SIGLAB_TRACE_PTS - 1);
+        lv_coord_t sy = ey0 + eh - (lv_coord_t)(rep.env_trace[i] * (float)(eh - 2));
+        if (i > 0) draw_seg(ctx, prev_x, prev_y, sx, sy, lv_color_hex(0xFFD54F), 2, LV_OPA_COVER);
+        prev_x = sx; prev_y = sy;
+    }
+}
+
+/* ---- Right-Hand Rohde & Schwarz Lab Telemetry Table ---- */
+
+static void draw_row(lv_draw_ctx_t *ctx, lv_coord_t x, lv_coord_t y, lv_coord_t w, lv_coord_t step,
+                     const char *k, const char *v, lv_color_t vc) {
+    draw_txt(ctx, &sony_14, lv_color_hex(0x8FA3B8), x + 8, y + 2, 82, LV_TEXT_ALIGN_LEFT, k);
+    draw_txt(ctx, &sony_14, vc, x + 90, y + 2, w - 98, LV_TEXT_ALIGN_RIGHT, v);
+    draw_seg(ctx, x + 6, y + step - 1, x + w - 6, y + step - 1, lv_color_hex(0x18222E), 1, LV_OPA_80);
+}
+
+static void draw_table(lv_draw_ctx_t *ctx, lv_coord_t x0, lv_coord_t y0, lv_coord_t w, lv_coord_t h) {
+    lv_color_t bg     = lv_color_hex(0x0D1219);
+    lv_color_t border = lv_color_hex(0x2E4054);
+    lv_color_t white  = lv_color_hex(0xECEFF1);
+    lv_color_t cyan   = lv_color_hex(0x4FC3F7);
+    lv_color_t dim    = lv_color_hex(0x78909C);
+
+    draw_box(ctx, x0, y0, w, h, bg, LV_OPA_COVER, border, LV_OPA_COVER, 4);
+
+    lv_coord_t footer_h = 19;
+    lv_coord_t step     = (h - footer_h - 6) / 10;
+    if (step < 17) step = 17;
+    lv_coord_t ry       = y0 + 3;
+    bool       aud_lock = rep.audio_valid && abs(rep.cursor_hz) <= 1800;
+    char       val[40];
+
+    /* 1. OBW 99% */
+    if (rep.obw99_hz >= 1000.0f) snprintf(val, sizeof(val), "%.2f kHz", rep.obw99_hz * 1e-3f);
+    else                         snprintf(val, sizeof(val), "%.0f Hz", rep.obw99_hz);
+    lv_color_t obw_c = ((rep.mod == SIGLAB_MOD_USB || rep.mod == SIGLAB_MOD_LSB) && rep.obw99_hz > 3200.0f)
+                       ? lv_color_hex(0xFF5252) : cyan;
+    draw_row(ctx, x0, ry, w, step, "OBW 99%", val, obw_c); ry += step;
+
+    /* 2. -6 / -26 dB BW */
+    snprintf(val, sizeof(val), "%.1fk / %.1fk", rep.bw6_hz * 1e-3f, rep.bw26_hz * 1e-3f);
+    draw_row(ctx, x0, ry, w, step, "-6/-26dB", val, white); ry += step;
+
+    /* 3. ACPR L / U */
+    snprintf(val, sizeof(val), "%.0f / %.0f dBc", rep.acpr_low_dbc, rep.acpr_hi_dbc);
+    float worst_acpr = rep.acpr_low_dbc > rep.acpr_hi_dbc ? rep.acpr_low_dbc : rep.acpr_hi_dbc;
+    draw_row(ctx, x0, ry, w, step, "ACPR L/U", val, acpr_color(worst_acpr)); ry += step;
+
+    /* 4. Cyclic Baud / PRF */
+    if (!aud_lock) {
+        draw_row(ctx, x0, ry, w, step, "BAUD/PRF", "QSY to lock", dim);
+    } else if (rep.cyc_snr_db >= 5.5f) {
+        snprintf(val, sizeof(val), "%.1f Hz (+%.0f)", rep.cyc_rate_hz, rep.cyc_snr_db);
+        draw_row(ctx, x0, ry, w, step, "BAUD/PRF", val, lv_color_hex(0x69F0AE));
+    } else {
+        draw_row(ctx, x0, ry, w, step, "BAUD/PRF", "---", dim);
+    }
+    ry += step;
+
+    /* 5. FSK Shift / Tones */
+    if (!aud_lock) {
+        draw_row(ctx, x0, ry, w, step, "SHIFT", "QSY to lock", dim);
+    } else if (rep.fsk_shift_hz >= 80.0f) {
+        snprintf(val, sizeof(val), "%.0f Hz (%dt)", rep.fsk_shift_hz, rep.tone_count);
+        draw_row(ctx, x0, ry, w, step, "SHIFT", val, lv_color_hex(0x69F0AE));
+    } else if (rep.tone_count >= 3) {
+        snprintf(val, sizeof(val), "%d tones", rep.tone_count);
+        draw_row(ctx, x0, ry, w, step, "TONES", val, cyan);
+    } else {
+        draw_row(ctx, x0, ry, w, step, "SHIFT", "---", dim);
+    }
+    ry += step;
+
+    /* 6. Two-Tone IMD3 or Spectral Crest */
+    if (aud_lock && rep.imd_valid) {
+        snprintf(val, sizeof(val), "%.1f dBc", rep.imd3_worst_dbc);
+        lv_color_t ic = rep.imd3_worst_dbc <= -28.0f ? lv_color_hex(0x69F0AE) :
+                        rep.imd3_worst_dbc <= -20.0f ? lv_color_hex(0xFFD54F) : lv_color_hex(0xFF5252);
+        draw_row(ctx, x0, ry, w, step, "IMD3", val, ic);
+    } else {
+        snprintf(val, sizeof(val), "%.1f dB", rep.crest_db);
+        draw_row(ctx, x0, ry, w, step, "CREST", val, white);
+    }
+    ry += step;
+
+    /* 7. Sideband Symmetry P */
+    const char *sdir = rep.sym_p < -0.30f ? "USB" : (rep.sym_p > 0.30f ? "LSB" : "SYM");
+    snprintf(val, sizeof(val), "%+.2f (%s)", rep.sym_p, sdir);
+    draw_row(ctx, x0, ry, w, step, "SYM P", val, lv_color_hex(0xFFB74D)); ry += step;
+
+    /* 8. AM Depth or Envelope Sigma/Kurtosis */
+    if (rep.mod == SIGLAB_MOD_AM) {
+        snprintf(val, sizeof(val), "+%.0f/-%.0f%%", rep.am_pos_pct, rep.am_neg_pct);
+        draw_row(ctx, x0, ry, w, step, "AM MOD", val, lv_color_hex(0xFFD54F));
+    } else {
+        snprintf(val, sizeof(val), "%.2f / %.1f", rep.env_sigma, rep.env_kurt);
+        draw_row(ctx, x0, ry, w, step, "ENV SD/K", val, white);
+    }
+    ry += step;
+
+    /* 9. Flatness / Chirp */
+    snprintf(val, sizeof(val), "%.2f | %+.0fk/s", rep.flatness, rep.chirp_khz_s);
+    lv_color_t fc = fabsf(rep.chirp_khz_s) > 35.0f ? lv_color_hex(0xFF5252) : white;
+    draw_row(ctx, x0, ry, w, step, "FLT/CHRP", val, fc); ry += step;
+
+    /* 10. RFI Comb */
+    if (rep.comb_count >= 3) {
+        snprintf(val, sizeof(val), "%dx @ %.1fk", rep.comb_count, rep.comb_step_hz * 1e-3f);
+        draw_row(ctx, x0, ry, w, step, "COMB", val, lv_color_hex(0xFF6E40));
+    } else {
+        draw_row(ctx, x0, ry, w, step, "COMB", "None", dim);
+    }
+
+    /* Footer hint cleanly below row 10 */
+    draw_txt(ctx, &sony_14, dim, x0 + 4, y0 + h - footer_h + 1, w - 8, LV_TEXT_ALIGN_CENTER,
+             "MFK:Cur  Click:Snap  VFO:Tune");
+}
+
+/* ---- Main LVGL draw callback ---- */
+
+static void draw_cb(lv_event_t *e) {
+    lv_obj_t      *obj = lv_event_get_target(e);
+    lv_draw_ctx_t *ctx = lv_event_get_draw_ctx(e);
+    lv_area_t      a;
+    lv_obj_get_coords(obj, &a);
+
+    lv_coord_t x0 = a.x1;
+    lv_coord_t y0 = a.y1;
+    lv_coord_t w  = lv_area_get_width(&a);
+    lv_coord_t h  = lv_area_get_height(&a);
+
+    if (!have_rep) {
+        draw_txt(ctx, &sony_22, lv_color_hex(0x90A4AE), x0, y0 + h / 2 - 14, w, LV_TEXT_ALIGN_CENTER,
+                 "SigLab: Acquiring 100 kHz IQ & cyclic audio...");
+        return;
+    }
+
+    /* ---- Top Banner (50 px) ---- */
+    lv_coord_t top_h = 50;
+    lv_color_t mc    = mod_color(rep.mod);
+
+    /* Left classification badge + evidence line */
+    draw_box(ctx, x0, y0, 466, top_h, lv_color_hex(0x111822), LV_OPA_COVER, mc, LV_OPA_80, 5);
+    draw_box(ctx, x0 + 3, y0 + 3, 6, top_h - 6, mc, LV_OPA_COVER, mc, 0, 2);
+
+    char badge[64];
+    snprintf(badge, sizeof(badge), "%s  (%d%%)", rep.mod_name, rep.confidence);
+    draw_txt(ctx, &sony_22, mc, x0 + 16, y0 + 3, 444, LV_TEXT_ALIGN_LEFT, badge);
+    draw_txt(ctx, &sony_16, lv_color_hex(0xB0BEC5), x0 + 16, y0 + 28, 444, LV_TEXT_ALIGN_LEFT, rep.mod_detail);
+
+    /* Right frequency + SNR + Hold badge */
+    lv_coord_t rx = x0 + 474, rw = w - 474;
+    draw_box(ctx, rx, y0, rw, top_h, lv_color_hex(0x111822), LV_OPA_COVER, lv_color_hex(0x2E4054), LV_OPA_COVER, 5);
+
+    int64_t vfo_hz = rep.center_hz ? (int64_t)rep.center_hz : (int64_t)cparam_i_get(cfg_fg_freq);
+    int64_t f_cur  = vfo_hz + (int64_t)rep.cursor_hz;
+    if (f_cur < 0) f_cur = 0;
+    char ftxt[40];
+    snprintf(ftxt, sizeof(ftxt), "%d.%03d.%03d", (int)(f_cur / 1000000), (int)((f_cur / 1000) % 1000), (int)(f_cur % 1000));
+    draw_txt(ctx, &sony_22, lv_color_hex(0xFFEE58), rx + 10, y0 + 3, 200, LV_TEXT_ALIGN_LEFT, ftxt);
+
+    char sline[48];
+    snprintf(sline, sizeof(sline), "dF %+.2f kHz  |  SNR %+.1f dB", (float)rep.cursor_hz * 1e-3f, rep.snr_db);
+    draw_txt(ctx, &sony_16, lv_color_hex(0xB0BEC5), rx + 10, y0 + 28, rw - 20, LV_TEXT_ALIGN_LEFT, sline);
+
+    if (siglab_get_hold()) {
+        draw_box(ctx, rx + rw - 72, y0 + 5, 64, 20, lv_color_hex(0xFF5252), LV_OPA_COVER, lv_color_hex(0xFF8A80), LV_OPA_COVER, 3);
+        draw_txt(ctx, &sony_14, lv_color_white(), rx + rw - 72, y0 + 6, 64, LV_TEXT_ALIGN_CENTER, "HOLD");
+    } else if (rep.tx) {
+        draw_box(ctx, rx + rw - 72, y0 + 5, 64, 20, lv_color_hex(0xD32F2F), LV_OPA_COVER, lv_color_hex(0xFF8A80), LV_OPA_COVER, 3);
+        draw_txt(ctx, &sony_14, lv_color_white(), rx + rw - 72, y0 + 6, 64, LV_TEXT_ALIGN_CENTER, "TX MON");
+    } else {
+        draw_txt(ctx, &sony_14, lv_color_hex(0x69F0AE), rx + rw - 72, y0 + 6, 64, LV_TEXT_ALIGN_RIGHT, "LIVE");
+    }
+
+    /* ---- Body: Left Scope (510 px) + Right Telemetry Table ---- */
+    lv_coord_t body_y = y0 + top_h + 6;
+    lv_coord_t body_h = h - top_h - 6;
+    lv_coord_t tbl_w  = 256;
+    lv_coord_t sc_w   = w - tbl_w - 8;
+
+    switch (cur_view) {
+        case VIEW_RF_CYC: draw_view_rf_cyc(ctx, x0, body_y, sc_w, body_h); break;
+        case VIEW_PURITY: draw_view_purity(ctx, x0, body_y, sc_w, body_h); break;
+        case VIEW_CONST:  draw_view_const(ctx, x0, body_y, sc_w, body_h);  break;
+        default:          break;
+    }
+    draw_table(ctx, x0 + sc_w + 8, body_y, tbl_w, body_h);
+}
+
+/* ---- Refresh timer (20 Hz) ---- */
+
+static void refresh_cb(lv_timer_t *t) {
+    (void)t;
+    if (!dialog.run || !plot) return;
+    if (siglab_get_report(&rep)) {
+        have_rep = true;
+    }
+    lv_obj_invalidate(plot);
+}
+
+/* ---- Input & Button Handlers ---- */
+
+static void mfk_move(int dir) {
+    int32_t step = (siglab_get_bw() == SIGLAB_BW_1K) ? 100 : 250;
+    siglab_set_cursor_hz(siglab_get_cursor_hz() + dir * step);
+    lv_obj_invalidate(plot);
+}
+
+static void key_cb(lv_event_t *e) {
+    uint32_t key = *(uint32_t *)lv_event_get_param(e);
+
+    if (key == LV_KEY_ESC) {
+        dialog_destruct();
+    } else if (key == KEY_VOL_LEFT_EDIT || key == KEY_VOL_LEFT_SELECT) {
+        radio_change_vol(-1);
+    } else if (key == KEY_VOL_RIGHT_EDIT || key == KEY_VOL_RIGHT_SELECT) {
+        radio_change_vol(1);
+    } else if (key == LV_KEY_LEFT || key == LV_KEY_UP) {
+        mfk_move(-1);
+    } else if (key == LV_KEY_RIGHT || key == LV_KEY_DOWN) {
+        mfk_move(1);
+    } else if (key == LV_KEY_ENTER) {
+        snap_cb(NULL);
+    }
+}
+
+static void pressed_cb(lv_event_t *e) {
+    (void)e;
+    snap_cb(NULL);
+}
+
+static void rotary_cb(int32_t steps) {
+    int32_t cur_f = cparam_i_get(cfg_fg_freq);
+    int32_t step  = param_i_get(cfg_mode_freq_step);
+    if (step <= 0) step = 100;
+    main_screen_set_freq(cur_f + steps * step);
+}
+
+static const char *view_label(void) {
+    switch (cur_view) {
+        case VIEW_RF_CYC: return "View:\nRF+CYC";
+        case VIEW_PURITY: return "View:\nPurity";
+        case VIEW_CONST:  return "View:\nI/Q+Mod";
+        default:          return "View";
+    }
+}
+
+static const char *bw_label(void) {
+    static char s[24];
+    snprintf(s, sizeof(s), "ROI:\n%s", siglab_bw_name(siglab_get_bw()));
+    return s;
+}
+
+static const char *hold_label(void) {
+    return siglab_get_hold() ? "Hold:\nFROZEN" : "Hold:\nLive";
+}
+
+static void view_cb(button_data_t *b) {
+    (void)b;
+    cur_view = (siglab_view_t)((cur_view + 1) % VIEW_COUNT);
+    buttons_refresh(&btn_view);
+    lv_obj_invalidate(plot);
+}
+
+static void snap_cb(button_data_t *b) {
+    (void)b;
+    siglab_snap_next_peak();
+    lv_obj_invalidate(plot);
+}
+
+static void qsy_cb(button_data_t *b) {
+    (void)b;
+    if (!have_rep) return;
+    int32_t off = siglab_get_cursor_hz();
+    if (off == 0) return;
+    int32_t base_f = rep.center_hz ? (int32_t)rep.center_hz : (int32_t)cparam_i_get(cfg_fg_freq);
+    int32_t new_f  = base_f + off;
+    if (new_f >= 500000 && new_f <= 54000000) {
+        main_screen_set_freq(new_f);
+        siglab_set_cursor_hz(0);
+        siglab_clear_peak_hold();
+    }
+    lv_obj_invalidate(plot);
+}
+
+static void bw_cb(button_data_t *b) {
+    (void)b;
+    siglab_set_bw((siglab_bw_t)((siglab_get_bw() + 1) % SIGLAB_BW_COUNT));
+    buttons_refresh(&btn_bw);
+    lv_obj_invalidate(plot);
+}
+
+static void hold_cb(button_data_t *b) {
+    (void)b;
+    siglab_set_hold(!siglab_get_hold());
+    buttons_refresh(&btn_hold);
+    lv_obj_invalidate(plot);
+}
+
+static void hold_long_cb(button_data_t *b) {
+    (void)b;
+    siglab_clear_peak_hold();
+    msg_update_text_fmt("Peak hold cleared");
+    lv_obj_invalidate(plot);
+}
+
+/* ---- Dialog lifecycle ---- */
+
+static void open_cb(lv_obj_t *parent) {
+    dialog.obj = dialog_init(parent);
+    have_rep   = false;
+    siglab_open();
+
+    plot = lv_obj_create(dialog.obj);
+    lv_obj_remove_style_all(plot);
+    lv_obj_set_size(plot, DIALOG_W - 16, DIALOG_H - 12);
+    lv_obj_center(plot);
+    lv_obj_set_style_bg_opa(plot, LV_OPA_TRANSP, 0);
+    lv_obj_add_event_cb(plot, draw_cb, LV_EVENT_DRAW_MAIN_END, NULL);
+    lv_obj_add_event_cb(plot, key_cb, LV_EVENT_KEY, NULL);
+    lv_obj_add_event_cb(plot, pressed_cb, LV_EVENT_PRESSED, NULL);
+
+    lv_group_add_obj(keyboard_group, plot);
+    lv_group_focus_obj(plot);
+    lv_group_set_editing(keyboard_group, true);
+
+    refresh_tmr = lv_timer_create(refresh_cb, 50, NULL); /* 20 Hz UI refresh */
+}
+
+static void close_cb(void) {
+    if (refresh_tmr) {
+        lv_timer_del(refresh_tmr);
+        refresh_tmr = NULL;
+    }
+    siglab_close();
+    plot = NULL;
+}

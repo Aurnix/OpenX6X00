@@ -37,6 +37,7 @@ target_sources(${PROJECT_NAME} PUBLIC
     dialog_modes.c
     apps_menu.c
     birdie.c dialog_birdie.c dialog_flights.c
+    siglab_dsp.c dialog_siglab.c
     dialog_zello.c zello.c voice_net.c voice_link.c voice_ptt.c ctcss.c dialog_svx.c svx.c svx_proto.c
     dialog_dmr.c dmr_ambe.c dmr_proto.c live_map.c
     dialog_meteo.c meteo.c meteo_alerts.c units.c

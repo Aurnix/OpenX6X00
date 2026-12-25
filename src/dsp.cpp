@@ -49,6 +49,7 @@ extern "C" {
     #include "screen_rec.h"
     #include "rtty.h"
     #include "spectrum.h"
+    #include "siglab_dsp.h"
     #include "theme.h"
     #include "waterfall.h"
 
@@ -660,6 +661,10 @@ static void frame_out(uint64_t now, bool tx, uint32_t base_freq) {
         pthread_mutex_unlock(&snap_mux);
     }
 
+    if (siglab_is_active()) {
+        siglab_push_spectrum(wf_lin, wf_db, WATERFALL_NFFT, span, base_freq ? base_freq : cur_freq, tx);
+    }
+
     if (waterfall_enabled.load(std::memory_order_relaxed))
         waterfall_data(wf_db, WATERFALL_NFFT, tx, base_freq, span);
 
@@ -743,6 +748,10 @@ void dsp_samples(cfloat *buf_samples, uint16_t size, bool tx, uint32_t base_freq
         prepare_iq(buf_samples, size, 0);
         pthread_mutex_unlock(&mux);
 
+        if (siglab_is_active()) {
+            siglab_push_iq(reinterpret_cast<const float *>(iq), size, wf_span(), base_freq ? base_freq : cur_freq, tx);
+        }
+
         if (cu_span) {
             closeup->set(cu_span, wf_span(), (filter_from + filter_to) / 2);
             int64_t center = (int64_t)(base_freq ? base_freq : cur_freq) + closeup->middle();
@@ -802,6 +811,10 @@ void dsp_samples(cfloat *buf_samples, uint16_t size, bool tx, uint32_t base_freq
     if (spectrum_on())
         spectrum_frame(sp, wf, (wf != NULL && !decim), now, tx, base_freq, fft_dec);
     pthread_mutex_unlock(&mux);
+
+    if (siglab_is_active()) {
+        siglab_push_iq(reinterpret_cast<const float *>(iq), size, wf_span(), base_freq ? base_freq : cur_freq, tx);
+    }
 
     if (cu_span) {
         closeup->set(cu_span, wf_span(), (filter_from + filter_to) / 2);
@@ -1113,6 +1126,8 @@ void dsp_put_audio_samples(size_t nsamples, int16_t *samples) {
      * decimated for nobody */
     if (rtty_get_state() == RTTY_RX)
         sink = rtty_put_audio_samples;
+    else if (siglab_is_active())
+        sink = siglab_push_audio;
     else if (cur_mode == radio_mode_cw || cur_mode == radio_mode_cwr)
         sink = cw_audio_wanted() ? cw_put_audio_samples : NULL;
     else if (dialog_need_audio())

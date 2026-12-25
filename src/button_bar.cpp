@@ -406,6 +406,7 @@ static button_data_t btn_mem[] = {mem_btn("Set 1", 1), mem_btn("Set 2", 2), mem_
 static button_data_t btn_modes = app_btn("Modes", ACTION_APP_MODES);
 static button_data_t btn_cluster = app_btn("Cluster", ACTION_APP_CLUSTER);
 static button_data_t btn_swr = app_btn("SWR\nScan", ACTION_APP_SWRSCAN);
+static button_data_t btn_siglab = app_btn("Signal\nLab", ACTION_APP_SIGLAB);
 static button_data_t btn_rec = app_btn("RX\nRecorder", ACTION_APP_RECORDER);
 static button_data_t btn_settings = app_btn("Settings", ACTION_APP_SETTINGS);
 static button_data_t btn_cwt = app_btn("CW\nTrainer", ACTION_APP_CWTRAINER);
@@ -501,7 +502,8 @@ static const struct {
     app_id_t       id;
 } app_btns[] = {
     {&btn_modes, APPID_MODES},       {&btn_cluster, APPID_CLUSTER},       {&btn_swr, APPID_SWRSCAN},
-    {&btn_rec, APPID_RECORDER},      {&btn_settings, APPID_SETTINGS},     {&btn_cwt, APPID_CWTRAINER},
+    {&btn_siglab, APPID_SIGLAB},     {&btn_rec, APPID_RECORDER},          {&btn_settings, APPID_SETTINGS},
+    {&btn_cwt, APPID_CWTRAINER},
     {&btn_field, APPID_FIELD},       {&btn_chans, APPID_CHANNELS},        {&btn_bands, APPID_BANDS},
     {&btn_gps, APPID_GPS},           {&btn_screen_rec, APPID_SCREEN_REC}, {&btn_cwkbd, APPID_CW_KBD},
     {&btn_prop, APPID_PROPAGATION},  {&btn_scan, APPID_SCAN},             {&btn_iradio, APPID_IRADIO},
