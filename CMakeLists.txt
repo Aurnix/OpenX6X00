@@ -70,11 +70,16 @@ elseif(HOST_BUILD)
         endforeach()
 else()
         # Allwinner R16/A33: Cortex-A7, hard float, NEON + LTO + hardware math inlining
+        option(TURBO_LTO "Enable cross-TU LTO (-flto=auto)" ON)
         add_compile_options(-O3 -mtune=cortex-a7 -mcpu=cortex-a7 -mfloat-abi=hard -mfpu=neon-vfpv4)
-        add_compile_options(-fno-math-errno -fno-trapping-math -fno-semantic-interposition -flto=auto -ffat-lto-objects)
+        add_compile_options(-fno-math-errno -fno-trapping-math -fno-semantic-interposition)
         # Unused functions and data are not linked
         add_compile_options(-ffunction-sections -fdata-sections)
-        add_link_options(-flto=auto -Wl,--gc-sections)
+        add_link_options(-Wl,--gc-sections)
+        if(TURBO_LTO)
+                add_compile_options(-flto=auto -ffat-lto-objects)
+                add_link_options(-flto=auto)
+        endif()
         # Build internal subprojects (lvgl, lv_drivers, etc.) statically so LTO inlines across
         # GUI <-> LVGL <-> DRM and /usr/sbin/x6100_gui is self-contained for fast hot-swap deploys.
         set(BUILD_SHARED_LIBS OFF CACHE BOOL "Static internal libs for cross-TU LTO" FORCE)
