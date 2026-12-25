@@ -67,6 +67,12 @@ Every optimization was profiled and A/B-verified on live X6100 hardware (`perf s
 - **Fractional-hop sliding-window FFT PLL (`src/dsp.cpp`):** Decouples waterfall row generation from the STM32's ~27.85 pkt/s UART crystal by measuring `iq_rate_ema` and hopping through `windowcf` at exact fractional sample intervals locked to `drm_vblank_period_us()` with a 2-row (~33–66 ms) elastic jitter buffer and zero wasted tail FFTs.
 - **Lock-free SPSC vblank-locked 2D consumer (`src/waterfall_view.c`):** Drains 1 row per exact integer vblank divisor (`12 / 6 / 4 / 3 / 2 / 1` → **`5.02 / 10.03 / 15.05 / 20.06 / 30.09 / 60.19 fps`**) right before `drm_commit()`, eliminating 2-2-2-3 pull-down microstutter (`wf_pll: div=2 (30.09 fps) exact=300/300 (100.0%) early=0 late=0 q=2`) while keeping sub-pixel and multi-pixel VFO slides smooth.
 
+### Pass 5c — 60 Hz NEON Digital Phosphor (DPO) Spectrum (`d70ea60`)
+- **Intensity-graded persistence spectrum (`src/spectrum_view.c`, `cfg_spectrum_phosphor`):** L2-resident `800 × strip_h` hit-density buffer with 16-px/insn NEON exponential decay (`vqsubq_u8`/`vshrq_n_u8`, ~0.08 ms/frame), VFO-tracking horizontal shift, and a 256-entry RGB565 heat-map LUT (panel → indigo → cyan → RF.Guru gold → white-hot core). Toggleable under `Settings > Display > SPECTRUM > Digital phosphor`. 100% pure CPU + DE 1.0 (zero GPU).
+
+### Dead Paths (Documented Hardware Limits)
+- **Mali-400 MP2 (`lima` / Mesa3D GLES2 — DO NOT USE on X6100):** Tested live RAM-only on `gpu-gles2` (`824eb9c`, Mesa 22.3.4). Although `lima 1.1.0` initializes, the X6100 board DTS lacks a `mali-supply` voltage regulator (`lima 1c40000.gpu: _opp_set_regulators: no regulator (mali) found`), pinning Mali-400 at `144 MHz` while sharing the 128 MB CMA pool with `sun4i-drm`. Sustained 60 fps GLES2 rendering caused severe graphics corruption and a full SoC crash. `turbo` stays 100% pure Cortex-A7 NEON + DE 1.0.
+
 ---
 
 ## Fast CI & Safe Hot-Swap Testing
