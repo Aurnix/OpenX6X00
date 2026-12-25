@@ -51,6 +51,7 @@ extern "C" {
     #include "spectrum.h"
     #include "siglab_dsp.h"
     #include "rfihunt_dsp.h"
+    #include "astro_dsp.h"
     #include "theme.h"
     #include "waterfall.h"
 
@@ -668,6 +669,9 @@ static void frame_out(uint64_t now, bool tx, uint32_t base_freq) {
     if (rfihunt_is_active()) {
         rfihunt_push_spectrum(wf_lin, wf_db, WATERFALL_NFFT, span, base_freq ? base_freq : cur_freq, tx);
     }
+    if (astro_is_active()) {
+        astro_push_spectrum(wf_lin, wf_db, WATERFALL_NFFT, span, base_freq ? base_freq : cur_freq, tx);
+    }
 
     if (waterfall_enabled.load(std::memory_order_relaxed))
         waterfall_data(wf_db, WATERFALL_NFFT, tx, base_freq, span);
@@ -1140,6 +1144,8 @@ void dsp_put_audio_samples(size_t nsamples, int16_t *samples) {
         sink = siglab_push_audio;
     else if (rfihunt_is_active())
         sink = rfihunt_push_audio;
+    else if (astro_is_active())
+        sink = astro_push_audio;
     else if (cur_mode == radio_mode_cw || cur_mode == radio_mode_cwr)
         sink = cw_audio_wanted() ? cw_put_audio_samples : NULL;
     else if (dialog_need_audio())
