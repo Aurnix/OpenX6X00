@@ -59,6 +59,7 @@ static const struct {
     {"Scanner", "Stops on activity", "scan", OPEN_APP, ACTION_APP_SCAN, APPID_SCAN},
     {"SWR Scan", "Sweep, transmits", "swr", OPEN_APP, ACTION_APP_SWRSCAN, APPID_SWRSCAN},
     {"Signal Lab", "Modulation, OBW, IMD", "swr", OPEN_APP, ACTION_APP_SIGLAB, APPID_SIGLAB},
+    {"RFI Hunter", "DEMON, Comb, APD", "birdie", OPEN_APP, ACTION_APP_RFIHUNT, APPID_RFIHUNT},
     {"Recorder", "RX audio", "recorder", OPEN_APP, ACTION_APP_RECORDER, APPID_RECORDER},
     {"CW Trainer", "Learn CW", "trainer", OPEN_APP, ACTION_APP_CWTRAINER, APPID_CWTRAINER},
     {"CW Keyboard", "CW as you type", "text", OPEN_APP, ACTION_APP_CW_KBD, APPID_CW_KBD},   /* the keyboard of RTTY, PSK */

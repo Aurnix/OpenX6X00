@@ -24,6 +24,7 @@ static const struct {
     [APPID_SCAN]        = {"scanner", "Scanner"},
     [APPID_SWRSCAN]     = {"swrscan", "SWR Scan"},
     [APPID_SIGLAB]      = {"siglab", "Signal Lab"},
+    [APPID_RFIHUNT]     = {"rfihunt", "RFI Hunter"},
     [APPID_RECORDER]    = {"recorder", "Recorder"},
     [APPID_CWTRAINER]   = {"cwtrainer", "CW Trainer"},
     [APPID_CW_KBD]      = {"cwkbd", "CW Keyboard"},

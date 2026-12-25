@@ -50,6 +50,7 @@ extern "C" {
     #include "rtty.h"
     #include "spectrum.h"
     #include "siglab_dsp.h"
+    #include "rfihunt_dsp.h"
     #include "theme.h"
     #include "waterfall.h"
 
@@ -664,6 +665,9 @@ static void frame_out(uint64_t now, bool tx, uint32_t base_freq) {
     if (siglab_is_active()) {
         siglab_push_spectrum(wf_lin, wf_db, WATERFALL_NFFT, span, base_freq ? base_freq : cur_freq, tx);
     }
+    if (rfihunt_is_active()) {
+        rfihunt_push_spectrum(wf_lin, wf_db, WATERFALL_NFFT, span, base_freq ? base_freq : cur_freq, tx);
+    }
 
     if (waterfall_enabled.load(std::memory_order_relaxed))
         waterfall_data(wf_db, WATERFALL_NFFT, tx, base_freq, span);
@@ -751,6 +755,9 @@ void dsp_samples(cfloat *buf_samples, uint16_t size, bool tx, uint32_t base_freq
         if (siglab_is_active()) {
             siglab_push_iq(reinterpret_cast<const float *>(iq), size, wf_span(), base_freq ? base_freq : cur_freq, tx);
         }
+        if (rfihunt_is_active()) {
+            rfihunt_push_iq(reinterpret_cast<const float *>(iq), size, wf_span(), base_freq ? base_freq : cur_freq, tx);
+        }
 
         if (cu_span) {
             closeup->set(cu_span, wf_span(), (filter_from + filter_to) / 2);
@@ -814,6 +821,9 @@ void dsp_samples(cfloat *buf_samples, uint16_t size, bool tx, uint32_t base_freq
 
     if (siglab_is_active()) {
         siglab_push_iq(reinterpret_cast<const float *>(iq), size, wf_span(), base_freq ? base_freq : cur_freq, tx);
+    }
+    if (rfihunt_is_active()) {
+        rfihunt_push_iq(reinterpret_cast<const float *>(iq), size, wf_span(), base_freq ? base_freq : cur_freq, tx);
     }
 
     if (cu_span) {
@@ -1128,6 +1138,8 @@ void dsp_put_audio_samples(size_t nsamples, int16_t *samples) {
         sink = rtty_put_audio_samples;
     else if (siglab_is_active())
         sink = siglab_push_audio;
+    else if (rfihunt_is_active())
+        sink = rfihunt_push_audio;
     else if (cur_mode == radio_mode_cw || cur_mode == radio_mode_cwr)
         sink = cw_audio_wanted() ? cw_put_audio_samples : NULL;
     else if (dialog_need_audio())
