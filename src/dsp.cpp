@@ -664,6 +664,7 @@ static void frame_out(uint64_t now, bool tx, uint32_t base_freq) {
     }
 
     if (siglab_is_active()) {
+        siglab_set_radio_ctx((int)cur_mode, filter_from, filter_to);
         siglab_push_spectrum(wf_lin, wf_db, WATERFALL_NFFT, span, base_freq ? base_freq : cur_freq, tx);
     }
     if (rfihunt_is_active()) {

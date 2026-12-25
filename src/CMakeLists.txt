@@ -37,7 +37,7 @@ target_sources(${PROJECT_NAME} PUBLIC
     dialog_modes.c
     apps_menu.c
     birdie.c dialog_birdie.c dialog_flights.c
-    siglab_dsp.c dialog_siglab.c
+    siglab_dsp.c siglab_audio.c siglab_classify.c dialog_siglab.c
     rfihunt_dsp.c dialog_rfihunt.c
     astro_dsp.c dialog_astro.c
     dialog_zello.c zello.c voice_net.c voice_link.c voice_ptt.c ctcss.c dialog_svx.c svx.c svx_proto.c
