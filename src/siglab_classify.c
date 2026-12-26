@@ -130,13 +130,17 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
     bool  comb_hit = (r->comb_on_cursor && r->comb_count >= 3);
 
     /* Pre-check known cyclic baud/PRF rates (env + df_i/dt + direct local-baseline probes!) */
-    float s_1hz   = aud ? ex->snr_1hz : 0.0f;
+    /* Only accept a cyc_top peak at 1.00 Hz when it's an exact, dominant >= 24 dB tick (CHU zero-beat),
+     * preventing random 1 Hz fading bumps on other signals from triggering WWV/CHU! */
+    float p1_dom  = (aud && r->cyc_snr_db >= 24.0f && fabsf(r->cyc_rate_hz - 1.00f) <= 0.12f) ? r->cyc_snr_db : 0.0f;
+    float s_1hz   = aud ? fmaxf(p1_dom, ex->snr_1hz) : 0.0f;
     float s_wspr  = aud ? fmaxf(match_cyc_peak(ex, 1.465f, 0.25f, NULL), ex->snr_wspr) : 0.0f;
     float s_2hz   = aud ? fmaxf(match_cyc_peak(ex, 2.00f,  0.25f, NULL), ex->snr_2hz)  : 0.0f;
     float s_jt65  = aud ? fmaxf(match_cyc_peak(ex, 2.69f,  0.30f, NULL), ex->snr_jt65) : 0.0f;
-    float s_ft8   = aud ? fmaxf(match_cyc_peak(ex, 6.25f,  0.45f, NULL), ex->snr_ft8)  : 0.0f;
-    float s_js8   = aud ? match_cyc_peak(ex, 15.625f,0.60f, NULL) : 0.0f;
-    float s_ft4   = aud ? fmaxf(match_cyc_peak(ex, 20.83f, 0.70f, NULL), ex->snr_ft4)  : 0.0f;
+    float s_ft8   = aud ? fmaxf(fmaxf(match_cyc_peak(ex, 6.25f, 0.45f, NULL), ex->snr_ft8),
+                                match_cyc_peak(ex, 12.50f, 0.45f, NULL) * 0.85f) : 0.0f;
+    float s_js8   = aud ? match_cyc_peak(ex, 15.625f,0.55f, NULL) : 0.0f;
+    float s_ft4   = aud ? fmaxf(match_cyc_peak(ex, 20.83f, 0.50f, NULL), ex->snr_ft4)  : 0.0f;
     float s_psk31 = aud ? match_cyc_peak(ex, 31.25f, 0.75f, NULL) : 0.0f;
     float s_rtty  = aud ? match_cyc_peak(ex, 45.45f, 0.90f, NULL) : 0.0f;
     float s_r50   = aud ? match_cyc_peak(ex, 50.00f, 0.80f, NULL) : 0.0f;
@@ -206,11 +210,13 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
     /* ---- 3. TIME SIGNAL (WWV / CHU / BPM) ---- */
     {
         float s = -2.0f;
-        if (aud && s_1hz >= 5.0f && ex->c10_est >= 0.30f) {
+        /* Allow zero-beat USB-demodulated CHU/WWV when a strong 1.00 Hz tick comb (>= 14 dB) is locked! */
+        if (aud && s_1hz >= 5.0f && (ex->c10_est >= 0.30f || s_1hz >= 14.0f)) {
             s += 10.5f * ramp_up(s_1hz, 4.5f, 12.0f);
-            s += 4.5f * ramp_up(ex->c10_est, 0.35f, 0.78f);
-            s += 3.0f * ramp_up(r->z1_snr_db, 10.0f, 22.0f);
-            s += 2.0f * ramp_dn(flux, 0.08f, 0.25f);
+            s += 6.0f  * ramp_up(s_1hz, 14.0f, 26.0f);
+            s += 4.5f  * ramp_up(ex->c10_est, 0.35f, 0.78f);
+            s += 3.0f  * ramp_up(r->z1_snr_db, 10.0f, 22.0f);
+            s += 2.0f  * ramp_dn(flux, 0.08f, 0.25f);
             if (rfobw >= 900.0f && fabsf(sym_c) < 0.42f) s += 2.5f;
         }
         sc[SIGLAB_MOD_TIME] = s;
@@ -316,6 +322,10 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
             if (r->fhist_modes >= 4) s -= 5.0f;
             if (s_125 >= 6.0f && obw >= 1100.0f) s -= 4.5f; /* 2G-ALE */
             if (ex->c10_est > 0.48f) s -= 8.0f;             /* 2-FSK has 2 tones, NOT a single AM carrier! */
+            /* True 2-FSK is constant-envelope (C42 ~ -1.0): veto Gaussian OFDM (e.g. FreeDV 700D 75 Hz spacing!) */
+            s -= 7.0f * ramp_up(r->c42_est, -0.50f, -0.15f);
+            if (obw > 850.0f && r->fhist_modes < 2) s -= 5.0f;
+            if (s_1hz >= 14.0f) s -= 6.0f;                  /* CHU 300 Bd time-code burst is a Time Signal */
         } else {
             s += 2.0f * ramp_dn(esig, 0.16f, 0.30f);
             s += 2.0f * ramp_up(r->freq_sigma_hz, 80.0f, 250.0f);
@@ -365,9 +375,11 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
                 s_psk31 < 8.0f && s_psk63 < 8.0f && flux >= 0.12f) {
                 s += 9.5f;
             }
-            /* M-FSK transmits ONE tone at a time -> strictly constant-envelope (c42 < -0.35)!
-             * Multi-carrier OFDM has Gaussian c42 ≈ 0.0; Voice/Impulsive have c42 > +0.3! */
+            /* M-FSK transmits ONE tone at a time -> strictly constant-envelope (c42 < -0.55)!
+             * Wide (>= 600 Hz) Gaussian multi-tone (c42 > -0.40) is simultaneous-carrier OFDM (FreeDV/VARA/DRM)! */
             s -= 10.0f * ramp_up(r->c42_est, -0.30f, 0.20f);
+            if (obw >= 600.0f && r->c42_est > -0.42f && s_125 < 8.0f)
+                s -= 6.5f * ramp_up(r->c42_est, -0.42f, -0.10f);
             if (r->c42_est > 0.6f) s -= 12.0f;
             if (rfobw > 3400.0f) s -= 9.0f;                     /* vetoes NFM / OTHR! */
             if (ex->c10_est > 0.42f && obw > 350.0f) s -= 12.0f;/* vetoes AM / WWV carrier (NOT narrow FT8/FT4!) */
@@ -459,6 +471,9 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
         s += 2.5f * ramp_dn(flux, 0.16f, 0.32f);
         if (aud) {
             s += 7.0f * ramp_up(r->ofdm_cp_snr, 3.0f, 6.0f);
+            /* Simultaneous multi-carrier OFDM (e.g. FreeDV 700D 17 carriers, DRM): dense tone grid + Gaussian C42 */
+            if (wbw >= 700.0f && fabsf(r->c42_est) <= 0.32f && r->fine_tone_count >= 8 && r->tone_spacing_r >= 0.28f)
+                s += 4.5f;
             /* STRICTLY Gaussian envelope: C42 near 0! Penalize BOTH constant-env AND super-Gaussian voice/RFI! */
             s += 4.0f * band_score(r->c42_est, -0.28f, 0.28f, 0.20f);
             s -= 6.5f * ramp_up(r->c42_est, 0.35f, 0.85f);  /* vetoes voice & impulsive RFI! */
@@ -470,6 +485,7 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
         }
         if (r->chirp_r2 > 0.38f && fabsf(r->chirp_khz_s) > 25.0f) s -= 8.0f;
         if (rfobw >= 5500.0f && r->cyc_snr_db >= 20.0f) s -= 7.0f; /* OTHR radar */
+        if (wbw < 450.0f) s -= 8.0f;                               /* Narrowband (<450 Hz) is NOT wide OFDM! */
         sc[SIGLAB_MOD_OFDM] = s;
     }
 
@@ -477,17 +493,25 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
     {
         float s = -1.0f;
         bool has_chirp = (r->chirp_r2 > 0.38f && fabsf(r->chirp_khz_s) > 25.0f);
+        bool is_mains  = (fabsf(r->cyc_rate_hz - 60.0f) <= 1.5f ||
+                          fabsf(r->cyc_rate_hz - 100.0f) <= 1.8f ||
+                          fabsf(r->cyc_rate_hz - 120.0f) <= 2.0f);
         bool has_prf   = aud && (r->cyc_snr_db >= 10.0f && r->cyc_rate_hz >= 10.0f && r->cyc_rate_hz <= 155.0f);
-        s += 4.5f * ramp_up(rfobw, 6000.0f, 11000.0f);
+        /* Coherent pulsed OTHR (e.g. 29B6 Kontayner 40 Hz, OTH-SW 43/86 Hz) even inside a 4-5 kHz passband! */
+        bool coherent_radar = has_prf && !is_mains && r->cyc_snr_db >= 20.0f && flux < 0.06f && rfobw >= 3500.0f;
+        s += 4.5f * ramp_up(rfobw, 4000.0f, 10000.0f);
         if (has_chirp) {
             s += 8.5f * ramp_up(fabsf(r->chirp_khz_s), 25.0f, 80.0f);
             s += 3.5f * ramp_up(r->chirp_r2, 0.38f, 0.72f);
         }
-        if (has_prf && rfobw >= 9000.0f) {
+        if (coherent_radar) {
+            s += 11.0f * ramp_up(r->cyc_snr_db, 16.0f, 34.0f);
+            s += 5.0f  * ramp_dn(flux, 0.02f, 0.07f);
+        } else if (has_prf && rfobw >= 9000.0f) {
             s += 8.5f * ramp_up(r->cyc_snr_db, 10.0f, 22.0f);
         }
         if (rfobw >= 9000.0f && r->ofdm_cp_snr >= 6.5f) s += 4.0f;
-        if (!has_chirp && !(has_prf && rfobw >= 9000.0f)) s -= 9.0f;
+        if (!has_chirp && !coherent_radar && !(has_prf && rfobw >= 9000.0f)) s -= 9.0f;
         sc[SIGLAB_MOD_FMCW] = s;
     }
 
@@ -517,6 +541,10 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
         s += 6.5f * ramp_up(r->c42_est, 1.5f, 3.5f);
         s += 3.0f * ramp_up(rfobw, 1600.0f, 8000.0f);
         if (hum) s += 5.0f;
+        /* Coherent steady non-mains radar PRF (e.g. 40 Hz Kontayner, flux < 0.05) is OTHR, not arcing! */
+        if (aud && !hum && flux < 0.05f && r->cyc_snr_db >= 20.0f &&
+            r->cyc_rate_hz >= 10.0f && r->cyc_rate_hz <= 90.0f)
+            s -= 10.0f;
         if (r->env_kurt < 4.0f && ex->iq_imp_crest < 10.5f && r->c42_est < 1.5f) s -= 7.0f;
         sc[SIGLAB_MOD_RFI_IMP] = s;
     }
@@ -647,7 +675,7 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
                 snprintf(r->mod_name, sizeof(r->mod_name), "RTTY 45.45 Bd / 170");
             else if (s_100 >= 5.5f && fabsf(shift - 170.0f) <= 45.0f)
                 snprintf(r->mod_name, sizeof(r->mod_name), "SITOR-B / DSC 100 Bd");
-            else if (s_r50 >= 5.5f && s_r50 >= s_100)
+            else if (s_r50 >= 5.5f && s_r50 >= s_100 && (shift >= 300.0f || s_r50 >= 9.0f))
                 snprintf(r->mod_name, sizeof(r->mod_name), "RTTY-50 / DWD (%.0f)", shift);
             else if (s_r75 >= 5.5f)
                 snprintf(r->mod_name, sizeof(r->mod_name), "RTTY-75 (75 Bd)");
@@ -678,7 +706,7 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
             float m_ft8  = (obw < 160.0f) ? s_ft8 : 0.0f;
             float m_ft4  = (obw < 260.0f) ? s_ft4 : 0.0f;
             float m_js8  = (obw < 260.0f) ? s_js8 : 0.0f;
-            float m_jt65 = (obw < 320.0f) ? s_jt65 : 0.0f;
+            float m_jt65 = (obw >= 100.0f && obw < 320.0f) ? s_jt65 : 0.0f;
             float m_ale  = (obw >= 1000.0f) ? s_125 : 0.0f;
             if (grid_ft8 && obw >= 25.0f && obw < 85.0f && m_ft8 < 6.0f)  m_ft8 = 6.0f;
             if (grid_ft4 && obw >= 65.0f && obw < 160.0f && m_ft4 < 6.0f) m_ft4 = 6.0f;
