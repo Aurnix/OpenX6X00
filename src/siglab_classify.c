@@ -465,6 +465,7 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
             s += 2.0f * ramp_dn(flux, 0.14f, 0.30f);
             s -= 4.5f * ramp_up(r->ofdm_cp_snr, 4.2f, 7.0f);
             if (ex->c10_est > 0.35f) s -= 10.0f; /* Serial PSK is suppressed-carrier! */
+            if (r->c42_est > 0.60f)  s -= 12.0f; /* Super-Gaussian arcing/voice is NOT constant-env 8-PSK! */
             if (comb_hit)            s -= 7.0f;
         }
         sc[SIGLAB_MOD_SERIAL_PSK] = s;
