@@ -507,7 +507,7 @@ static float probe_cyc_bin(const float *psd, float hz, float bin_hz) {
     float v = psd[k];
     if (k > 2 && psd[k - 1] > v && psd[k - 1] >= psd[k - 2]) { k = k - 1; v = psd[k]; }
     else if (psd[k + 1] > v && psd[k + 1] >= psd[k + 2])     { k = k + 1; v = psd[k]; }
-    if (fabsf((float)k * bin_hz - hz) > 0.38f) return 0.0f;
+    if (fabsf((float)k * bin_hz - hz) > fmaxf(0.38f, 1.15f * bin_hz)) return 0.0f;
     if (v < psd[k - 1] || v < psd[k + 1]) return 0.0f;
 
     float nb[12];
@@ -573,6 +573,28 @@ static void run_low_cyclic(void) {
                          probe_cyc_bin(g_fcyc_psd_ema, 1.465f, CYC_BIN_HZ));
     float p_2hz  = fmaxf(probe_cyc_bin(g_cyc_psd_ema,  2.000f, CYC_BIN_HZ),
                          probe_cyc_bin(g_fcyc_psd_ema, 2.000f, CYC_BIN_HZ));
+    /* WEFAX 120 LPM 2.00 Hz scan-line comb in |df_i/dt| (2/4/6/8 Hz = k=6,12,18,24):
+     * catches real white-heavy weather maps where 1500 Hz black ink is sparse (fm=1)! */
+    {
+        float sum_r = 0.0f;
+        int   hits  = 0;
+        for (int m = 1; m <= 4; m++) {
+            int k = 6 * m;
+            float pk_v = g_fcyc_psd_ema[k];
+            float vl   = g_fcyc_psd_ema[k - 1];
+            float vr   = g_fcyc_psd_ema[k + 1];
+            float val  = 0.5f * (vl + vr) + 1e-18f;
+            float r_db = 10.0f * log10f(pk_v / val + 1e-9f);
+            if (pk_v > vl && pk_v > vr && r_db >= 2.2f) {
+                hits++;
+                sum_r += r_db;
+            }
+        }
+        if (hits >= 3) {
+            float p_2hz_comb = clampf(sum_r * 0.55f, 0.0f, 35.0f);
+            if (p_2hz_comb > p_2hz) p_2hz = p_2hz_comb;
+        }
+    }
     float p_jt65 = fmaxf(probe_cyc_bin(g_cyc_psd_ema,  2.692f, CYC_BIN_HZ),
                          probe_cyc_bin(g_fcyc_psd_ema, 2.692f, CYC_BIN_HZ));
     float p_ft8  = fmaxf(probe_cyc_bin(g_cyc_psd_ema,  6.250f, CYC_BIN_HZ),
@@ -654,6 +676,25 @@ static void run_high_cyclic(void) {
     float hz = (nh > 0) ? hpk[0].hz : 0.0f;
     float sn = (nh > 0) ? hpk[0].snr_db : 0.0f;
     if (nf > 0 && fpk[0].snr_db > sn + 1.0f) { hz = fpk[0].hz; sn = fpk[0].snr_db; }
+
+    /* Local-baseline probes at wideband serial-PSK symbol clocks (2400/1800/1200 Hz) so
+     * low-frequency 1/f envelope rolloff near 250 Hz never shadows MIL-110A / STANAG / HFDL!
+     * (Skip overriding a clean 300 Hz HF Packet peak, and omit 600 Hz which is 2x300 / 5x120 Hz.) */
+    if (fabsf(hz - 300.0f) > 18.0f || sn < 10.0f) {
+        static const float serial_rates[] = {2400.0f, 1800.0f, 1200.0f};
+        float best_sr_hz = 0.0f, best_sr_snr = 0.0f;
+        for (int i = 0; i < 3; i++) {
+            float sr = serial_rates[i];
+            float p_e = probe_cyc_bin(g_hcyc_ema, sr, bin_hz);
+            float p_f = probe_cyc_bin(g_hdfi_ema, sr, bin_hz);
+            float p   = fmaxf(p_e, p_f);
+            if (p > best_sr_snr) { best_sr_snr = p; best_sr_hz = sr; }
+        }
+        if (best_sr_snr >= 9.0f) {
+            hz = best_sr_hz;
+            sn = best_sr_snr;
+        }
+    }
 
     pthread_mutex_lock(&g_aud_lock);
     g_snap.hcyc_rate_hz = hz;

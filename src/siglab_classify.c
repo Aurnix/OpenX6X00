@@ -234,6 +234,8 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
             if (obw >= 900.0f && ex->c10_est >= 0.35f) s += 3.0f; /* carrier + sidebands! */
             if (ex->c10_est < 0.25f) s -= 9.5f; /* True AM MUST have a linear carrier (vetoes NFM!) */
             s -= 8.0f * ramp_up(s_1hz, 4.5f, 7.5f); /* Smooth WWV 1 Hz veto (matches WWV trigger!) */
+            if (s_2hz >= 10.0f && s_1hz < 5.0f && r->c42_est <= -0.75f && obw <= 2400.0f)
+                s -= 9.0f; /* Constant-envelope 2 Hz scan-line comb is WEFAX, not AM! */
             if (r->ofdm_cp_snr > 4.2f && flat > 0.50f) s -= 5.0f;
         }
         if (r->chirp_r2 > 0.40f && fabsf(r->chirp_khz_s) > 25.0f) s -= 7.0f;
@@ -334,15 +336,17 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
         sc[SIGLAB_MOD_FSK2] = s;
     }
 
-    /* ---- 9. WEFAX / HF FAX (120 LPM = 2 Hz + 800 Hz shift) ---- */
+    /* ---- 9. WEFAX / HF FAX (120 LPM = 2 Hz scan-line comb + 800 Hz shift) ---- */
     {
         float s = -2.0f;
         if (aud) {
+            bool comb_2hz = (s_2hz >= 10.0f && s_1hz < 5.0f && r->c42_est <= -0.75f && obw >= 700.0f && obw <= 2400.0f);
             s += 7.0f * ramp_up(s_2hz, 5.5f, 13.0f);
+            if (comb_2hz) s += 6.0f * ramp_up(s_2hz, 9.0f, 16.0f); /* White-heavy weather maps have fm=1! */
             s += 5.0f * band_score(shift, 700.0f, 900.0f, 110.0f);
             s += 3.0f * band_score(obw, 700.0f, 2400.0f, 350.0f);
-            s += 2.0f * ramp_dn(r->c42_est, -0.50f, -0.05f);
-            if (s_2hz < 5.0f || shift < 550.0f) s -= 7.0f;
+            s += 2.5f * ramp_dn(r->c42_est, -0.50f, -0.05f);
+            if (s_2hz < 5.0f || (!comb_2hz && shift < 550.0f)) s -= 7.0f;
         }
         sc[SIGLAB_MOD_WEFAX] = s;
     }
@@ -390,6 +394,10 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
             if (r->z4_snr_db > fmaxf(r->z1_snr_db, r->z2_snr_db) + 3.5f)     s -= 8.0f;
             if (s_psk31 >= 12.0f && obw < 120.0f) s -= 7.0f;
             if (s_psk63 >= 12.0f && obw < 180.0f) s -= 7.0f;
+            /* Wide signal with locked 1800/2400 Bd serial-PSK clock is STANAG/MIL-110A/HFDL, not Olivia! */
+            if (obw >= 1400.0f && r->hcyc_snr_db >= 9.0f &&
+                (fabsf(r->hcyc_rate_hz - 2400.0f) <= 45.0f || fabsf(r->hcyc_rate_hz - 1800.0f) <= 40.0f))
+                s -= 9.0f;
             s -= 4.0f * ramp_up(r->ofdm_cp_snr, 4.5f, 7.5f);
         } else {
             s += 2.5f * band_score(rfobw, 300.0f, 2600.0f, 400.0f);
