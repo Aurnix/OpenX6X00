@@ -1,14 +1,15 @@
 /*
  *  SPDX-License-Identifier: LGPL-2.1-or-later
  *
- *  OpenX6X00 Turbo - SigLab: Pocket R&S / SIGINT & Signal-Purity Analyzer
+ *  OpenX6X00 Turbo - SigLab v2: Pocket R&S / SIGINT & Signal-Purity Analyzer
  *  Live 20 Hz multi-view instrument:
  *    View 0 (RF+CYC): Wideband ±48 kHz RF Spectrum (OBW, ACPR, Peak-Hold, Comb)
- *                     + Continuous 0.54 Hz/bin Cyclostationary Envelope FFT (Baud/PRF)
- *    View 1 (PURITY): High-Res 5.4 Hz/bin Passband FFT (Two-Tone IMD3, FSK Shift)
+ *                     + Continuous 0.34 Hz/bin Dual Cyclostationary FFT (Env + dF/dt)
+ *    View 1 (PURITY): High-Res 2.69 Hz/bin Passband FFT (Two-Tone IMD3, FSK Shift, Grid)
  *                     + Sideband Symmetry & Shape-Factor Bars
- *    View 2 (CONST):  Downconverted Baseband I/Q Vector Scope
+ *    View 2 (CONST):  Carrier-Derotated Baseband I/Q Vector Scope
  *                     + Instantaneous Frequency f_i(t) & Envelope A(t) Time Traces
+ *    View 3 (CLASS):  Top-4 Ranked Signal Hypotheses + Inst-Freq PDF Histogram + AMC Forensics
  */
 
 #include "dialog_siglab.h"
@@ -78,11 +79,18 @@ static lv_timer_t     *refresh_tmr;
 static siglab_view_t   cur_view = VIEW_RF_CYC;
 static siglab_report_t rep;
 static bool            have_rep = false;
+static uint32_t        last_seq = 0;
 
-/* ---- Color helpers ---- */
+/* ---- Color & formatting helpers ---- */
 
 static float clean_z(float v, float eps) {
     return fabsf(v) < eps ? 0.0f : v;
+}
+
+/* Single consistent bandwidth formatter across Purity footer & Telemetry table */
+static void fmt_bw(char *buf, size_t sz, float hz) {
+    if (hz >= 1000.0f) snprintf(buf, sz, "%.2fk", hz * 1e-3f);
+    else               snprintf(buf, sz, "%.0fHz", hz);
 }
 
 static lv_color_t mod_color(siglab_mod_t m) {
@@ -198,33 +206,44 @@ static void draw_view_rf_cyc(lv_draw_ctx_t *ctx, lv_coord_t x0, lv_coord_t y0, l
         draw_txt(ctx, &sony_14, q == 0 ? lv_color_hex(0xB0C4DE) : dim, gx - 24, py + ph + 1, 48, LV_TEXT_ALIGN_CENTER, lbl);
     }
 
-    /* Shaded 99% OBW & ACPR adjacent-channel brackets around cursor */
+    /* Shaded 99% OBW & ACPR adjacent-channel brackets placed on exact measured [obw_lo_hz..obw_hi_hz] */
     float      cur_norm = 0.5f + (float)rep.cursor_hz / span_hz;
     lv_coord_t cx       = px + (lv_coord_t)(cur_norm * (float)pw);
-    float      obw_w    = (rep.obw99_hz > 250.0f ? rep.obw99_hz : rep.roi_bw_hz) / span_hz * (float)pw;
-    lv_coord_t half_obw = (lv_coord_t)(obw_w * 0.5f);
-    if (half_obw < 3) half_obw = 3;
-
-    lv_coord_t obw_x1 = cx - half_obw; if (obw_x1 < px) obw_x1 = px;
-    lv_coord_t obw_x2 = cx + half_obw; if (obw_x2 > px + pw) obw_x2 = px + pw;
+    lv_coord_t obw_x1, obw_x2;
+    if (rep.obw_hi_hz > rep.obw_lo_hz) {
+        obw_x1 = px + (lv_coord_t)((0.5f + (float)rep.obw_lo_hz / span_hz) * (float)pw);
+        obw_x2 = px + (lv_coord_t)((0.5f + (float)rep.obw_hi_hz / span_hz) * (float)pw);
+        if (obw_x2 - obw_x1 < 6) {
+            lv_coord_t mid = (obw_x1 + obw_x2) / 2;
+            obw_x1 = mid - 3; obw_x2 = mid + 3;
+        }
+    } else {
+        float      obw_w    = (rep.obw99_hz > 250.0f ? rep.obw99_hz : rep.roi_bw_hz) / span_hz * (float)pw;
+        lv_coord_t half_obw = (lv_coord_t)(obw_w * 0.5f);
+        if (half_obw < 3) half_obw = 3;
+        obw_x1 = cx - half_obw;
+        obw_x2 = cx + half_obw;
+    }
+    if (obw_x1 < px) obw_x1 = px;
+    if (obw_x2 > px + pw) obw_x2 = px + pw;
     if (obw_x2 > obw_x1) {
         draw_box(ctx, obw_x1, py, obw_x2 - obw_x1, ph, lv_color_hex(0x00BCD4), LV_OPA_20, lv_color_hex(0x00BCD4), LV_OPA_40, 0);
     }
 
-    /* Adjacent channel brackets */
+    /* Adjacent channel brackets match the measured OBW channel width */
     float worst_acpr = rep.acpr_low_dbc > rep.acpr_hi_dbc ? rep.acpr_low_dbc : rep.acpr_hi_dbc;
     lv_color_t ac_col = acpr_color(worst_acpr);
-    lv_coord_t adj_w  = (lv_coord_t)((rep.roi_bw_hz / span_hz) * (float)pw);
+    lv_coord_t adj_w  = obw_x2 - obw_x1;
     if (adj_w < 6) adj_w = 6;
     if (obw_x1 - adj_w >= px)
         draw_box(ctx, obw_x1 - adj_w, py + ph - 12, adj_w, 12, ac_col, LV_OPA_20, ac_col, LV_OPA_50, 0);
     if (obw_x2 + adj_w <= px + pw)
         draw_box(ctx, obw_x2, py + ph - 12, adj_w, 12, ac_col, LV_OPA_20, ac_col, LV_OPA_50, 0);
 
-    /* Harmonic comb tick marks along top if comb detected */
+    /* Harmonic comb tick marks anchored on actual comb base offset */
     if (rep.comb_count >= 3 && rep.comb_step_hz >= 1500.0f) {
         for (int k = -12; k <= 12; k++) {
-            float f_off = (float)rep.peak_off_hz + (float)k * rep.comb_step_hz;
+            float f_off = (float)rep.comb_base_hz + (float)k * rep.comb_step_hz;
             if (fabsf(f_off) > span_hz * 0.48f) continue;
             lv_coord_t tx = px + (lv_coord_t)((0.5f + f_off / span_hz) * (float)pw);
             draw_seg(ctx, tx, py, tx, py + 7, lv_color_hex(0xFF6E40), 2, LV_OPA_COVER);
@@ -315,7 +334,7 @@ static void draw_view_rf_cyc(lv_draw_ctx_t *ctx, lv_coord_t x0, lv_coord_t y0, l
     if (!rep.audio_locked) {
         draw_txt(ctx, &sony_14, lv_color_hex(0xFFD54F), x0 + w - 210, cyc_y + 2, 202, LV_TEXT_ALIGN_RIGHT,
                  "Press QSY to lock audio");
-    } else if (rep.hcyc_snr_db >= 7.5f && (rep.mod == SIGLAB_MOD_SERIAL_PSK || fabsf(rep.hcyc_rate_hz - 300.0f) <= 16.0f)) {
+    } else if (rep.hcyc_snr_db >= 7.0f && (rep.mod == SIGLAB_MOD_SERIAL_PSK || fabsf(rep.hcyc_rate_hz - 300.0f) <= 16.0f)) {
         snprintf(hdr, sizeof(hdr), "HiCyc %.0f Hz (+%.0f dB)", rep.hcyc_rate_hz, rep.hcyc_snr_db);
         draw_txt(ctx, &sony_14, lv_color_hex(0xFF80AB), x0 + w - 210, cyc_y + 2, 202, LV_TEXT_ALIGN_RIGHT, hdr);
     } else if (rep.cyc_snr_db >= 5.5f) {
@@ -343,7 +362,7 @@ static void draw_view_purity(lv_draw_ctx_t *ctx, lv_coord_t x0, lv_coord_t y0, l
     draw_box(ctx, x0, y0, w, fft_h, bg, LV_OPA_COVER, border, LV_OPA_COVER, 4);
 
     lv_coord_t px = x0 + 6, py = y0 + 20, pw = w - 12, ph = fft_h - 36;
-    float      amin = 100.0f, amax = 3200.0f, arng = amax - amin;
+    float      amin = SIGLAB_AUD_MIN_HZ, amax = SIGLAB_AUD_MAX_HZ, arng = amax - amin;
 
     /* Grid: 500 Hz verticals + 15 dB horizontals */
     for (int g = 1; g <= 3; g++)
@@ -356,7 +375,7 @@ static void draw_view_purity(lv_draw_ctx_t *ctx, lv_coord_t x0, lv_coord_t y0, l
         draw_txt(ctx, &sony_14, dim, gx - 20, py + ph + 2, 40, LV_TEXT_ALIGN_CENTER, lbl);
     }
 
-    if (rep.audio_valid) {
+    if (rep.audio_locked) {
         lv_coord_t ox = px, oy = py + ph;
         for (int i = 0; i < SIGLAB_AUD_BINS; i++) {
             lv_coord_t sx = px + (i * pw) / (SIGLAB_AUD_BINS - 1);
@@ -391,6 +410,9 @@ static void draw_view_purity(lv_draw_ctx_t *ctx, lv_coord_t x0, lv_coord_t y0, l
             snprintf(tag, sizeof(tag), "Tone Grid: %.1f Hz", rep.tone_spacing_hz);
             draw_txt(ctx, &sony_14, lv_color_hex(0x76FF03), px + pw - 220, py + 2, 216, LV_TEXT_ALIGN_RIGHT, tag);
         }
+    } else {
+        draw_txt(ctx, &sony_16, lv_color_hex(0xFFD54F), px, py + ph / 2 - 10, pw, LV_TEXT_ALIGN_CENTER,
+                 "Press QSY to lock audio passband");
     }
 
     draw_txt(ctx, &sony_14, lv_color_hex(0xB0C4DE), x0 + 8, y0 + 2, w - 16, LV_TEXT_ALIGN_LEFT,
@@ -416,13 +438,15 @@ static void draw_view_purity(lv_draw_ctx_t *ctx, lv_coord_t x0, lv_coord_t y0, l
     else
         draw_box(ctx, mid_x + sym_dx, g1y + 2, (-sym_dx) > 2 ? (-sym_dx) : 2, 8, lv_color_hex(0x4FC3F7), LV_OPA_COVER, bg, 0, 2);
 
-    /* Row 2: Bandwidth / Shape Factor summary (same OBW precision as table & banner) */
+    /* Row 2: Bandwidth / Shape Factor summary (same precision as table & banner) */
     float sf = (rep.bw6_hz > 10.0f) ? (rep.bw26_hz / rep.bw6_hz) : 0.0f;
-    char  obw_s[20], sline[96];
+    char  obw_s[20], bw6_s[16], bw26_s[16], sline[96];
     if (rep.obw99_hz >= 1000.0f) snprintf(obw_s, sizeof(obw_s), "%.2f kHz", rep.obw99_hz * 1e-3f);
     else                         snprintf(obw_s, sizeof(obw_s), "%.0f Hz",  rep.obw99_hz);
-    snprintf(sline, sizeof(sline), "OBW99: %s  |  -6 dB: %.2fk  |  -26 dB: %.2fk  |  SF: %.2f",
-             obw_s, rep.bw6_hz * 1e-3f, rep.bw26_hz * 1e-3f, sf);
+    fmt_bw(bw6_s,  sizeof(bw6_s),  rep.bw6_hz);
+    fmt_bw(bw26_s, sizeof(bw26_s), rep.bw26_hz);
+    snprintf(sline, sizeof(sline), "OBW99: %s  |  -6 dB: %s  |  -26 dB: %s  |  SF: %.2f",
+             obw_s, bw6_s, bw26_s, sf);
     draw_txt(ctx, &sony_14, lv_color_hex(0xE0E6ED), bx, bar_y + bar_h - 22, bw, LV_TEXT_ALIGN_LEFT, sline);
 }
 
@@ -464,11 +488,15 @@ static void draw_view_const(lv_draw_ctx_t *ctx, lv_coord_t x0, lv_coord_t y0, lv
         draw_box(ctx, px - 1, py - 1, 3, 3, c, LV_OPA_COVER, c, 0, 1);
     }
 
-    /* ---- Right top: Instantaneous Frequency f_i(t) ---- */
+    /* ---- Right top: Instantaneous Frequency f_i(t) (stats match plotted source!) ---- */
+    float disp_fsd  = rep.const_from_aud ? rep.bb_freq_sigma_hz : rep.freq_sigma_hz;
+    float disp_esd  = rep.const_from_aud ? rep.bb_env_sigma     : rep.env_sigma;
+    float disp_ek   = rep.const_from_aud ? rep.bb_env_kurt      : rep.env_kurt;
+
     lv_coord_t half_h = (h - gap) / 2;
     draw_box(ctx, rx0, y0, rw, half_h, bg, LV_OPA_COVER, border, LV_OPA_COVER, 4);
     char hdr[48];
-    snprintf(hdr, sizeof(hdr), "INST FREQ  SD=%.0f Hz", rep.freq_sigma_hz);
+    snprintf(hdr, sizeof(hdr), "INST FREQ  SD=%.0f Hz", disp_fsd);
     draw_txt(ctx, &sony_14, lv_color_hex(0x69F0AE), rx0 + 8, y0 + 3, rw - 16, LV_TEXT_ALIGN_LEFT, hdr);
 
     lv_coord_t fx0 = rx0 + 6, fy0 = y0 + 22, fw = rw - 12, fh = half_h - 28;
@@ -486,7 +514,7 @@ static void draw_view_const(lv_draw_ctx_t *ctx, lv_coord_t x0, lv_coord_t y0, lv
     lv_coord_t ey_box = y0 + half_h + gap;
     lv_coord_t eh_box = h - half_h - gap;
     draw_box(ctx, rx0, ey_box, rw, eh_box, bg, LV_OPA_COVER, border, LV_OPA_COVER, 4);
-    snprintf(hdr, sizeof(hdr), "ENV A(t)  SD=%.2f  K=%.1f", rep.env_sigma, rep.env_kurt);
+    snprintf(hdr, sizeof(hdr), "ENV A(t)  SD=%.2f  K=%.1f", disp_esd, disp_ek);
     draw_txt(ctx, &sony_14, lv_color_hex(0xFFD54F), rx0 + 8, ey_box + 3, rw - 16, LV_TEXT_ALIGN_LEFT, hdr);
 
     lv_coord_t ex0 = rx0 + 6, ey0 = ey_box + 22, ew = rw - 12, eh = eh_box - 28;
@@ -665,7 +693,7 @@ static void draw_table(lv_draw_ctx_t *ctx, lv_coord_t x0, lv_coord_t y0, lv_coor
     lv_coord_t step     = (h - footer_h - 6) / 10;
     if (step < 17) step = 17;
     lv_coord_t ry       = y0 + 3;
-    bool       aud_lock = rep.audio_valid && abs(rep.cursor_hz) <= 1800;
+    bool       aud_lock = rep.audio_locked;
     char       val[40];
 
     /* 1. OBW 99% */
@@ -675,8 +703,11 @@ static void draw_table(lv_draw_ctx_t *ctx, lv_coord_t x0, lv_coord_t y0, lv_coor
                        ? lv_color_hex(0xFF5252) : cyan;
     draw_row(ctx, x0, ry, w, step, "OBW 99%", val, obw_c); ry += step;
 
-    /* 2. -6 / -26 dB BW */
-    snprintf(val, sizeof(val), "%.1fk / %.1fk", rep.bw6_hz * 1e-3f, rep.bw26_hz * 1e-3f);
+    /* 2. -6 / -26 dB BW (same fmt_bw precision as Purity view footer) */
+    char bw6_s[16], bw26_s[16];
+    fmt_bw(bw6_s,  sizeof(bw6_s),  rep.bw6_hz);
+    fmt_bw(bw26_s, sizeof(bw26_s), rep.bw26_hz);
+    snprintf(val, sizeof(val), "%s / %s", bw6_s, bw26_s);
     draw_row(ctx, x0, ry, w, step, "-6/-26dB", val, white); ry += step;
 
     /* 3. ACPR L / U */
@@ -687,7 +718,7 @@ static void draw_table(lv_draw_ctx_t *ctx, lv_coord_t x0, lv_coord_t y0, lv_coor
     /* 4. Cyclic Baud / PRF (shows high-rate serial/packet when dominant!) */
     if (!aud_lock) {
         draw_row(ctx, x0, ry, w, step, "BAUD/PRF", "QSY to lock", dim);
-    } else if (rep.hcyc_snr_db >= 7.5f && (rep.mod == SIGLAB_MOD_SERIAL_PSK || fabsf(rep.hcyc_rate_hz - 300.0f) <= 16.0f)) {
+    } else if (rep.hcyc_snr_db >= 7.0f && (rep.mod == SIGLAB_MOD_SERIAL_PSK || fabsf(rep.hcyc_rate_hz - 300.0f) <= 16.0f)) {
         snprintf(val, sizeof(val), "%.0f Hz (+%.0f)", rep.hcyc_rate_hz, rep.hcyc_snr_db);
         draw_row(ctx, x0, ry, w, step, "BAUD/PRF", val, lv_color_hex(0xFF80AB));
     } else if (rep.cyc_snr_db >= 5.5f) {
@@ -703,7 +734,7 @@ static void draw_table(lv_draw_ctx_t *ctx, lv_coord_t x0, lv_coord_t y0, lv_coor
     if (!aud_lock) {
         draw_row(ctx, x0, ry, w, step, "SHIFT", "QSY to lock", dim);
     } else if (sh >= 70.0f && (rep.fhist_modes == 2 || rep.fsk_shift_hz >= 70.0f)) {
-        snprintf(val, sizeof(val), "%.0f Hz (%dm)", sh, rep.fhist_modes > 0 ? rep.fhist_modes : rep.tone_count);
+        snprintf(val, sizeof(val), "%.0f Hz (%dst)", sh, rep.fhist_modes > 0 ? rep.fhist_modes : rep.tone_count);
         draw_row(ctx, x0, ry, w, step, "SHIFT", val, lv_color_hex(0x69F0AE));
     } else if (rep.tone_spacing_r >= 0.28f && rep.tone_spacing_hz >= 5.0f) {
         snprintf(val, sizeof(val), "%.1f Hz grid", rep.tone_spacing_hz);
@@ -788,13 +819,14 @@ static void draw_cb(lv_event_t *e) {
     lv_coord_t top_h = 50;
     lv_color_t mc    = mod_color(rep.mod);
 
-    /* Left classification badge + evidence line */
+    /* Left classification badge + dedicated right confidence slot (prevents sony_22 wrap/clip!) */
     draw_box(ctx, x0, y0, 466, top_h, lv_color_hex(0x111822), LV_OPA_COVER, mc, LV_OPA_80, 5);
     draw_box(ctx, x0 + 3, y0 + 3, 6, top_h - 6, mc, LV_OPA_COVER, mc, 0, 2);
 
-    char badge[64];
-    snprintf(badge, sizeof(badge), "%s  (%d%%)", rep.mod_name, rep.confidence);
-    draw_txt(ctx, &sony_22, mc, x0 + 16, y0 + 3, 444, LV_TEXT_ALIGN_LEFT, badge);
+    char conf_s[16];
+    snprintf(conf_s, sizeof(conf_s), "(%d%%)", rep.confidence);
+    draw_txt(ctx, &sony_22, mc, x0 + 16, y0 + 3, 368, LV_TEXT_ALIGN_LEFT, rep.mod_name);
+    draw_txt(ctx, &sony_22, mc, x0 + 384, y0 + 3, 76, LV_TEXT_ALIGN_RIGHT, conf_s);
     draw_txt(ctx, &sony_16, lv_color_hex(0xB0BEC5), x0 + 16, y0 + 28, 444, LV_TEXT_ALIGN_LEFT, rep.mod_detail);
 
     /* Right frequency + SNR + Hold badge */
@@ -809,7 +841,7 @@ static void draw_cb(lv_event_t *e) {
     draw_txt(ctx, &sony_22, lv_color_hex(0xFFEE58), rx + 10, y0 + 3, 200, LV_TEXT_ALIGN_LEFT, ftxt);
 
     char sline[48];
-    snprintf(sline, sizeof(sline), "dF %+.2f kHz  |  SNR %+.1f dB",
+    snprintf(sline, sizeof(sline), "dF %+.2fk | SNR %+.1f dB",
              clean_z((float)rep.cursor_hz * 1e-3f, 0.005f), clean_z(rep.snr_db, 0.05f));
     draw_txt(ctx, &sony_16, lv_color_hex(0xB0BEC5), rx + 10, y0 + 28, rw - 20, LV_TEXT_ALIGN_LEFT, sline);
 
@@ -841,20 +873,24 @@ static void draw_cb(lv_event_t *e) {
     draw_table(ctx, x0 + sc_w + 8, body_y, tbl_w, body_h);
 }
 
-/* ---- Refresh timer (20 Hz) ---- */
+/* ---- Refresh timer (20 Hz, skips redundant redraws when frozen or between DSP frames) ---- */
 
 static void refresh_cb(lv_timer_t *t) {
     (void)t;
     if (!dialog.run || !plot) return;
     if (siglab_get_report(&rep)) {
         have_rep = true;
+        if (rep.seq != last_seq) {
+            last_seq = rep.seq;
+            lv_obj_invalidate(plot);
+        }
     }
-    lv_obj_invalidate(plot);
 }
 
 /* ---- Input & Button Handlers ---- */
 
 static void mfk_move(int dir) {
+    if (siglab_get_hold()) return;
     int32_t step = (siglab_get_bw() == SIGLAB_BW_1K) ? 100 : 250;
     siglab_set_cursor_hz(siglab_get_cursor_hz() + dir * step);
     lv_obj_invalidate(plot);
@@ -919,6 +955,7 @@ static void view_cb(button_data_t *b) {
 
 static void snap_cb(button_data_t *b) {
     (void)b;
+    if (siglab_get_hold()) return;
     siglab_snap_next_peak();
     lv_obj_invalidate(plot);
 }
@@ -928,8 +965,19 @@ static void qsy_cb(button_data_t *b) {
     if (!have_rep) return;
     int32_t off = siglab_get_cursor_hz();
     if (off == 0) return;
-    int32_t base_f = rep.center_hz ? (int32_t)rep.center_hz : (int32_t)cparam_i_get(cfg_fg_freq);
-    int32_t new_f  = base_f + off;
+    if (siglab_get_hold()) {
+        siglab_set_hold(false);
+        buttons_refresh(&btn_hold);
+    }
+    int32_t base_f   = rep.center_hz ? (int32_t)rep.center_hz : (int32_t)cparam_i_get(cfg_fg_freq);
+    int32_t pass_mid = 0;
+    /* In USB/LSB modes, land snapped peak at the center of the active RX passband instead of 0 Hz zero-beat */
+    if (rep.radio_mode >= 0 && rep.radio_mode <= 3 && rep.filter_to_hz > rep.filter_from_hz) {
+        pass_mid = (rep.filter_from_hz + rep.filter_to_hz) / 2;
+        if (pass_mid < -2000) pass_mid = -2000;
+        if (pass_mid >  2000) pass_mid =  2000;
+    }
+    int32_t new_f = base_f + off - pass_mid;
     if (new_f >= 500000 && new_f <= 54000000) {
         main_screen_set_freq(new_f);
         siglab_set_cursor_hz(0);
@@ -963,6 +1011,7 @@ static void hold_long_cb(button_data_t *b) {
 static void open_cb(lv_obj_t *parent) {
     dialog.obj = dialog_init(parent);
     have_rep   = false;
+    last_seq   = 0;
     siglab_open();
 
     plot = lv_obj_create(dialog.obj);

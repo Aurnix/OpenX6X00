@@ -25,7 +25,9 @@ extern "C" {
 
 #define SIGLAB_RF_BINS      512   /* display-decimated RF spectrum (from 1024-pt FFT) */
 #define SIGLAB_CYC_BINS     256   /* 0..275 Hz cyclic spectrum (~1.08 Hz/bin disp) */
-#define SIGLAB_AUD_BINS     320   /* 100..3200 Hz high-res audio FFT (~9.7 Hz/bin disp) */
+#define SIGLAB_AUD_BINS     320   /* 120..3200 Hz high-res audio FFT (~9.6 Hz/bin disp) */
+#define SIGLAB_AUD_MIN_HZ   120.0f
+#define SIGLAB_AUD_MAX_HZ   3200.0f
 #define SIGLAB_IQ_PTS       192   /* baseband I/Q constellation scatter points */
 #define SIGLAB_TRACE_PTS    128   /* instantaneous freq / envelope time trace */
 #define SIGLAB_FHIST_BINS   64    /* instantaneous-frequency PDF histogram bins */
@@ -87,6 +89,8 @@ typedef struct {
 
     /* Radio context (from dsp.cpp) */
     int      radio_mode;
+    int32_t  filter_from_hz;
+    int32_t  filter_to_hz;
     int32_t  filter_bw_hz;
     bool     filter_warn;
     char     filter_note[32];
@@ -96,6 +100,8 @@ typedef struct {
     uint32_t span_hz;
     int32_t  cursor_hz;      /* offset from center_hz */
     int32_t  peak_off_hz;    /* refined peak offset near cursor */
+    int32_t  obw_lo_hz;      /* actual 99% OBW lower edge offset from center_hz */
+    int32_t  obw_hi_hz;      /* actual 99% OBW upper edge offset from center_hz */
     float    noise_db;
     float    peak_db;
     float    snr_db;
@@ -123,8 +129,11 @@ typedef struct {
     float    spec_flux;      /* frame-to-frame spectral flux 0..1 (voice high, digital low) */
 
     /* Instantaneous envelope / phase / freq / chirp stats */
-    float    env_sigma;      /* normalized centered amplitude std */
-    float    env_kurt;       /* amplitude kurtosis */
+    float    env_sigma;      /* normalized centered amplitude std (RF IQ) */
+    float    env_kurt;       /* amplitude kurtosis (RF IQ) */
+    float    bb_env_sigma;   /* continuous audio baseband envelope std (matches View 2 when const_from_aud) */
+    float    bb_env_kurt;    /* continuous audio baseband envelope kurtosis */
+    float    bb_freq_sigma_hz;/* continuous audio baseband inst-freq std (Hz) */
     float    am_pos_pct;     /* AM positive modulation depth % */
     float    am_neg_pct;     /* AM negative modulation depth % */
     float    freq_sigma_hz;  /* instantaneous frequency deviation std (Hz) */
@@ -178,8 +187,10 @@ typedef struct {
     float    imd3_worst_dbc;
 
     /* Harmonic / RFI comb matcher */
-    int      comb_count;     /* >= 3 means comb detected */
+    int      comb_count;     /* >= 3 means comb detected across span */
     float    comb_step_hz;
+    int32_t  comb_base_hz;   /* anchor offset of detected comb (Hz from center_hz) */
+    bool     comb_on_cursor; /* true iff cursor's peak_off_hz lies on a comb tooth */
 
     /* Peaks across ±48 kHz span */
     int           peak_n;

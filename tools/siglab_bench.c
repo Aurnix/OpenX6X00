@@ -432,10 +432,302 @@ static void run_one_case(int tc, float snr_db, siglab_report_t *out, double *cpu
     *cpu_ms_out = (cpu_s / (double)FRAMES) * 1000.0;
 }
 
+/* Simple 2nd-order Butterworth bandpass filter for realistic radio RX audio passband simulation */
+typedef struct {
+    float b0, b1, b2, a1, a2;
+    float z1, z2;
+} r_biquad_t;
+
+static void r_biquad_lpf(r_biquad_t *q, float fc, float fs) {
+    float w0 = 2.0f * (float)M_PI * fc / fs;
+    float cw = cosf(w0), sw = sinf(w0), al = sw / 1.41421356f, a0 = 1.0f + al;
+    q->b0 = (1.0f - cw) * 0.5f / a0; q->b1 = (1.0f - cw) / a0; q->b2 = q->b0;
+    q->a1 = -2.0f * cw / a0; q->a2 = (1.0f - al) / a0; q->z1 = q->z2 = 0.0f;
+}
+
+static void r_biquad_hpf(r_biquad_t *q, float fc, float fs) {
+    float w0 = 2.0f * (float)M_PI * fc / fs;
+    float cw = cosf(w0), sw = sinf(w0), al = sw / 1.41421356f, a0 = 1.0f + al;
+    q->b0 = (1.0f + cw) * 0.5f / a0; q->b1 = -(1.0f + cw) / a0; q->b2 = q->b0;
+    q->a1 = -2.0f * cw / a0; q->a2 = (1.0f - al) / a0; q->z1 = q->z2 = 0.0f;
+}
+
+static float r_biquad_step(r_biquad_t *q, float x) {
+    float y = q->b0 * x + q->z1;
+    q->z1   = q->b1 * x - q->a1 * y + q->z2;
+    q->z2   = q->b2 * x - q->a2 * y;
+    return y;
+}
+
+typedef struct {
+    int      tc;
+    int      rmode;
+    int32_t  f_lo, f_hi;
+    int32_t  cursor_hz;
+    float    rf_shift_hz;
+    bool     bp_filter_aud;
+    bool     am_demod_aud;
+    bool     add_off_comb;
+    bool     crowded_left;
+    bool     two_tone_imd;
+    bool     slow_vfo_step;
+} extra_cfg_t;
+
+static void run_extra_case(const extra_cfg_t *cfg, float snr_db, siglab_report_t *out) {
+    siglab_open();
+    siglab_set_radio_ctx(cfg->rmode, cfg->f_lo, cfg->f_hi);
+    siglab_set_cursor_hz(cfg->cursor_hz);
+
+    float sig_amp   = 1.0f;
+    float noise_rf  = sig_amp * powf(10.0f, -snr_db / 20.0f) * 2.5f;
+    float noise_aud = sig_amp * powf(10.0f, -snr_db / 20.0f) * 0.45f;
+
+    r_biquad_t hp1, hp2, lp1, lp2;
+    float pb_lo = (float)(cfg->f_lo > 0 ? cfg->f_lo : 120);
+    float pb_hi = (float)(cfg->f_hi > 0 ? cfg->f_hi : 2800);
+    r_biquad_hpf(&hp1, pb_lo, AUD_FS); r_biquad_hpf(&hp2, pb_lo, AUD_FS);
+    r_biquad_lpf(&lp1, pb_hi, AUD_FS); r_biquad_lpf(&lp2, pb_hi, AUD_FS);
+
+    fftwf_complex *rf_in  = (fftwf_complex *)fftwf_malloc(sizeof(fftwf_complex) * RF_NFFT);
+    fftwf_complex *rf_out = (fftwf_complex *)fftwf_malloc(sizeof(fftwf_complex) * RF_NFFT);
+    fftwf_plan     rf_pl  = fftwf_plan_dft_1d(RF_NFFT, rf_in, rf_out, FFTW_FORWARD, FFTW_ESTIMATE);
+    float bh4[RF_NFFT];
+    for (int i = 0; i < RF_NFFT; i++) {
+        double a = 2.0 * M_PI * (double)i / (double)(RF_NFFT - 1);
+        bh4[i] = (float)(0.35875 - 0.48829 * cos(a) + 0.14128 * cos(2*a) - 0.01168 * cos(3*a));
+    }
+
+    float lin_psd[RF_NFFT], db_psd[RF_NFFT];
+    memset(lin_psd, 0, sizeof(lin_psd));
+
+    const int FRAMES = 125;
+    const int AUD_PER_FR = (int)(AUD_FS / 27.85);
+    double t_aud = 0.0, ph_aud = 0.0;
+    uint32_t center_hz = 14074000;
+
+    for (int fr = 0; fr < FRAMES; fr++) {
+        int active_tc = cfg->tc;
+        if (cfg->slow_vfo_step) {
+            if (fr < 40) active_tc = TC_CARRIER;
+            else {
+                active_tc = TC_CW;
+                if (fr < 65) center_hz += 100; /* 25 smooth 100 Hz steps = 2.5 kHz total */
+            }
+        }
+        double t_rf0 = (double)fr / 27.85;
+        float iq_buf[1024 * 2];
+        double ph_rf = ph_aud;
+        for (int i = 0; i < RF_NFFT; i++) {
+            double t = t_rf0 + (double)i / RF_FS;
+            float r = 0.0f, m = 0.0f;
+            if (cfg->two_tone_imd) {
+                double p1 = 2.0 * M_PI * 1100.0 * t, p2 = 2.0 * M_PI * 1500.0 * t;
+                double pl = 2.0 * M_PI * 700.0  * t, ph = 2.0 * M_PI * 1900.0 * t;
+                r = 0.5f * (float)(cos(p1) + cos(p2)) + 0.02f * (float)(cos(pl) + cos(ph));
+                m = 0.5f * (float)(sin(p1) + sin(p2)) + 0.02f * (float)(sin(pl) + sin(ph));
+            } else {
+                double ph_tmp = ph_rf;
+                synth_sample(active_tc, t, &ph_tmp, &r, &m);
+                if (is_fsk_phase_tc(active_tc)) ph_rf += (ph_tmp - ph_rf) / RF_FS;
+            }
+            if (cfg->rf_shift_hz != 0.0f) {
+                double sh = 2.0 * M_PI * (double)cfg->rf_shift_hz * t;
+                float cs = (float)cos(sh), sn = (float)sin(sh);
+                float nr = r * cs - m * sn, ni = r * sn + m * cs;
+                r = nr; m = ni;
+            }
+            if (cfg->add_off_comb) {
+                /* 4-tooth SMPS comb at -36, -26, -16, -6 kHz (cursor at 0 Hz is NOT on a tooth!) */
+                const double teeth[4] = {-36000.0, -26000.0, -16000.0, -6000.0};
+                for (int k = 0; k < 4; k++) {
+                    double p = 2.0 * M_PI * teeth[k] * t;
+                    r += 0.9f * (float)cos(p);
+                    m += 0.9f * (float)sin(p);
+                }
+            }
+            if (cfg->crowded_left) {
+                /* 10 modest peaks on left half + 1 loud +34 dB target at +28 kHz on right half */
+                for (int k = 0; k < 10; k++) {
+                    double p = 2.0 * M_PI * (-43000.0 + k * 2800.0) * t;
+                    r += 0.35f * (float)cos(p);
+                    m += 0.35f * (float)sin(p);
+                }
+                double pr = 2.0 * M_PI * 28000.0 * t;
+                r += 2.2f * (float)cos(pr);
+                m += 2.2f * (float)sin(pr);
+            }
+            r += grand() * noise_rf;
+            m += grand() * noise_rf;
+            iq_buf[2 * i]     = r;
+            iq_buf[2 * i + 1] = m;
+            rf_in[i][0] = r * bh4[i];
+            rf_in[i][1] = m * bh4[i];
+        }
+        fftwf_execute(rf_pl);
+        for (int k = 0; k < RF_NFFT; k++) {
+            int s = (k + RF_NFFT / 2) & (RF_NFFT - 1);
+            float re = rf_out[s][0], im = rf_out[s][1];
+            float p = (re * re + im * im) / ((float)RF_NFFT * (float)RF_NFFT);
+            lin_psd[k] = (fr == 0) ? p : (lin_psd[k] * 0.72f + p * 0.28f);
+            db_psd[k]  = 10.0f * log10f(lin_psd[k] + 1e-12f) - 34.0f;
+        }
+
+        float aud[512];
+        for (int i = 0; i < AUD_PER_FR; i++) {
+            float sample = 0.0f;
+            if (cfg->two_tone_imd) {
+                double p1 = 2.0 * M_PI * 1100.0 * t_aud, p2 = 2.0 * M_PI * 1500.0 * t_aud;
+                double pl = 2.0 * M_PI * 700.0  * t_aud, ph = 2.0 * M_PI * 1900.0 * t_aud;
+                /* -28 dBc IMD3 -> 10^(-28/20) = 0.0398 relative to fundamental */
+                sample = 0.40f * (float)(cos(p1) + cos(p2)) + 0.40f * 0.0398f * (float)(cos(pl) + cos(ph))
+                       + grand() * (noise_aud * 0.25f);
+            } else if (cfg->am_demod_aud) {
+                /* Post-AM-envelope-detector audio: voice modulation only, carrier stripped to DC! */
+                float mod = 0.45f * (float)sin(2.0 * M_PI * 420.0 * t_aud)
+                          + 0.30f * (float)sin(2.0 * M_PI * 910.0 * t_aud)
+                          + 0.25f * (float)sin(2.0 * M_PI * 1480.0 * t_aud);
+                sample = mod * 0.45f + grand() * noise_aud;
+            } else {
+                float r, m;
+                double ph_tmp = ph_aud;
+                synth_sample(active_tc, t_aud, &ph_tmp, &r, &m);
+                if (is_fsk_phase_tc(active_tc)) ph_aud += (ph_tmp - ph_aud) / AUD_FS;
+                if (active_tc == TC_AM) {
+                    double ph = 2.0 * M_PI * 1000.0 * t_aud;
+                    sample = r * (float)cos(ph) * 0.45f + grand() * noise_aud;
+                } else {
+                    sample = r * 0.50f + grand() * noise_aud;
+                }
+            }
+            if (cfg->bp_filter_aud) {
+                sample = r_biquad_step(&hp1, sample);
+                sample = r_biquad_step(&hp2, sample);
+                sample = r_biquad_step(&lp1, sample);
+                sample = r_biquad_step(&lp2, sample);
+            }
+            aud[i] = sample;
+            t_aud += 1.0 / AUD_FS;
+        }
+
+        siglab_push_audio((unsigned int)AUD_PER_FR, aud);
+        siglab_push_iq(iq_buf, 512, 100000, center_hz, false);
+        siglab_push_spectrum(lin_psd, db_psd, RF_NFFT, 100000, center_hz, false);
+    }
+
+    siglab_get_report(out);
+    siglab_close();
+    fftwf_destroy_plan(rf_pl);
+    fftwf_free(rf_in);
+    fftwf_free(rf_out);
+}
+
+static int run_torture_suite(void) {
+    printf("\n==================== REAL-WORLD TORTURE SUITE ====================\n");
+    int pass = 0, total = 0;
+    siglab_report_t rep;
+
+    /* 1. Narrow 500 Hz CW filter stopband test */
+    {
+        extra_cfg_t c = {.tc = TC_CW, .rmode = 4, .f_lo = 500, .f_hi = 1000, .bp_filter_aud = true};
+        run_extra_case(&c, 18.0f, &rep);
+        bool ok = (rep.mod == SIGLAB_MOD_CW && rep.obw99_hz < 250.0f);
+        printf("%-24s | %-25s | %-3s | obw=%.0f Hz (filt 500-1000)\n",
+               "CW 500Hz RX Filter", rep.mod_name, ok ? "OK" : "MIS", rep.obw99_hz);
+        pass += ok; total++;
+    }
+    /* 2. RTTY in 2.4 kHz SSB filter + verify IMD3 does NOT false-trigger */
+    {
+        extra_cfg_t c = {.tc = TC_RTTY, .rmode = 2, .f_lo = 300, .f_hi = 2700, .bp_filter_aud = true};
+        run_extra_case(&c, 22.0f, &rep);
+        bool ok = (rep.mod == SIGLAB_MOD_FSK2 && !rep.imd_valid);
+        printf("%-24s | %-25s | %-3s | obw=%.0f imd_valid=%d\n",
+               "RTTY 2.4k Filt (!IMD3)", rep.mod_name, ok ? "OK" : "MIS", rep.obw99_hz, rep.imd_valid);
+        pass += ok; total++;
+    }
+    /* 3. Wide flat STANAG inside 2.7 kHz SSB filter */
+    {
+        extra_cfg_t c = {.tc = TC_STANAG, .rmode = 2, .f_lo = 200, .f_hi = 2900, .bp_filter_aud = true};
+        run_extra_case(&c, 18.0f, &rep);
+        bool ok = (rep.mod == SIGLAB_MOD_SERIAL_PSK);
+        printf("%-24s | %-25s | %-3s | obw=%.0f hc=%.0f(%.0f)\n",
+               "STANAG 2.7k RX Filter", rep.mod_name, ok ? "OK" : "MIS", rep.obw99_hz, rep.hcyc_rate_hz, rep.hcyc_snr_db);
+        pass += ok; total++;
+    }
+    /* 4. AM station listened to in AM demod mode (carrier stripped in audio -> RF AMC fallback) */
+    {
+        extra_cfg_t c = {.tc = TC_AM, .rmode = 6, .f_lo = -3000, .f_hi = 3000, .am_demod_aud = true};
+        run_extra_case(&c, 18.0f, &rep);
+        bool ok = (rep.mod == SIGLAB_MOD_AM && rep.filter_warn);
+        printf("%-24s | %-25s | %-3s | note=\"%s\"\n",
+               "AM in AM Demod Mode", rep.mod_name, ok ? "OK" : "MIS", rep.filter_note);
+        pass += ok; total++;
+    }
+    /* 5. AM tuned +1000 Hz off-zero-beat in USB mode (both RF & audio at +1 kHz!) */
+    {
+        extra_cfg_t c = {.tc = TC_AM, .rmode = 2, .f_lo = 100, .f_hi = 3000, .rf_shift_hz = 1000.0f};
+        run_extra_case(&c, 18.0f, &rep);
+        bool ok = (rep.mod == SIGLAB_MOD_AM);
+        printf("%-24s | %-25s | %-3s | peak=%+d sym_p=%+.2f\n",
+               "AM USB +1kHz RF Offset", rep.mod_name, ok ? "OK" : "MIS", rep.peak_off_hz, rep.sym_p);
+        pass += ok; total++;
+    }
+    /* 6. Crowded band: 10 weak peaks on left + strong +34 dB station at +28 kHz */
+    {
+        extra_cfg_t c = {.tc = TC_NOISE, .rmode = 2, .f_lo = 100, .f_hi = 3000, .crowded_left = true};
+        run_extra_case(&c, 18.0f, &rep);
+        bool ok = (rep.peak_n >= 1 && abs(rep.peaks[0].offset_hz - 28000) < 500);
+        printf("%-24s | top_peak=%+6d Hz (n=%d) | %-3s | snr=%.1f dB\n",
+               "Crowded Band Right Peak", rep.peak_n > 0 ? rep.peaks[0].offset_hz : 0, rep.peak_n,
+               ok ? "OK" : "MIS", rep.peak_n > 0 ? rep.peaks[0].snr_db : 0.0f);
+        pass += ok; total++;
+    }
+    /* 7. Off-cursor SMPS RFI comb must NOT hijack CW beacon at 0 Hz */
+    {
+        extra_cfg_t c = {.tc = TC_CW, .rmode = 2, .f_lo = 100, .f_hi = 3000, .add_off_comb = true};
+        run_extra_case(&c, 18.0f, &rep);
+        bool ok = (rep.mod == SIGLAB_MOD_CW && rep.comb_count >= 3 && !rep.comb_on_cursor);
+        printf("%-24s | %-25s | %-3s | comb=%dx on_cur=%d base=%+d\n",
+               "Off-Cursor Comb + CW", rep.mod_name, ok ? "OK" : "MIS",
+               rep.comb_count, rep.comb_on_cursor, rep.comb_base_hz);
+        pass += ok; total++;
+    }
+    /* 8. Off-VFO RF-Only NFM at +15 kHz */
+    {
+        extra_cfg_t c = {.tc = TC_NFM, .rmode = 2, .f_lo = 100, .f_hi = 3000, .cursor_hz = 15000, .rf_shift_hz = 15000.0f};
+        run_extra_case(&c, 18.0f, &rep);
+        bool ok = (rep.mod == SIGLAB_MOD_NFM && !rep.audio_locked);
+        printf("%-24s | %-25s | %-3s | aud_lock=%d rf_obw=%.0f\n",
+               "Off-VFO RF-Only NFM", rep.mod_name, ok ? "OK" : "MIS", rep.audio_locked, rep.rf_obw99_hz);
+        pass += ok; total++;
+    }
+    /* 9. Steady Two-Tone IMD3 (-28 dBc) */
+    {
+        extra_cfg_t c = {.tc = TC_NOISE, .rmode = 2, .f_lo = 300, .f_hi = 2700, .two_tone_imd = true};
+        run_extra_case(&c, 22.0f, &rep);
+        bool ok = (rep.imd_valid && rep.imd3_worst_dbc >= -33.0f && rep.imd3_worst_dbc <= -23.0f);
+        printf("%-24s | IMD3=%.1f/%.1f dBc        | %-3s | valid=%d f1=%.0f f2=%.0f\n",
+               "Steady Two-Tone IMD3", rep.imd3_lo_dbc, rep.imd3_hi_dbc,
+               ok ? "OK" : "MIS", rep.imd_valid, rep.imd_f1_hz, rep.imd_f2_hz);
+        pass += ok; total++;
+    }
+    /* 10. Slow 100 Hz VFO stepping (Carrier -> CW) */
+    {
+        extra_cfg_t c = {.tc = TC_CW, .rmode = 2, .f_lo = 100, .f_hi = 3000, .slow_vfo_step = true};
+        run_extra_case(&c, 18.0f, &rep);
+        bool ok = (rep.mod == SIGLAB_MOD_CW);
+        printf("%-24s | %-25s | %-3s | center=%u key=%.2f\n",
+               "Slow 100Hz VFO Sweep", rep.mod_name, ok ? "OK" : "MIS", rep.center_hz, rep.cw_key_score);
+        pass += ok; total++;
+    }
+
+    printf("Torture Suite: %d/%d (%.1f%%)\n", pass, total, 100.0f * (float)pass / (float)total);
+    return (pass == total) ? 0 : 1;
+}
+
 int main(void) {
     init_tables();
     const float snrs[] = {18.0f, 10.0f};
-    int total_pass = 0, total_runs = 0;
+    int total_pass = 0, total_runs = 0, pass18 = 0;
 
     for (int s = 0; s < 2; s++) {
         float snr = snrs[s];
@@ -458,10 +750,12 @@ int main(void) {
                    rep.z2_snr_db, rep.z4_snr_db, rep.c42_est, rep.fhist_modes, rep.ofdm_cp_snr,
                    rep.spec_flux, rep.cw_key_score);
         }
+        if (s == 0) pass18 = pass;
         printf("Summary @ %.0f dB: %d/%d (%.1f%%) | Avg CPU/frame: %.2f ms (%.1f%% of 36 ms budget)\n",
                snr, pass, TC_COUNT, 100.0f * (float)pass / (float)TC_COUNT,
                sum_ms / (double)TC_COUNT, (sum_ms / (double)TC_COUNT) / 36.0 * 100.0);
     }
     printf("\nTOTAL: %d/%d (%.1f%%)\n", total_pass, total_runs, 100.0f * (float)total_pass / (float)total_runs);
-    return 0;
+    int torture_rc = run_torture_suite();
+    return (pass18 == TC_COUNT && torture_rc == 0) ? 0 : 1;
 }

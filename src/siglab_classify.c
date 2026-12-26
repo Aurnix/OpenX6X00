@@ -118,14 +118,16 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
         return;
     }
 
-    bool  aud   = r->audio_locked;
+    bool  aud   = ex->aud_linear;
     float obw   = r->obw99_hz;
     float rfobw = r->rf_obw99_hz;
     float sym   = r->sym_p;
+    float sym_c = ex->sym_pk;
     float flat  = aud ? ex->aud_flatness : r->flatness;
     float esig  = r->env_sigma;
     float flux  = aud ? r->spec_flux : ex->rf_env_flux;
     float shift = aud ? (r->fhist_shift_hz > 40.0f ? r->fhist_shift_hz : r->fsk_shift_hz) : 0.0f;
+    bool  comb_hit = (r->comb_on_cursor && r->comb_count >= 3);
 
     /* Pre-check known cyclic baud/PRF rates (env + df_i/dt + direct local-baseline probes!) */
     float s_1hz   = aud ? ex->snr_1hz : 0.0f;
@@ -173,7 +175,7 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
             s += 2.0f * ramp_up(r->crest_db, 10.0f, 18.0f);
             s -= 4.5f * ramp_up(ex->iq_bimodal, 0.45f, 0.75f);
         }
-        if (r->comb_count >= 3) s -= 7.0f;
+        if (comb_hit) s -= 7.0f;
         sc[SIGLAB_MOD_CARRIER] = s;
     }
 
@@ -209,7 +211,7 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
             s += 4.5f * ramp_up(ex->c10_est, 0.35f, 0.78f);
             s += 3.0f * ramp_up(r->z1_snr_db, 10.0f, 22.0f);
             s += 2.0f * ramp_dn(flux, 0.08f, 0.25f);
-            if (rfobw >= 900.0f && fabsf(sym) < 0.42f) s += 2.5f;
+            if (rfobw >= 900.0f && fabsf(sym_c) < 0.42f) s += 2.5f;
         }
         sc[SIGLAB_MOD_TIME] = s;
     }
@@ -218,19 +220,19 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
     {
         float s = 0.0f;
         s += 5.5f * ramp_up(rfobw, 1500.0f, 3800.0f);
-        s += 4.5f * ramp_dn(fabsf(sym), 0.15f, 0.40f);
+        s += 4.5f * ramp_dn(fabsf(sym_c), 0.15f, 0.40f);
         s += 4.0f * ramp_up(r->crest_db, 7.0f, 13.5f);
         s += 3.5f * ramp_up(r->am_pos_pct + r->am_neg_pct, 18.0f, 70.0f);
         if (aud) {
             s += 5.5f * ramp_up(ex->c10_est, 0.30f, 0.72f);
             if (obw >= 900.0f && ex->c10_est >= 0.35f) s += 3.0f; /* carrier + sidebands! */
             if (ex->c10_est < 0.25f) s -= 9.5f; /* True AM MUST have a linear carrier (vetoes NFM!) */
-            if (s_1hz >= 6.0f) s -= 8.0f;       /* WWV Time Signal */
+            s -= 8.0f * ramp_up(s_1hz, 4.5f, 7.5f); /* Smooth WWV 1 Hz veto (matches WWV trigger!) */
             if (r->ofdm_cp_snr > 4.2f && flat > 0.50f) s -= 5.0f;
         }
         if (r->chirp_r2 > 0.40f && fabsf(r->chirp_khz_s) > 25.0f) s -= 7.0f;
         if (rfobw < 1400.0f) s -= 7.0f;
-        if (r->comb_count >= 3) s -= 6.0f;
+        if (comb_hit) s -= 6.0f;
         sc[SIGLAB_MOD_AM] = s;
     }
 
@@ -238,7 +240,7 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
     {
         float s = -1.0f;
         s += 4.5f * ramp_up(rfobw, 4000.0f, 8000.0f);
-        s += 2.5f * ramp_dn(fabsf(sym), 0.22f, 0.45f);
+        s += 2.5f * ramp_dn(fabsf(sym_c), 0.22f, 0.45f);
         s += 4.0f * ramp_dn(esig, 0.15f, 0.32f);
         s += 4.0f * ramp_up(r->freq_sigma_hz, 700.0f, 2200.0f);
         s += 2.0f * ramp_dn(r->crest_db, 10.5f, 14.5f);
@@ -398,7 +400,7 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
             s += 2.0f * band_score(obw, 30.0f, 800.0f, 220.0f);
             if (ex->c10_est > 0.38f) s -= 10.0f; /* AM/WWV carrier is NOT suppressed-carrier BPSK! */
             if (r->fhist_modes >= 2) s -= 4.5f;
-            if (r->comb_count >= 3)  s -= 7.0f;
+            if (comb_hit)            s -= 7.0f;
         }
         sc[SIGLAB_MOD_BPSK] = s;
     }
@@ -442,7 +444,7 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
             s += 2.0f * ramp_dn(flux, 0.14f, 0.30f);
             s -= 4.5f * ramp_up(r->ofdm_cp_snr, 4.2f, 7.0f);
             if (ex->c10_est > 0.35f) s -= 10.0f; /* Serial PSK is suppressed-carrier! */
-            if (r->comb_count >= 3)  s -= 7.0f;
+            if (comb_hit)            s -= 7.0f;
         }
         sc[SIGLAB_MOD_SERIAL_PSK] = s;
     }
@@ -488,10 +490,10 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
         sc[SIGLAB_MOD_FMCW] = s;
     }
 
-    /* ---- 16. SMPS / HARMONIC RFI COMB ---- */
+    /* ---- 16. SMPS / HARMONIC RFI COMB (cursor must sit on a comb tooth!) ---- */
     {
         float s = -2.0f;
-        if (r->comb_count >= 3) {
+        if (comb_hit) {
             s += 10.0f * ramp_up((float)r->comb_count, 2.5f, 5.0f);
             s += 4.0f  * ramp_dn(rfobw, 400.0f, 1600.0f);
             s += 2.5f  * ramp_dn(esig, 0.22f, 0.42f);
@@ -606,8 +608,8 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
 
         case SIGLAB_MOD_AM:
             snprintf(r->mod_name, sizeof(r->mod_name), "AM (m+%.0f%% / m-%.0f%%)", r->am_pos_pct, r->am_neg_pct);
-            snprintf(r->mod_detail, sizeof(r->mod_detail), "OBW %.2f kHz | Sym %+.2f | Crest %.1f dB",
-                     rfobw * 1e-3f, clean_zero(sym, 0.005f), r->crest_db);
+            snprintf(r->mod_detail, sizeof(r->mod_detail), "OBW %.2f kHz | PkSym %+.2f | Crest %.1f dB",
+                     obw_k, clean_zero(sym_c, 0.005f), r->crest_db);
             break;
 
         case SIGLAB_MOD_NFM:
@@ -619,7 +621,8 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
         case SIGLAB_MOD_USB:
         case SIGLAB_MOD_LSB: {
             bool is_usb = (win == SIGLAB_MOD_USB);
-            bool wide   = (rfobw > 3400.0f || r->acpr_low_dbc > -20.0f || r->acpr_hi_dbc > -20.0f);
+            /* Only flag [WIDE!] on true >3.4 kHz OBW or bilateral splatter above the noise floor (SNR >= 26 dB) */
+            bool wide   = (rfobw > 3400.0f || (r->snr_db >= 26.0f && r->acpr_low_dbc > -16.0f && r->acpr_hi_dbc > -16.0f));
             snprintf(r->mod_name, sizeof(r->mod_name), "%s%s",
                      is_usb ? "USB VOICE" : "LSB VOICE", wide ? " [WIDE!]" : "");
             if (aud)
@@ -640,6 +643,8 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
                 snprintf(r->mod_name, sizeof(r->mod_name), "RTTY 45.45 Bd / 170");
             else if (s_100 >= 5.5f && fabsf(shift - 170.0f) <= 45.0f)
                 snprintf(r->mod_name, sizeof(r->mod_name), "SITOR-B / DSC 100 Bd");
+            else if (s_r50 >= 5.5f && s_r50 >= s_100)
+                snprintf(r->mod_name, sizeof(r->mod_name), "RTTY-50 / DWD (%.0f)", shift);
             else if (s_r75 >= 5.5f)
                 snprintf(r->mod_name, sizeof(r->mod_name), "RTTY-75 (75 Bd)");
             else if (shift > 0.0f)
@@ -658,13 +663,22 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
             break;
 
         case SIGLAB_MOD_MFSK: {
-            /* Pick the strongest matching M-FSK baud signature (no ordering collisions!) */
+            /* Pick the strongest matching M-FSK baud signature, preferring verified tone-grid spacing
+             * before falling back to OBW heuristics so Olivia / MFSK16 aren't shadowed by FT8/FT4! */
+            bool has_grid = (r->tone_spacing_r >= 0.32f && r->fine_tone_count >= 4);
+            bool grid_ft8 = has_grid && fabsf(r->tone_spacing_hz - 6.25f) <= 2.2f;
+            bool grid_ft4 = has_grid && fabsf(r->tone_spacing_hz - 20.83f) <= 3.5f;
+            bool grid_other = has_grid && !grid_ft8 && !grid_ft4 && r->tone_spacing_hz >= 5.0f;
+
             float m_wspr = (obw < 30.0f) ? fmaxf(s_wspr, (ex->wspr_fi_std >= 0.48f && obw < 25.0f) ? 9.0f : 0.0f) : 0.0f;
-            float m_ft8  = (obw >= 25.0f && obw < 75.0f) ? fmaxf(s_ft8, 5.2f) : (obw < 160.0f ? s_ft8 : 0.0f);
-            float m_ft4  = (obw >= 70.0f && obw < 160.0f) ? fmaxf(s_ft4, 5.1f) : (obw < 260.0f ? s_ft4 : 0.0f);
+            float m_ft8  = (obw < 160.0f) ? s_ft8 : 0.0f;
+            float m_ft4  = (obw < 260.0f) ? s_ft4 : 0.0f;
             float m_js8  = (obw < 260.0f) ? s_js8 : 0.0f;
             float m_jt65 = (obw < 320.0f) ? s_jt65 : 0.0f;
             float m_ale  = (obw >= 1000.0f) ? s_125 : 0.0f;
+            if (grid_ft8 && obw >= 25.0f && obw < 85.0f && m_ft8 < 6.0f)  m_ft8 = 6.0f;
+            if (grid_ft4 && obw >= 65.0f && obw < 160.0f && m_ft4 < 6.0f) m_ft4 = 6.0f;
+
             float best_m = 5.0f;
             int   pick   = 0;
             if (m_wspr > best_m) { best_m = m_wspr; pick = 1; }
@@ -673,12 +687,19 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
             if (m_js8  > best_m) { best_m = m_js8;  pick = 4; }
             if (m_jt65 > best_m) { best_m = m_jt65; pick = 5; }
             if (m_ale  > best_m) { best_m = m_ale;  pick = 6; }
+
             if (pick == 1)      snprintf(r->mod_name, sizeof(r->mod_name), "WSPR (4-FSK 1.46 Bd)");
             else if (pick == 2) snprintf(r->mod_name, sizeof(r->mod_name), "FT8 (8-GFSK 6.25 Bd)");
             else if (pick == 3) snprintf(r->mod_name, sizeof(r->mod_name), "FT4 (4-GFSK 20.8 Bd)");
             else if (pick == 4) snprintf(r->mod_name, sizeof(r->mod_name), "JS8Call (15.6 Bd)");
             else if (pick == 5) snprintf(r->mod_name, sizeof(r->mod_name), "JT65 (2.69 Bd)");
             else if (pick == 6) snprintf(r->mod_name, sizeof(r->mod_name), "2G-ALE (8-FSK 125 Bd)");
+            else if (grid_other)
+                snprintf(r->mod_name, sizeof(r->mod_name), "OLIVIA / MFSK (%.1f Hz)", r->tone_spacing_hz);
+            else if (obw >= 25.0f && obw < 75.0f)
+                snprintf(r->mod_name, sizeof(r->mod_name), "FT8 (8-GFSK 6.25 Bd)");
+            else if (obw >= 70.0f && obw < 160.0f)
+                snprintf(r->mod_name, sizeof(r->mod_name), "FT4 (4-GFSK 20.8 Bd)");
             else if (r->tone_spacing_r >= 0.28f && r->fine_tone_count >= 4)
                 snprintf(r->mod_name, sizeof(r->mod_name), "OLIVIA / MFSK (%.1f Hz)", r->tone_spacing_hz);
             else

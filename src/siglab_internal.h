@@ -33,6 +33,8 @@ typedef struct {
     float           snr_ft8;        /* direct bin probe @ 6.25 Hz (FT8) */
     float           snr_ft4;        /* direct bin probe @ 20.83 Hz (FT4) */
     float           wspr_fi_std;    /* ultra-smoothed 4 Hz BW inst-freq std (WSPR vs Unmod Carrier) */
+    float           sym_pk;         /* sideband symmetry around peak_off_hz (handles USB-offset AM/WWV) */
+    bool            aud_linear;     /* true iff audio_locked AND linear demod mode (SSB/CW) */
     bool            reset_hist;     /* true on freq/cursor jump -> reset EMA hysteresis */
 } siglab_extra_t;
 
@@ -121,6 +123,7 @@ typedef struct {
 
 void siglab_audio_init(void);
 void siglab_audio_reset(void);
+void siglab_audio_set_passband(int32_t lo_hz, int32_t hi_hz);
 void siglab_audio_push(unsigned int n, const float *samples);
 void siglab_audio_get_snap(siglab_aud_snap_t *out);
 

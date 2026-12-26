@@ -9,6 +9,7 @@
  */
 
 #include "siglab_internal.h"
+#include "radio_types.h"
 
 #include <math.h>
 #include <pthread.h>
@@ -42,19 +43,25 @@ static atomic_int  g_bw_mode   = SIGLAB_BW_AUTO;
 
 /* Atomic bridge from Spectrum -> IQ engine (auto LPF & peak-locked NCO) */
 static atomic_int  g_auto_roi_hz  = 3000;
-static atomic_int  g_auto_peak_hz = 0;
-static atomic_int  g_radio_mode   = 2;    /* radio_mode_usb default */
-static atomic_int  g_filter_from  = 100;
-static atomic_int  g_filter_to    = 2800;
+static atomic_int  g_auto_peak_hz      = 0;
+static atomic_int  g_radio_mode        = radio_mode_usb;
+static atomic_int  g_filter_from       = 100;
+static atomic_int  g_filter_to         = 2800;
+static atomic_int  g_span_hz           = 100000;
+static atomic_bool g_rf_hold_clear_req = false;
+static atomic_bool g_rf_roi_reset_req  = false;
 
 static pthread_mutex_t g_rep_lock = PTHREAD_MUTEX_INITIALIZER;
 static siglab_report_t g_rep;
 static float           g_rf_hold[SIGLAB_RF_BINS];
-static bool            g_rf_hold_init = false;
-static uint32_t        g_last_center  = 0;
-static int32_t         g_last_cursor  = 0;
-static uint32_t        g_seq          = 0;
-static int             g_peak_cycle   = 0;
+static bool            g_rf_hold_init  = false;
+static uint32_t        g_last_center   = 0;
+static uint32_t        g_anchor_center = 0;
+static int32_t         g_anchor_cursor = 0;
+static bool            g_last_tx       = false;
+static int             g_last_rmode    = -1;
+static uint32_t        g_seq           = 0;
+static int             g_peak_cycle    = 0;
 
 /* Wideband IQ snapshot + 48-packet rolling history */
 static pthread_mutex_t g_iq_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -136,8 +143,7 @@ static void reset_iq_history(void) {
     g_iq.hist_pos = 0;
     g_iq.hist_n   = 0;
     pthread_mutex_unlock(&g_iq_lock);
-    g_rf_roi_pos = 0;
-    g_rf_roi_n   = 0;
+    atomic_store_explicit(&g_rf_roi_reset_req, true, memory_order_release);
 }
 
 /* ==================== Lifecycle & GUI controls ==================== */
@@ -150,22 +156,25 @@ void siglab_open(void) {
     pthread_mutex_lock(&g_rep_lock);
     memset(&g_rep, 0, sizeof(g_rep));
     g_rep.cyc_max_hz = 275.0f;
-    g_rep.aud_max_hz = 3200.0f;
+    g_rep.aud_max_hz = SIGLAB_AUD_MAX_HZ;
     g_rep.fhist_span_hz = 400.0f;
     snprintf(g_rep.cyc_tag, sizeof(g_rep.cyc_tag), "--");
-    g_rf_hold_init = false;
-    g_last_center  = 0;
-    g_last_cursor  = 0;
-    g_seq          = 0;
-    g_peak_cycle   = 0;
+    g_rf_hold_init  = false;
+    g_last_center   = 0;
+    g_anchor_center = 0;
+    g_anchor_cursor = 0;
+    g_last_tx       = false;
+    g_last_rmode    = -1;
+    g_seq           = 0;
+    g_peak_cycle    = 0;
     pthread_mutex_unlock(&g_rep_lock);
 
     pthread_mutex_lock(&g_iq_lock);
     memset(&g_iq, 0, sizeof(g_iq));
     pthread_mutex_unlock(&g_iq_lock);
-    g_rf_roi_pos = 0;
-    g_rf_roi_n   = 0;
 
+    atomic_store_explicit(&g_rf_hold_clear_req, true, memory_order_release);
+    atomic_store_explicit(&g_rf_roi_reset_req,  true, memory_order_release);
     atomic_store_explicit(&g_cursor_hz, 0, memory_order_relaxed);
     atomic_store_explicit(&g_hold, false, memory_order_relaxed);
     atomic_store_explicit(&g_active, true, memory_order_release);
@@ -183,11 +192,44 @@ void siglab_set_radio_ctx(int radio_mode, int32_t filter_from_hz, int32_t filter
     atomic_store_explicit(&g_radio_mode,  radio_mode,     memory_order_relaxed);
     atomic_store_explicit(&g_filter_from, filter_from_hz, memory_order_relaxed);
     atomic_store_explicit(&g_filter_to,   filter_to_hz,   memory_order_relaxed);
+
+    /* Derive active audio passband [lo, hi] Hz for stopband-immune audio noise floor */
+    int32_t pb_lo = (int32_t)SIGLAB_AUD_MIN_HZ;
+    int32_t pb_hi = (int32_t)SIGLAB_AUD_MAX_HZ;
+    int32_t bw    = abs(filter_to_hz - filter_from_hz);
+    if (bw >= 120) {
+        if (radio_mode >= radio_mode_am) {
+            pb_lo = (int32_t)SIGLAB_AUD_MIN_HZ;
+            pb_hi = bw / 2;
+        } else if (radio_mode == radio_mode_lsb || radio_mode == radio_mode_lsb_dig || radio_mode == radio_mode_cwr) {
+            if (filter_to_hz <= 0 && filter_from_hz < filter_to_hz) {
+                pb_lo = -filter_to_hz;
+                pb_hi = -filter_from_hz;
+            } else if (filter_from_hz >= 0 && filter_to_hz > filter_from_hz) {
+                pb_lo = filter_from_hz;
+                pb_hi = filter_to_hz;
+            } else {
+                pb_lo = (int32_t)SIGLAB_AUD_MIN_HZ;
+                pb_hi = pb_lo + bw;
+            }
+        } else {
+            if (filter_from_hz >= 0 && filter_to_hz > filter_from_hz) {
+                pb_lo = filter_from_hz;
+                pb_hi = filter_to_hz;
+            } else {
+                pb_lo = (int32_t)SIGLAB_AUD_MIN_HZ;
+                pb_hi = pb_lo + bw;
+            }
+        }
+    }
+    siglab_audio_set_passband(pb_lo, pb_hi);
 }
 
 void siglab_set_cursor_hz(int32_t offset_hz) {
-    if (offset_hz < -46000) offset_hz = -46000;
-    if (offset_hz >  46000) offset_hz =  46000;
+    int32_t span = atomic_load_explicit(&g_span_hz, memory_order_relaxed);
+    int32_t lim  = (span >= 4000) ? (int32_t)((int64_t)span * 46 / 100) : 46000;
+    if (offset_hz < -lim) offset_hz = -lim;
+    if (offset_hz >  lim) offset_hz =  lim;
     int32_t prev = atomic_exchange_explicit(&g_cursor_hz, offset_hz, memory_order_relaxed);
     if (abs(offset_hz - prev) > 350) reset_iq_history();
 }
@@ -218,12 +260,23 @@ const char *siglab_bw_name(siglab_bw_t bw) {
 }
 
 int32_t siglab_snap_next_peak(void) {
+    int32_t cur = atomic_load_explicit(&g_cursor_hz, memory_order_relaxed);
     int32_t off = 0;
     pthread_mutex_lock(&g_rep_lock);
     if (g_rep.peak_n > 0) {
-        int idx = g_peak_cycle % g_rep.peak_n;
-        g_peak_cycle = (idx + 1) % g_rep.peak_n;
-        off = g_rep.peaks[idx].offset_hz;
+        int picked = g_peak_cycle % g_rep.peak_n;
+        /* Skip peaks within 700 Hz of current cursor so live SNR jitter never oscillates on 2 peaks */
+        if (g_rep.peak_n > 1) {
+            for (int k = 0; k < g_rep.peak_n; k++) {
+                int cand = (g_peak_cycle + k) % g_rep.peak_n;
+                if (abs(g_rep.peaks[cand].offset_hz - cur) > 700) {
+                    picked = cand;
+                    break;
+                }
+            }
+        }
+        g_peak_cycle = (picked + 1) % g_rep.peak_n;
+        off = g_rep.peaks[picked].offset_hz;
     }
     pthread_mutex_unlock(&g_rep_lock);
     siglab_set_cursor_hz(off);
@@ -231,9 +284,7 @@ int32_t siglab_snap_next_peak(void) {
 }
 
 void siglab_clear_peak_hold(void) {
-    pthread_mutex_lock(&g_rep_lock);
-    g_rf_hold_init = false;
-    pthread_mutex_unlock(&g_rep_lock);
+    atomic_store_explicit(&g_rf_hold_clear_req, true, memory_order_release);
 }
 
 void siglab_set_hold(bool hold) {
@@ -307,7 +358,10 @@ void siglab_push_iq(const float *iq_interleaved, uint16_t n_complex, uint32_t sp
         rf_biquad_step(&lpf, mr, mi, &br[i], &bi[i]);
     }
 
-    int skip = (n > 128) ? 24 : 8;
+    /* Scale startup skip to Butterworth LPF settling (~0.5*fs/fc) so narrow 600 Hz LPF doesn't dip env_trace */
+    int skip = (n > 128) ? (int)(0.5f * fs / cutoff_hz) : 8;
+    if (skip < 24 && n > 128) skip = 24;
+    if (skip > n / 4) skip = n / 4;
     int m = n - skip;
     if (m < 32) return;
 
@@ -508,35 +562,53 @@ void siglab_push_iq(const float *iq_interleaved, uint16_t n_complex, uint32_t sp
 
 /* ==================== Harmonic / SMPS RFI Comb Detector ==================== */
 
-static void detect_rfi_comb(const siglab_peak_t *peaks, int np, int *count_out, float *step_out) {
-    *count_out = 0;
-    *step_out  = 0.0f;
+static void detect_rfi_comb(const siglab_peak_t *peaks, int np, int32_t target_off_hz,
+                            int *count_out, float *step_out, int32_t *base_out, bool *on_cursor_out) {
+    *count_out     = 0;
+    *step_out      = 0.0f;
+    *base_out      = 0;
+    *on_cursor_out = false;
     if (np < 3) return;
 
-    int32_t offs[SIGLAB_MAX_PEAKS];
-    for (int i = 0; i < np; i++) offs[i] = peaks[i].offset_hz;
-    for (int i = 0; i < np; i++)
-        for (int j = i + 1; j < np; j++)
+    int m = np > 24 ? 24 : np;
+    int32_t offs[24];
+    for (int i = 0; i < m; i++) offs[i] = peaks[i].offset_hz;
+    for (int i = 0; i < m; i++)
+        for (int j = i + 1; j < m; j++)
             if (offs[j] < offs[i]) { int32_t t = offs[i]; offs[i] = offs[j]; offs[j] = t; }
 
-    int best_c = 0;
-    float best_step = 0.0f;
-    for (int i = 0; i < np; i++) {
-        for (int j = i + 1; j < np; j++) {
+    int     best_c    = 0;
+    float   best_step = 0.0f;
+    int32_t best_base = 0;
+    for (int i = 0; i < m; i++) {
+        for (int j = i + 1; j < m; j++) {
             float step = (float)(offs[j] - offs[i]);
             if (step < 1500.0f || step > 35000.0f) continue;
             int cnt = 2;
-            float tol = fmaxf(240.0f, step * 0.045f);
-            for (int k = 0; k < np; k++) {
+            float tol = clampf(step * 0.025f, 200.0f, 450.0f);
+            for (int k = 0; k < m; k++) {
                 if (k == i || k == j) continue;
                 float ratio = (float)(offs[k] - offs[i]) / step;
                 float near  = roundf(ratio);
+                if (near == 0.0f || fabsf(near) > 8.0f) continue;
                 if (fabsf((float)(offs[k] - offs[i]) - near * step) <= tol) cnt++;
             }
-            if (cnt > best_c) { best_c = cnt; best_step = step; }
+            if (cnt > best_c) {
+                best_c    = cnt;
+                best_step = step;
+                best_base = offs[i];
+            }
         }
     }
-    if (best_c >= 3) { *count_out = best_c; *step_out = best_step; }
+    if (best_c >= 3) {
+        *count_out = best_c;
+        *step_out  = best_step;
+        *base_out  = best_base;
+        float tol   = clampf(best_step * 0.025f, 200.0f, 450.0f);
+        float near  = roundf((float)(target_off_hz - best_base) / best_step);
+        if (fabsf((float)(target_off_hz - best_base) - near * best_step) <= tol)
+            *on_cursor_out = true;
+    }
 }
 
 /* ==================== Engine A2: RF Spectrum Purity + Report Assembly ==================== */
@@ -548,19 +620,43 @@ void siglab_push_spectrum(const float *lin_psd, const float *db_psd, uint16_t n_
     if (!lin_psd || !db_psd || n_bins < 64 || span_hz < 1000)
         return;
 
+    atomic_store_explicit(&g_span_hz, (int)span_hz, memory_order_relaxed);
+
     int     n      = (int)n_bins;
     float   bin_hz = (float)span_hz / (float)n;
     int32_t cur_hz = atomic_load_explicit(&g_cursor_hz, memory_order_relaxed);
-    bool    jumped = (g_last_center != 0 && abs((int32_t)center_hz - (int32_t)g_last_center) > 400) ||
-                     (abs(cur_hz - g_last_cursor) > 400);
-    if (jumped) {
+    int     rmode  = atomic_load_explicit(&g_radio_mode,  memory_order_relaxed);
+    int32_t f_lo   = atomic_load_explicit(&g_filter_from, memory_order_relaxed);
+    int32_t f_hi   = atomic_load_explicit(&g_filter_to,   memory_order_relaxed);
+    int32_t f_bw   = abs(f_hi - f_lo);
+
+    if (atomic_exchange_explicit(&g_rf_hold_clear_req, false, memory_order_acq_rel))
         g_rf_hold_init = false;
+    /* Any VFO step shifts bin indices relative to center_hz -> clear peak-hold to prevent ghost smear */
+    if (g_last_center != 0 && center_hz != g_last_center)
+        g_rf_hold_init = false;
+
+    /* Anchored jump detection catches BOTH sudden jumps AND smooth 100/250 Hz tuning sweeps! */
+    if (g_anchor_center == 0) {
+        g_anchor_center = center_hz;
+        g_anchor_cursor = cur_hz;
+    }
+    bool vfo_jumped   = (abs((int32_t)center_hz - (int32_t)g_anchor_center) > 400);
+    bool cur_jumped   = (abs(cur_hz - g_anchor_cursor) > 400);
+    bool tx_changed   = (g_last_center != 0 && tx != g_last_tx);
+    bool mode_changed = (g_last_rmode >= 0 && rmode != g_last_rmode);
+    bool jumped       = vfo_jumped || cur_jumped || tx_changed || mode_changed;
+    if (jumped) {
+        g_anchor_center = center_hz;
+        g_anchor_cursor = cur_hz;
+        g_rf_hold_init  = false;
         reset_iq_history();
-        if (g_last_center != 0 && abs((int32_t)center_hz - (int32_t)g_last_center) > 400)
+        if (vfo_jumped || tx_changed || mode_changed)
             siglab_audio_reset();
     }
     g_last_center = center_hz;
-    g_last_cursor = cur_hz;
+    g_last_tx     = tx;
+    g_last_rmode  = rmode;
 
     /* 1. Robust noise floor (25th percentile) */
     float sorted[2048];
@@ -584,9 +680,9 @@ void siglab_push_spectrum(const float *lin_psd, const float *db_psd, uint16_t n_
     }
     g_rf_hold_init = true;
 
-    /* 3. Span-wide peak scanner */
-    siglab_peak_t peaks[SIGLAB_MAX_PEAKS];
-    int np = 0;
+    /* 3. Span-wide peak scanner (collect up to 64 peaks across full span BEFORE sorting top 8!) */
+    siglab_peak_t all_peaks[64];
+    int n_all = 0;
     int min_sep = (int)fmaxf(4.0f, 1200.0f / bin_hz);
     int margin  = n / 25;
     for (int b = margin; b < n - margin; b++) {
@@ -595,36 +691,38 @@ void siglab_push_spectrum(const float *lin_psd, const float *db_psd, uint16_t n_
         if (db_psd[b] >= db_psd[b - 1] && db_psd[b] >= db_psd[b + 1] &&
             db_psd[b] >= db_psd[b - 2] && db_psd[b] >= db_psd[b + 2]) {
             int32_t off = (int32_t)lrintf(((float)b - (float)n * 0.5f) * bin_hz);
-            if (np > 0 && abs(off - peaks[np - 1].offset_hz) < (int32_t)(min_sep * bin_hz)) {
-                if (db_psd[b] > peaks[np - 1].power_db) {
-                    peaks[np - 1].offset_hz = off;
-                    peaks[np - 1].snr_db    = snr;
-                    peaks[np - 1].power_db  = db_psd[b];
+            if (n_all > 0 && abs(off - all_peaks[n_all - 1].offset_hz) < (int32_t)(min_sep * bin_hz)) {
+                if (db_psd[b] > all_peaks[n_all - 1].power_db) {
+                    all_peaks[n_all - 1].offset_hz = off;
+                    all_peaks[n_all - 1].snr_db    = snr;
+                    all_peaks[n_all - 1].power_db  = db_psd[b];
                 }
-            } else if (np < SIGLAB_MAX_PEAKS) {
-                peaks[np].offset_hz = off;
-                peaks[np].snr_db    = snr;
-                peaks[np].power_db  = db_psd[b];
-                np++;
+            } else if (n_all < 64) {
+                all_peaks[n_all].offset_hz = off;
+                all_peaks[n_all].snr_db    = snr;
+                all_peaks[n_all].power_db  = db_psd[b];
+                n_all++;
             }
         }
     }
-    for (int i = 0; i < np; i++)
-        for (int j = i + 1; j < np; j++)
-            if (peaks[j].snr_db > peaks[i].snr_db) {
-                siglab_peak_t t = peaks[i]; peaks[i] = peaks[j]; peaks[j] = t;
+    for (int i = 0; i < n_all; i++)
+        for (int j = i + 1; j < n_all; j++)
+            if (all_peaks[j].snr_db > all_peaks[i].snr_db) {
+                siglab_peak_t t = all_peaks[i]; all_peaks[i] = all_peaks[j]; all_peaks[j] = t;
             }
 
-    int comb_count = 0; float comb_step = 0.0f;
-    detect_rfi_comb(peaks, np, &comb_count, &comb_step);
+    siglab_peak_t peaks[SIGLAB_MAX_PEAKS];
+    int np = n_all > SIGLAB_MAX_PEAKS ? SIGLAB_MAX_PEAKS : n_all;
+    if (np > 0) memcpy(peaks, all_peaks, (size_t)np * sizeof(siglab_peak_t));
 
-    /* 4. ROI around cursor */
+    /* 4. ROI around cursor (tighter Auto search window resists adjacent-station hijack!) */
     int cbin = n / 2 + (int)lrintf((float)cur_hz / bin_hz);
     if (cbin < 4) cbin = 4;
     if (cbin > n - 5) cbin = n - 5;
 
     float user_bw = bw_mode_hz(siglab_get_bw());
-    int search_half = (int)fmaxf(3.0f, ((user_bw > 0.0f ? user_bw * 0.5f : 3500.0f)) / bin_hz);
+    float auto_search_hz = (abs(cur_hz) <= 450) ? 2100.0f : 1800.0f;
+    int search_half = (int)fmaxf(3.0f, ((user_bw > 0.0f ? user_bw * 0.5f : auto_search_hz)) / bin_hz);
     int s0 = cbin - search_half; if (s0 < 2) s0 = 2;
     int s1 = cbin + search_half; if (s1 > n - 3) s1 = n - 3;
 
@@ -635,6 +733,12 @@ void siglab_push_spectrum(const float *lin_psd, const float *db_psd, uint16_t n_
     float   snr_db   = p_db - noise_db;
     int32_t peak_off = (int32_t)lrintf(((float)pbin - (float)n * 0.5f) * bin_hz);
 
+    int     comb_count = 0;
+    float   comb_step  = 0.0f;
+    int32_t comb_base  = 0;
+    bool    comb_on_cur = false;
+    detect_rfi_comb(all_peaks, n_all, peak_off, &comb_count, &comb_step, &comb_base, &comb_on_cur);
+
     int roi_l, roi_r;
     if (user_bw > 0.0f) {
         int half = (int)fmaxf(2.0f, (0.5f * user_bw) / bin_hz);
@@ -643,10 +747,36 @@ void siglab_push_spectrum(const float *lin_psd, const float *db_psd, uint16_t n_
     } else {
         float thr = noise_db + fmaxf(3.0f, fminf(6.0f, snr_db * 0.25f));
         int max_expand = (int)(16000.0f / bin_hz);
+        /* Bridge narrow intra-signal valleys (<= 550 Hz, e.g. AM carrier-to-sideband or RTTY mark/space)
+         * without ever jumping across >= 1 kHz inter-station gaps */
+        int bridge = (int)fmaxf(1.0f, 550.0f / bin_hz);
+        if (bridge > 6) bridge = 6;
         roi_l = pbin;
-        while (roi_l > 2 && (pbin - roi_l) < max_expand && db_psd[roi_l - 1] > thr) roi_l--;
+        while (roi_l > 2 && (pbin - roi_l) < max_expand) {
+            if (db_psd[roi_l - 1] > thr) {
+                roi_l--;
+            } else {
+                int jump = 0;
+                for (int d = 2; d <= bridge && roi_l - d >= 2 && (pbin - (roi_l - d)) < max_expand; d++) {
+                    if (db_psd[roi_l - d] > thr) { jump = d; break; }
+                }
+                if (jump) roi_l -= jump;
+                else break;
+            }
+        }
         roi_r = pbin;
-        while (roi_r < n - 3 && (roi_r - pbin) < max_expand && db_psd[roi_r + 1] > thr) roi_r++;
+        while (roi_r < n - 3 && (roi_r - pbin) < max_expand) {
+            if (db_psd[roi_r + 1] > thr) {
+                roi_r++;
+            } else {
+                int jump = 0;
+                for (int d = 2; d <= bridge && roi_r + d <= n - 3 && ((roi_r + d) - pbin) < max_expand; d++) {
+                    if (db_psd[roi_r + d] > thr) { jump = d; break; }
+                }
+                if (jump) roi_r += jump;
+                else break;
+            }
+        }
         int pad = (int)fmaxf(2.0f, 350.0f / bin_hz);
         roi_l -= pad; roi_r += pad;
     }
@@ -674,7 +804,11 @@ void siglab_push_spectrum(const float *lin_psd, const float *db_psd, uint16_t n_
         if (ex > 0.0f) tot_ex += ex;
     }
 
-    /* Multi-frame RF ROI amplitude flux (for off-VFO voice vs digital!) */
+    /* Multi-frame RF ROI amplitude flux (radio thread exclusively owns g_rf_roi_*) */
+    if (atomic_exchange_explicit(&g_rf_roi_reset_req, false, memory_order_acq_rel)) {
+        g_rf_roi_pos = 0;
+        g_rf_roi_n   = 0;
+    }
     g_rf_roi_amp[g_rf_roi_pos] = sqrtf(fmaxf(tot_ex, 1e-18f));
     g_rf_roi_pos = (g_rf_roi_pos + 1) % RF_FLUX_LEN;
     if (g_rf_roi_n < RF_FLUX_LEN) g_rf_roi_n++;
@@ -704,6 +838,8 @@ void siglab_push_spectrum(const float *lin_psd, const float *db_psd, uint16_t n_
         }
         rf_obw99 = (float)(obw_r - obw_l + 1) * bin_hz;
     }
+    int32_t obw_lo_hz = (int32_t)lrintf(((float)obw_l - (float)n * 0.5f) * bin_hz);
+    int32_t obw_hi_hz = (int32_t)lrintf(((float)(obw_r + 1) - (float)n * 0.5f) * bin_hz);
 
     int l6 = pbin, r6 = pbin, l26 = pbin, r26 = pbin;
     for (int b = roi_l; b <= pbin; b++) { if (db_psd[b] >= p_db - 6.0f)  { l6  = b; break; } }
@@ -741,11 +877,20 @@ void siglab_push_spectrum(const float *lin_psd, const float *db_psd, uint16_t n_
     float acpr_lo = clampf(10.0f * log10f(p_lo / fmaxf(tot_raw, 1e-18f)), -65.0f, 10.0f);
     float acpr_hi = clampf(10.0f * log10f(p_hi / fmaxf(tot_raw, 1e-18f)), -65.0f, 10.0f);
 
+    /* Dual symmetry: sym_p (VFO-anchored for USB vs LSB) + sym_pk (peak-anchored for off-zero-beat AM/WWV!) */
     int sym_c = (abs(cur_hz) <= 450) ? cbin : pbin;
     float p_l = 0.0f, p_u = 0.0f;
     for (int b = roi_l; b < sym_c; b++) { float e = lin_psd[b] - noise_lin; if (e > 0.0f) p_l += e; }
     for (int b = sym_c + 1; b <= roi_r; b++) { float e = lin_psd[b] - noise_lin; if (e > 0.0f) p_u += e; }
     float sym_p = (p_l + p_u > 1e-18f) ? clampf((p_l - p_u) / (p_l + p_u), -1.0f, 1.0f) : 0.0f;
+
+    float sym_pk = sym_p;
+    if (sym_c != pbin) {
+        float pl2 = 0.0f, pu2 = 0.0f;
+        for (int b = roi_l; b < pbin; b++) { float e = lin_psd[b] - noise_lin; if (e > 0.0f) pl2 += e; }
+        for (int b = pbin + 1; b <= roi_r; b++) { float e = lin_psd[b] - noise_lin; if (e > 0.0f) pu2 += e; }
+        sym_pk = (pl2 + pu2 > 1e-18f) ? clampf((pl2 - pu2) / (pl2 + pu2), -1.0f, 1.0f) : 0.0f;
+    }
 
     /* 6. Pull Audio & IQ snapshots and assemble report */
     siglab_aud_snap_t as;
@@ -753,56 +898,63 @@ void siglab_push_spectrum(const float *lin_psd, const float *db_psd, uint16_t n_
 
     siglab_report_t rep;
     memset(&rep, 0, sizeof(rep));
-    rep.seq         = ++g_seq;
-    rep.valid       = true;
-    rep.tx          = tx;
-    rep.center_hz   = center_hz;
-    rep.span_hz     = span_hz;
-    rep.cursor_hz   = cur_hz;
-    rep.peak_off_hz = peak_off;
-    rep.noise_db    = noise_db;
-    rep.peak_db     = p_db;
-    rep.snr_db      = snr_db;
-    rep.roi_bw_hz   = roi_bw;
-    rep.rf_obw99_hz = rf_obw99;
-    rep.obw99_hz    = rf_obw99;
-    rep.bw6_hz      = rf_bw6;
-    rep.bw26_hz     = rf_bw26;
-    rep.acpr_low_dbc= acpr_lo;
-    rep.acpr_hi_dbc = acpr_hi;
-    rep.sym_p       = sym_p;
-    rep.flatness    = rf_flat;
-    rep.crest_db    = rf_crest;
-    rep.comb_count  = comb_count;
-    rep.comb_step_hz= comb_step;
-    rep.peak_n      = np;
+    rep.seq            = ++g_seq;
+    rep.valid          = true;
+    rep.tx             = tx;
+    rep.center_hz      = center_hz;
+    rep.span_hz        = span_hz;
+    rep.cursor_hz      = cur_hz;
+    rep.peak_off_hz    = peak_off;
+    rep.obw_lo_hz      = obw_lo_hz;
+    rep.obw_hi_hz      = obw_hi_hz;
+    rep.noise_db       = noise_db;
+    rep.peak_db        = p_db;
+    rep.snr_db         = snr_db;
+    rep.roi_bw_hz      = roi_bw;
+    rep.rf_obw99_hz    = rf_obw99;
+    rep.obw99_hz       = rf_obw99;
+    rep.bw6_hz         = rf_bw6;
+    rep.bw26_hz        = rf_bw26;
+    rep.acpr_low_dbc   = acpr_lo;
+    rep.acpr_hi_dbc    = acpr_hi;
+    rep.sym_p          = sym_p;
+    rep.flatness       = rf_flat;
+    rep.crest_db       = rf_crest;
+    rep.comb_count     = comb_count;
+    rep.comb_step_hz   = comb_step;
+    rep.comb_base_hz   = comb_base;
+    rep.comb_on_cursor = comb_on_cur;
+    rep.peak_n         = np;
     memcpy(rep.peaks, peaks, (size_t)np * sizeof(siglab_peak_t));
     memcpy(rep.rf_db, disp_rf, sizeof(disp_rf));
     memcpy(rep.rf_hold_db, g_rf_hold, sizeof(g_rf_hold));
-    rep.cyc_max_hz  = 275.0f;
-    rep.aud_max_hz  = 3200.0f;
-    rep.fhist_span_hz = 400.0f;
+    rep.cyc_max_hz     = 275.0f;
+    rep.aud_max_hz     = SIGLAB_AUD_MAX_HZ;
+    rep.fhist_span_hz  = 400.0f;
     snprintf(rep.cyc_tag, sizeof(rep.cyc_tag), "--");
 
-    /* Radio mode & filter sanity check */
-    int     rmode = atomic_load_explicit(&g_radio_mode,  memory_order_relaxed);
-    int32_t f_lo  = atomic_load_explicit(&g_filter_from, memory_order_relaxed);
-    int32_t f_hi  = atomic_load_explicit(&g_filter_to,   memory_order_relaxed);
-    int32_t f_bw  = abs(f_hi - f_lo);
-    rep.radio_mode   = rmode;
-    rep.filter_bw_hz = f_bw;
+    /* Radio mode & sideband-aware filter sanity check */
+    rep.radio_mode     = rmode;
+    rep.filter_from_hz = f_lo;
+    rep.filter_to_hz   = f_hi;
+    rep.filter_bw_hz   = f_bw;
 
-    bool cursor_near_vfo = (abs(cur_hz) <= 1800);
-    rep.audio_valid  = as.valid;
-    rep.audio_locked = cursor_near_vfo && as.valid;
+    bool cursor_in_passband = (abs(cur_hz) <= 450) ||
+                              (f_hi > f_lo && cur_hz >= f_lo - 350 && cur_hz <= f_hi + 350);
+    bool linear_mode        = (rmode <= radio_mode_cwr);
+    rep.audio_valid         = as.valid;
+    rep.audio_locked        = cursor_in_passband && as.valid;
 
     if (rep.audio_locked) {
-        if (f_bw > 0 && f_bw < 1800 && rf_obw99 > (float)f_bw + 450.0f) {
+        if (!linear_mode) {
+            const char *mn = (rmode == radio_mode_am)  ? "AM"  :
+                             (rmode == radio_mode_nfm) ? "FM"  :
+                             (rmode == radio_mode_sam) ? "SAM" : "WFM";
+            rep.filter_warn = true;
+            snprintf(rep.filter_note, sizeof(rep.filter_note), "%s demod (RF AMC)", mn);
+        } else if (f_bw > 0 && f_bw < 1800 && rf_obw99 > (float)f_bw + 450.0f) {
             rep.filter_warn = true;
             snprintf(rep.filter_note, sizeof(rep.filter_note), "Filter %dHz clips!", f_bw);
-        } else if (rmode == 6 || rmode == 7) { /* AM / NFM */
-            rep.filter_warn = true;
-            snprintf(rep.filter_note, sizeof(rep.filter_note), "%s mode (USB best)", rmode == 6 ? "AM" : "FM");
         } else {
             snprintf(rep.filter_note, sizeof(rep.filter_note), "AUDIO LOCKED");
         }
@@ -813,6 +965,8 @@ void siglab_push_spectrum(const float *lin_psd, const float *db_psd, uint16_t n_
     siglab_extra_t ex;
     memset(&ex, 0, sizeof(ex));
     ex.rf_env_flux = rf_env_flux;
+    ex.sym_pk      = sym_pk;
+    ex.aud_linear  = rep.audio_locked && linear_mode;
     ex.reset_hist  = jumped;
 
     pthread_mutex_lock(&g_iq_lock);
@@ -836,11 +990,12 @@ void siglab_push_spectrum(const float *lin_psd, const float *db_psd, uint16_t n_
 
     if (rep.audio_locked) {
         rep.aud_obw99_hz    = as.obw99_hz;
-        /* Use high-res 2.69 Hz/bin audio OBW whenever signal fits inside filter! */
-        if (as.obw99_hz > 5.0f && rf_obw99 < 3200.0f) {
+        /* Use high-res 2.69 Hz/bin audio OBW & flatness only in linear demod when signal fits inside filter! */
+        if (linear_mode && as.obw99_hz > 5.0f && rf_obw99 < 3200.0f) {
             rep.obw99_hz = as.obw99_hz;
             rep.bw6_hz   = as.bw6_hz;
             rep.bw26_hz  = as.bw26_hz;
+            rep.flatness = as.flatness;
         }
         rep.spec_flux       = as.spec_flux;
         rep.cyc_rate_hz     = as.cyc_rate_hz;
@@ -888,9 +1043,12 @@ void siglab_push_spectrum(const float *lin_psd, const float *db_psd, uint16_t n_
         memcpy(rep.fcyc_db, as.fcyc_db, sizeof(rep.fcyc_db));
         memcpy(rep.aud_db,  as.aud_db,  sizeof(rep.aud_db));
 
-        /* Use crisp carrier-derotated continuous audio baseband for View 2 when signal fits in passband! */
-        if (as.bb_valid && rf_obw99 < 3600.0f) {
-            rep.const_from_aud = true;
+        /* Use crisp carrier-derotated continuous audio baseband for View 2 in linear demod when in passband! */
+        if (linear_mode && as.bb_valid && rf_obw99 < 3600.0f) {
+            rep.const_from_aud   = true;
+            rep.bb_env_sigma     = as.bb_env_sigma;
+            rep.bb_env_kurt      = as.kurt_env;
+            rep.bb_freq_sigma_hz = as.bb_freq_sigma_hz;
             memcpy(rep.iq_re, as.iq_re, sizeof(rep.iq_re));
             memcpy(rep.iq_im, as.iq_im, sizeof(rep.iq_im));
             memcpy(rep.env_trace, as.env_trace, sizeof(rep.env_trace));
