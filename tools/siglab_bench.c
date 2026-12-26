@@ -471,6 +471,7 @@ typedef struct {
     bool     crowded_left;
     bool     two_tone_imd;
     bool     slow_vfo_step;
+    bool     mw_10k_raster;
 } extra_cfg_t;
 
 static void run_extra_case(const extra_cfg_t *cfg, float snr_db, siglab_report_t *out) {
@@ -555,6 +556,16 @@ static void run_extra_case(const extra_cfg_t *cfg, float snr_db, siglab_report_t
                 double pr = 2.0 * M_PI * 28000.0 * t;
                 r += 2.2f * (float)cos(pr);
                 m += 2.2f * (float)sin(pr);
+            }
+            if (cfg->mw_10k_raster) {
+                /* 6 distant AM stations on exact 10 kHz US MW raster (-30..-10, +10..+30 kHz, 24-30 dB weaker) */
+                const double ch[6] = {-30000.0, -20000.0, -10000.0, 10000.0, 20000.0, 30000.0};
+                for (int k = 0; k < 6; k++) {
+                    double p = 2.0 * M_PI * ch[k] * t;
+                    float amp = 0.04f + 0.015f * (float)(k & 1);
+                    r += amp * (float)cos(p);
+                    m += amp * (float)sin(p);
+                }
             }
             r += grand() * noise_rf;
             m += grand() * noise_rf;
@@ -717,6 +728,17 @@ static int run_torture_suite(void) {
         bool ok = (rep.mod == SIGLAB_MOD_CW);
         printf("%-24s | %-25s | %-3s | center=%u key=%.2f\n",
                "Slow 100Hz VFO Sweep", rep.mod_name, ok ? "OK" : "MIS", rep.center_hz, rep.cw_key_score);
+        pass += ok; total++;
+    }
+    /* 11. Strong local MW AM (+50 dB, +50 Hz LO offset) amidst 10 kHz broadcast raster! */
+    {
+        extra_cfg_t c = {.tc = TC_AM, .rmode = 6, .f_lo = -3000, .f_hi = 3000,
+                         .rf_shift_hz = 50.0f, .am_demod_aud = true, .mw_10k_raster = true};
+        run_extra_case(&c, 48.0f, &rep);
+        bool ok = (rep.mod == SIGLAB_MOD_AM && fabsf(rep.sym_p) < 0.25f && !rep.comb_on_cursor);
+        printf("%-24s | %-25s | %-3s | conf=%d%% sym=%+.2f obw=%.0f comb=%dx(cur=%d)\n",
+               "MW AM +50dB +10k Raster", rep.mod_name, ok ? "OK" : "MIS",
+               rep.confidence, rep.sym_p, rep.rf_obw99_hz, rep.comb_count, rep.comb_on_cursor);
         pass += ok; total++;
     }
 

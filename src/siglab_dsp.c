@@ -562,7 +562,13 @@ void siglab_push_iq(const float *iq_interleaved, uint16_t n_complex, uint32_t sp
 
 /* ==================== Harmonic / SMPS RFI Comb Detector ==================== */
 
-static void detect_rfi_comb(const siglab_peak_t *peaks, int np, int32_t target_off_hz,
+typedef struct {
+    siglab_peak_t pk;
+    float         prom_db;  /* height above both ±5-bin shoulders (high for discrete spurs, low on AM sidebands) */
+} cand_peak_t;
+
+static void detect_rfi_comb(const cand_peak_t *peaks, int np, int32_t target_off_hz,
+                            float target_db, float target_prom,
                             int *count_out, float *step_out, int32_t *base_out, bool *on_cursor_out) {
     *count_out     = 0;
     *step_out      = 0.0f;
@@ -570,33 +576,46 @@ static void detect_rfi_comb(const siglab_peak_t *peaks, int np, int32_t target_o
     *on_cursor_out = false;
     if (np < 3) return;
 
-    int m = np > 24 ? 24 : np;
-    int32_t offs[24];
-    for (int i = 0; i < m; i++) offs[i] = peaks[i].offset_hz;
+    /* Filter to sharp discrete peaks only (rejects broad ripples inside AM/SSB modulation sidebands!) */
+    cand_peak_t sharp[24];
+    int m = 0;
+    for (int i = 0; i < np && m < 24; i++) {
+        if (peaks[i].prom_db >= 5.5f) sharp[m++] = peaks[i];
+    }
+    if (m < 3) return;
+
     for (int i = 0; i < m; i++)
         for (int j = i + 1; j < m; j++)
-            if (offs[j] < offs[i]) { int32_t t = offs[i]; offs[i] = offs[j]; offs[j] = t; }
+            if (sharp[j].pk.offset_hz < sharp[i].pk.offset_hz) {
+                cand_peak_t t = sharp[i]; sharp[i] = sharp[j]; sharp[j] = t;
+            }
 
     int     best_c    = 0;
     float   best_step = 0.0f;
     int32_t best_base = 0;
+    float   best_db   = -200.0f;
     for (int i = 0; i < m; i++) {
         for (int j = i + 1; j < m; j++) {
-            float step = (float)(offs[j] - offs[i]);
+            float step = (float)(sharp[j].pk.offset_hz - sharp[i].pk.offset_hz);
             if (step < 1500.0f || step > 35000.0f) continue;
-            int cnt = 2;
-            float tol = clampf(step * 0.025f, 200.0f, 450.0f);
+            /* Real SMPS comb teeth have comparable amplitudes (rejects +52 dB local AM vs +12 dB neighbors!) */
+            if (fabsf(sharp[j].pk.power_db - sharp[i].pk.power_db) > 18.0f) continue;
+            float ref_db = 0.5f * (sharp[i].pk.power_db + sharp[j].pk.power_db);
+            int   cnt    = 2;
+            float tol    = clampf(step * 0.025f, 200.0f, 450.0f);
             for (int k = 0; k < m; k++) {
                 if (k == i || k == j) continue;
-                float ratio = (float)(offs[k] - offs[i]) / step;
+                if (fabsf(sharp[k].pk.power_db - ref_db) > 18.0f) continue;
+                float ratio = (float)(sharp[k].pk.offset_hz - sharp[i].pk.offset_hz) / step;
                 float near  = roundf(ratio);
                 if (near == 0.0f || fabsf(near) > 8.0f) continue;
-                if (fabsf((float)(offs[k] - offs[i]) - near * step) <= tol) cnt++;
+                if (fabsf((float)(sharp[k].pk.offset_hz - sharp[i].pk.offset_hz) - near * step) <= tol) cnt++;
             }
             if (cnt > best_c) {
                 best_c    = cnt;
                 best_step = step;
-                best_base = offs[i];
+                best_base = sharp[i].pk.offset_hz;
+                best_db   = ref_db;
             }
         }
     }
@@ -604,10 +623,13 @@ static void detect_rfi_comb(const siglab_peak_t *peaks, int np, int32_t target_o
         *count_out = best_c;
         *step_out  = best_step;
         *base_out  = best_base;
-        float tol   = clampf(best_step * 0.025f, 200.0f, 450.0f);
-        float near  = roundf((float)(target_off_hz - best_base) / best_step);
-        if (fabsf((float)(target_off_hz - best_base) - near * best_step) <= tol)
+        float tol  = clampf(best_step * 0.025f, 200.0f, 450.0f);
+        float near = roundf((float)(target_off_hz - best_base) / best_step);
+        if (target_prom >= 5.5f &&
+            fabsf(target_db - best_db) <= 18.0f &&
+            fabsf((float)(target_off_hz - best_base) - near * best_step) <= tol) {
             *on_cursor_out = true;
+        }
     }
 }
 
@@ -680,40 +702,45 @@ void siglab_push_spectrum(const float *lin_psd, const float *db_psd, uint16_t n_
     }
     g_rf_hold_init = true;
 
-    /* 3. Span-wide peak scanner (collect up to 64 peaks across full span BEFORE sorting top 8!) */
-    siglab_peak_t all_peaks[64];
+    /* 3. Span-wide peak scanner (collect up to 64 peaks + local ±5-bin prominence BEFORE sorting top 8!) */
+    cand_peak_t all_peaks[64];
     int n_all = 0;
     int min_sep = (int)fmaxf(4.0f, 1200.0f / bin_hz);
     int margin  = n / 25;
+    if (margin < 6) margin = 6;
     for (int b = margin; b < n - margin; b++) {
         float snr = db_psd[b] - noise_db;
         if (snr < 8.5f) continue;
         if (db_psd[b] >= db_psd[b - 1] && db_psd[b] >= db_psd[b + 1] &&
             db_psd[b] >= db_psd[b - 2] && db_psd[b] >= db_psd[b + 2]) {
             int32_t off = (int32_t)lrintf(((float)b - (float)n * 0.5f) * bin_hz);
-            if (n_all > 0 && abs(off - all_peaks[n_all - 1].offset_hz) < (int32_t)(min_sep * bin_hz)) {
-                if (db_psd[b] > all_peaks[n_all - 1].power_db) {
-                    all_peaks[n_all - 1].offset_hz = off;
-                    all_peaks[n_all - 1].snr_db    = snr;
-                    all_peaks[n_all - 1].power_db  = db_psd[b];
+            float   sh_hi = fmaxf(db_psd[b - 5], db_psd[b + 5]);
+            float   prom  = db_psd[b] - sh_hi;
+            if (n_all > 0 && abs(off - all_peaks[n_all - 1].pk.offset_hz) < (int32_t)(min_sep * bin_hz)) {
+                if (db_psd[b] > all_peaks[n_all - 1].pk.power_db) {
+                    all_peaks[n_all - 1].pk.offset_hz = off;
+                    all_peaks[n_all - 1].pk.snr_db    = snr;
+                    all_peaks[n_all - 1].pk.power_db  = db_psd[b];
+                    all_peaks[n_all - 1].prom_db      = prom;
                 }
             } else if (n_all < 64) {
-                all_peaks[n_all].offset_hz = off;
-                all_peaks[n_all].snr_db    = snr;
-                all_peaks[n_all].power_db  = db_psd[b];
+                all_peaks[n_all].pk.offset_hz = off;
+                all_peaks[n_all].pk.snr_db    = snr;
+                all_peaks[n_all].pk.power_db  = db_psd[b];
+                all_peaks[n_all].prom_db      = prom;
                 n_all++;
             }
         }
     }
     for (int i = 0; i < n_all; i++)
         for (int j = i + 1; j < n_all; j++)
-            if (all_peaks[j].snr_db > all_peaks[i].snr_db) {
-                siglab_peak_t t = all_peaks[i]; all_peaks[i] = all_peaks[j]; all_peaks[j] = t;
+            if (all_peaks[j].pk.snr_db > all_peaks[i].pk.snr_db) {
+                cand_peak_t t = all_peaks[i]; all_peaks[i] = all_peaks[j]; all_peaks[j] = t;
             }
 
     siglab_peak_t peaks[SIGLAB_MAX_PEAKS];
     int np = n_all > SIGLAB_MAX_PEAKS ? SIGLAB_MAX_PEAKS : n_all;
-    if (np > 0) memcpy(peaks, all_peaks, (size_t)np * sizeof(siglab_peak_t));
+    for (int i = 0; i < np; i++) peaks[i] = all_peaks[i].pk;
 
     /* 4. ROI around cursor (tighter Auto search window resists adjacent-station hijack!) */
     int cbin = n / 2 + (int)lrintf((float)cur_hz / bin_hz);
@@ -732,12 +759,15 @@ void siglab_push_spectrum(const float *lin_psd, const float *db_psd, uint16_t n_
     }
     float   snr_db   = p_db - noise_db;
     int32_t peak_off = (int32_t)lrintf(((float)pbin - (float)n * 0.5f) * bin_hz);
+    float   target_prom = (pbin >= 5 && pbin < n - 5)
+                          ? (p_db - fmaxf(db_psd[pbin - 5], db_psd[pbin + 5])) : 0.0f;
 
-    int     comb_count = 0;
-    float   comb_step  = 0.0f;
-    int32_t comb_base  = 0;
+    int     comb_count  = 0;
+    float   comb_step   = 0.0f;
+    int32_t comb_base   = 0;
     bool    comb_on_cur = false;
-    detect_rfi_comb(all_peaks, n_all, peak_off, &comb_count, &comb_step, &comb_base, &comb_on_cur);
+    detect_rfi_comb(all_peaks, n_all, peak_off, p_db, target_prom,
+                    &comb_count, &comb_step, &comb_base, &comb_on_cur);
 
     int roi_l, roi_r;
     if (user_bw > 0.0f) {
@@ -745,7 +775,9 @@ void siglab_push_spectrum(const float *lin_psd, const float *db_psd, uint16_t n_
         roi_l = cbin - half;
         roi_r = cbin + half;
     } else {
-        float thr = noise_db + fmaxf(3.0f, fminf(6.0f, snr_db * 0.25f));
+        /* Cap Auto-ROI floor at p_db - 35 dB so +50 dB local AM blowtorches don't expand into
+         * -46 dB phase-noise skirts, IBOC sidebands, or adjacent 10 kHz MW channels! */
+        float thr = fmaxf(noise_db + fmaxf(3.0f, fminf(6.0f, snr_db * 0.25f)), p_db - 35.0f);
         int max_expand = (int)(16000.0f / bin_hz);
         /* Bridge narrow intra-signal valleys (<= 550 Hz, e.g. AM carrier-to-sideband or RTTY mark/space)
          * without ever jumping across >= 1 kHz inter-station gaps */
@@ -877,19 +909,25 @@ void siglab_push_spectrum(const float *lin_psd, const float *db_psd, uint16_t n_
     float acpr_lo = clampf(10.0f * log10f(p_lo / fmaxf(tot_raw, 1e-18f)), -65.0f, 10.0f);
     float acpr_hi = clampf(10.0f * log10f(p_hi / fmaxf(tot_raw, 1e-18f)), -65.0f, 10.0f);
 
-    /* Dual symmetry: sym_p (VFO-anchored for USB vs LSB) + sym_pk (peak-anchored for off-zero-beat AM/WWV!) */
-    int sym_c = (abs(cur_hz) <= 450) ? cbin : pbin;
-    float p_l = 0.0f, p_u = 0.0f;
-    for (int b = roi_l; b < sym_c; b++) { float e = lin_psd[b] - noise_lin; if (e > 0.0f) p_l += e; }
-    for (int b = sym_c + 1; b <= roi_r; b++) { float e = lin_psd[b] - noise_lin; if (e > 0.0f) p_u += e; }
-    float sym_p = (p_l + p_u > 1e-18f) ? clampf((p_l - p_u) / (p_l + p_u), -1.0f, 1.0f) : 0.0f;
+    /* Dual symmetry:
+     *  - sym_pk: sidebands around pbin EXCLUDING the ±2-bin carrier mainlobe (immune to sub-bin LO offset!)
+     *  - sym_p:  for centered carrier modes (AM/NFM/SAM/WFM) or when a sharp carrier sits right at VFO
+     *            (|pbin - cbin| <= 2), use sym_pk so a 40 Hz crystal offset never dumps the +50 dB carrier
+     *            into USB/LSB; for suppressed-carrier SSB, anchor on VFO (cbin)! */
+    float pl2 = 0.0f, pu2 = 0.0f;
+    for (int b = roi_l; b < pbin - 2; b++) { float e = lin_psd[b] - noise_lin; if (e > 0.0f) pl2 += e; }
+    for (int b = pbin + 3; b <= roi_r; b++) { float e = lin_psd[b] - noise_lin; if (e > 0.0f) pu2 += e; }
+    float sym_pk = (pl2 + pu2 > 1e-18f) ? clampf((pl2 - pu2) / (pl2 + pu2), -1.0f, 1.0f) : 0.0f;
 
-    float sym_pk = sym_p;
-    if (sym_c != pbin) {
-        float pl2 = 0.0f, pu2 = 0.0f;
-        for (int b = roi_l; b < pbin; b++) { float e = lin_psd[b] - noise_lin; if (e > 0.0f) pl2 += e; }
-        for (int b = pbin + 1; b <= roi_r; b++) { float e = lin_psd[b] - noise_lin; if (e > 0.0f) pu2 += e; }
-        sym_pk = (pl2 + pu2 > 1e-18f) ? clampf((pl2 - pu2) / (pl2 + pu2), -1.0f, 1.0f) : 0.0f;
+    float sym_p;
+    bool  centered_carrier = (rmode >= radio_mode_am) || (abs(cur_hz) <= 450 && abs(pbin - cbin) <= 2 && target_prom >= 6.0f);
+    if (centered_carrier || abs(cur_hz) > 450) {
+        sym_p = sym_pk;
+    } else {
+        float p_l = 0.0f, p_u = 0.0f;
+        for (int b = roi_l; b < cbin; b++) { float e = lin_psd[b] - noise_lin; if (e > 0.0f) p_l += e; }
+        for (int b = cbin + 1; b <= roi_r; b++) { float e = lin_psd[b] - noise_lin; if (e > 0.0f) p_u += e; }
+        sym_p = (p_l + p_u > 1e-18f) ? clampf((p_l - p_u) / (p_l + p_u), -1.0f, 1.0f) : 0.0f;
     }
 
     /* 6. Pull Audio & IQ snapshots and assemble report */

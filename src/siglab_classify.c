@@ -232,7 +232,8 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
         }
         if (r->chirp_r2 > 0.40f && fabsf(r->chirp_khz_s) > 25.0f) s -= 7.0f;
         if (rfobw < 1400.0f) s -= 7.0f;
-        if (comb_hit) s -= 6.0f;
+        /* Only veto AM for a comb when the target itself is narrow (not a wide modulated AM broadcast!) */
+        if (comb_hit && rfobw < 3500.0f) s -= 6.0f;
         sc[SIGLAB_MOD_AM] = s;
     }
 
@@ -490,7 +491,7 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
         sc[SIGLAB_MOD_FMCW] = s;
     }
 
-    /* ---- 16. SMPS / HARMONIC RFI COMB (cursor must sit on a comb tooth!) ---- */
+    /* ---- 16. SMPS / HARMONIC RFI COMB (cursor must sit on a narrow discrete comb tooth!) ---- */
     {
         float s = -2.0f;
         if (comb_hit) {
@@ -498,6 +499,9 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
             s += 4.0f  * ramp_dn(rfobw, 400.0f, 1600.0f);
             s += 2.5f  * ramp_dn(esig, 0.22f, 0.42f);
             if (r->comb_count >= 4) s += 4.0f;
+            /* Wide modulated AM broadcast stations (e.g. 10 kHz MW raster!) are NOT narrow SMPS spurs */
+            s -= 8.5f * ramp_up(rfobw, 3500.0f, 6500.0f);
+            if ((r->am_pos_pct + r->am_neg_pct) >= 55.0f && rfobw >= 3200.0f) s -= 10.0f;
         }
         sc[SIGLAB_MOD_RFI_COMB] = s;
     }
