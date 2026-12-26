@@ -9,18 +9,24 @@
 #include "siglab_internal.h"
 
 #include <math.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 static float        g_score_ema[SIGLAB_MOD_COUNT];
-static bool         g_score_init = false;
-static siglab_mod_t g_last_win   = SIGLAB_MOD_NOISE;
+static bool         g_score_init   = false;
+static siglab_mod_t g_last_win     = SIGLAB_MOD_NOISE;
+static atomic_bool  g_cls_reset_req = ATOMIC_VAR_INIT(false);
 
-void siglab_classify_reset(void) {
+static void classify_reset_internal(void) {
     memset(g_score_ema, 0, sizeof(g_score_ema));
     g_score_init = false;
     g_last_win   = SIGLAB_MOD_NOISE;
+}
+
+void siglab_classify_reset(void) {
+    atomic_store_explicit(&g_cls_reset_req, true, memory_order_release);
 }
 
 const char *siglab_mod_short_name(siglab_mod_t m) {
@@ -96,7 +102,8 @@ static float clean_zero(float v, float eps) {
 }
 
 void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
-    if (ex->reset_hist) siglab_classify_reset();
+    if (atomic_exchange_explicit(&g_cls_reset_req, false, memory_order_acq_rel) || ex->reset_hist)
+        classify_reset_internal();
 
     /* Noise gate: on a 1024-pt FFT, AWGN max-over-25th-pct sits around 5.5..7.5 dB.
      * Exception: wideband impulsive arcing RFI spreads flat in FFT while blasting time-domain kurtosis! */
@@ -105,7 +112,7 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
                          (match_cyc_peak(ex, 120.0f, 1.5f, NULL) >= 10.0f ||
                           match_cyc_peak(ex, 60.0f, 1.0f, NULL) >= 10.0f));
     if (r->snr_db < 7.8f && !imp_override) {
-        siglab_classify_reset();
+        classify_reset_internal();
         r->mod = SIGLAB_MOD_NOISE;
         r->confidence = 95;
         r->hyp_n = 1;
@@ -277,7 +284,8 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
             base += 3.5f * ramp_up(flux, 0.15f, 0.32f);
             base += 3.0f * ramp_up(r->pitch_corr, 0.22f, 0.50f);
             base += 1.5f * ramp_dn(flat, 0.45f, 0.72f);
-            /* Vetoes against digital modes & impulsive RFI */
+            /* Vetoes against constant-envelope digital modes & impulsive RFI (human speech is NEVER constant-env!) */
+            base -= 7.0f * ramp_dn(r->c42_est, -0.80f, -0.45f);
             base -= 5.0f * ramp_up(r->ofdm_cp_snr, 3.8f, 6.5f);
             base -= 5.0f * ramp_up(r->hcyc_snr_db, 8.5f, 14.0f);
             base -= 5.0f * ramp_up(r->z2_snr_db, 11.0f, 18.0f);
@@ -346,6 +354,7 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
             s += 5.0f * band_score(shift, 700.0f, 900.0f, 110.0f);
             s += 3.0f * band_score(obw, 700.0f, 2400.0f, 350.0f);
             s += 2.5f * ramp_dn(r->c42_est, -0.50f, -0.05f);
+            if (r->fhist_modes >= 3) s -= 6.0f; /* Multi-tone (>=3 discrete states) is M-FSK, not 2-level WEFAX! */
             if (s_2hz < 5.0f || (!comb_2hz && shift < 550.0f)) s -= 7.0f;
         }
         sc[SIGLAB_MOD_WEFAX] = s;
@@ -420,6 +429,9 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
             s += 4.0f * ramp_up(psk_cyc, 5.5f, 12.0f);
             s += 2.0f * band_score(obw, 30.0f, 800.0f, 220.0f);
             if (ex->c10_est > 0.38f) s -= 10.0f; /* AM/WWV carrier is NOT suppressed-carrier BPSK! */
+            if (obw >= 1400.0f && r->hcyc_snr_db >= 9.0f &&
+                (fabsf(r->hcyc_rate_hz - 2400.0f) <= 45.0f || fabsf(r->hcyc_rate_hz - 1800.0f) <= 40.0f))
+                s -= 8.0f; /* Wide 1800/2400 Bd serial-PSK (HFDL/STANAG/MIL-110A) is NOT narrowband BPSK! */
             if (r->fhist_modes >= 2) s -= 4.5f;
             if (comb_hit)            s -= 7.0f;
         }
@@ -585,6 +597,11 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
     siglab_mod_t win = (siglab_mod_t)order[0];
     g_last_win = win;
     r->mod = win;
+
+    /* For carrier-bearing winners (even tuned off-zero-beat in USB), unify displayed sym_p with carrier-anchored sym_pk
+     * so Banner (PkSym), Purity symmetry gauge, and Right Telemetry table (SYM P) always agree! */
+    if (win == SIGLAB_MOD_AM || win == SIGLAB_MOD_NFM || win == SIGLAB_MOD_TIME)
+        r->sym_p = ex->sym_pk;
 
     float max_e = eff[order[0]];
     float sum_e = 0.0f;

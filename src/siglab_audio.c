@@ -60,11 +60,20 @@ typedef struct {
 } cpx_biquad_t;
 
 static pthread_mutex_t   g_aud_lock      = PTHREAD_MUTEX_INITIALIZER;
-static bool              g_inited        = false;
+static atomic_bool       g_inited        = ATOMIC_VAR_INIT(false);
 static atomic_bool       g_aud_reset_req = ATOMIC_VAR_INIT(false);
 static atomic_int        g_aud_pb_lo     = ATOMIC_VAR_INIT(120);
 static atomic_int        g_aud_pb_hi     = ATOMIC_VAR_INIT(3200);
 static siglab_aud_snap_t g_snap;
+
+/* Audio-thread-private shadow scalars (zero cross-thread races with siglab_audio_reset) */
+static float g_priv_obw      = 0.0f;
+static float g_priv_flux     = 0.0f;
+static bool  g_priv_valid    = false;
+static float g_priv_cyc_rate = 0.0f;
+static float g_priv_cyc_snr  = 0.0f;
+static bool  g_priv_cyc_ff   = false;
+static bool  g_z_last_dec    = false;
 
 /* Windows & Hilbert coefficients */
 static float g_hilb_coeff[HILB_TAPS];
@@ -170,9 +179,29 @@ static float clampf(float v, float lo, float hi) {
     return v < lo ? lo : (v > hi ? hi : v);
 }
 
-static int cmp_float_asc(const void *a, const void *b) {
-    float fa = *(const float *)a, fb = *(const float *)b;
-    return (fa > fb) - (fa < fb);
+/* O(N) in-place Hoare quickselect (zero qsort callback overhead on Cortex-A7; bit-exact order statistic) */
+static float select_kth_f32(float *a, int n, int k) {
+    if (n <= 0) return 0.0f;
+    if (k < 0) k = 0;
+    if (k >= n) k = n - 1;
+    int lo = 0, hi = n - 1;
+    while (lo < hi) {
+        int mid = lo + ((hi - lo) >> 1);
+        float pivot = a[mid];
+        int i = lo, j = hi;
+        while (i <= j) {
+            while (a[i] < pivot) i++;
+            while (a[j] > pivot) j--;
+            if (i <= j) {
+                float t = a[i]; a[i] = a[j]; a[j] = t;
+                i++; j--;
+            }
+        }
+        if (k <= j) hi = j;
+        else if (k >= i) lo = i;
+        else break;
+    }
+    return a[k];
 }
 
 static float bessel_i0(float x) {
@@ -248,7 +277,7 @@ static void tag_cyclic_rate(float hz, float snr, float h_hz, float h_snr, char *
 }
 
 void siglab_audio_init(void) {
-    if (g_inited) return;
+    if (atomic_load_explicit(&g_inited, memory_order_acquire)) return;
 
     float i0b = bessel_i0(6.0f);
     for (int i = 0; i < HILB_TAPS; i++) {
@@ -286,12 +315,20 @@ void siglab_audio_init(void) {
     g_l1024_plan = fft_create_plan(BB_NFFT,  g_l1024_in, g_l1024_out, LIQUID_FFT_FORWARD, 0);
 #endif
     biquad_set_lpf(&g_bb_lpf, g_bb_lpf_hz, AUD_FS);
-    g_inited = true;
+    atomic_store_explicit(&g_inited, true, memory_order_release);
 }
 
 static void audio_reset_internal(void) {
     memset(g_hilb_buf, 0, sizeof(g_hilb_buf));
     g_hilb_pos = 0;
+
+    g_priv_obw      = 0.0f;
+    g_priv_flux     = 0.0f;
+    g_priv_valid    = false;
+    g_priv_cyc_rate = 0.0f;
+    g_priv_cyc_snr  = 0.0f;
+    g_priv_cyc_ff   = false;
+    g_z_last_dec    = false;
 
     memset(g_aud_ring, 0, sizeof(g_aud_ring));
     g_aud_pos = g_aud_filled = g_aud_hop = 0;
@@ -385,8 +422,7 @@ static int extract_cyc_peaks(const float *psd_ema, float bin_hz, int b_lo, int b
     int n_sort = 0;
     for (int k = b_lo; k <= b_hi && n_sort < 1024; k++)
         sorted[n_sort++] = psd_ema[k];
-    qsort(sorted, (size_t)n_sort, sizeof(float), cmp_float_asc);
-    float med = fmaxf(sorted[n_sort / 2], 1e-18f);
+    float med = fmaxf(select_kth_f32(sorted, n_sort, n_sort / 2), 1e-18f);
 
     if (disp_db) {
         for (int i = 0; i < SIGLAB_CYC_BINS; i++) {
@@ -446,9 +482,8 @@ static void analyze_cw_keying(int n_samp, float *key_score_out, float *duty_out,
         env[i] = a;
         sorted[i] = a;
     }
-    qsort(sorted, (size_t)n_samp, sizeof(float), cmp_float_asc);
-    float e10 = sorted[(n_samp * 10) / 100];
-    float e90 = sorted[(n_samp * 90) / 100];
+    float e10 = select_kth_f32(sorted, n_samp, (n_samp * 10) / 100);
+    float e90 = select_kth_f32(sorted, n_samp, (n_samp * 90) / 100);
     if (e90 < 1e-5f) { *key_score_out = 0.0f; *duty_out = 0.0f; *wpm_out = 0.0f; return; }
 
     float contrast = (e90 - e10) / (e90 + 1e-9f);
@@ -488,8 +523,7 @@ static void analyze_cw_keying(int n_samp, float *key_score_out, float *duty_out,
 
     float wpm = 0.0f;
     if (n_pulses >= 3) {
-        qsort(pulses_ms, (size_t)n_pulses, sizeof(float), cmp_float_asc);
-        float dit_ms = pulses_ms[n_pulses / 4];
+        float dit_ms = select_kth_f32(pulses_ms, n_pulses, n_pulses / 4);
         if (dit_ms >= 20.0f && dit_ms <= 220.0f)
             wpm = clampf(1200.0f / dit_ms, 5.5f, 60.0f);
     }
@@ -518,8 +552,7 @@ static float probe_cyc_bin(const float *psd, float hz, float bin_hz) {
         if (j >= 2 && j < CYC_NFFT / 2 - 1) nb[nn++] = psd[j];
     }
     if (nn < 3) return 0.0f;
-    qsort(nb, (size_t)nn, sizeof(float), cmp_float_asc);
-    float loc_med = fmaxf(nb[nn / 2], 1e-18f);
+    float loc_med = fmaxf(select_kth_f32(nb, nn, nn / 2), 1e-18f);
     return clampf(10.0f * log10f(v / loc_med + 1e-9f), 0.0f, 40.0f);
 }
 
@@ -546,26 +579,27 @@ static void run_low_cyclic(void) {
     int ne = extract_cyc_peaks(g_cyc_psd_ema,  CYC_BIN_HZ, b_lo, b_hi, false, epk, SIGLAB_CYC_TOP, disp_env);
     int nf = extract_cyc_peaks(g_fcyc_psd_ema, CYC_BIN_HZ, b_lo, b_hi, true,  fpk, SIGLAB_CYC_TOP, disp_fi);
 
-    /* WWV / CHU 1.00 Hz tick comb probe: 5-tooth comb (1/2/3/4/5 Hz = k=3,6,9,12,15)
-     * beats random single-bin noise spikes at low SNR while strictly rejecting non-comb AM! */
+    /* WWV / CHU 1.00 Hz tick comb probe: 8-tooth comb (1..8 Hz) catches both narrow 5-15 ms WWV
+     * ticks at low SNR (10 dB) and wide 300 ms CHU bursts while strictly rejecting non-comb AM! */
     float p_1hz = 0.0f;
     {
         float sum_r = 0.0f;
-        int   hits  = 0;
-        for (int m = 1; m <= 5; m++) {
-            int k = 3 * m;
+        int   hits5 = 0, hits8 = 0;
+        for (int m = 1; m <= 8; m++) {
+            int k = (int)lrintf((float)m / CYC_BIN_HZ);
             float pk_v = g_cyc_psd_ema[k];
             float vl   = g_cyc_psd_ema[k - 1];
             float vr   = g_cyc_psd_ema[k + 1];
             float val  = 0.5f * (vl + vr) + 1e-18f;
             float r_db = 10.0f * log10f(pk_v / val + 1e-9f);
             if (pk_v > vl && pk_v > vr && r_db >= 2.0f) {
-                hits++;
+                if (m <= 5) hits5++;
+                hits8++;
                 sum_r += r_db;
             }
         }
-        if (hits >= 3) {
-            p_1hz = clampf(sum_r * 0.45f, 0.0f, 35.0f);
+        if (hits5 >= 3 || hits8 >= 4) {
+            p_1hz = clampf(sum_r * 0.38f, 0.0f, 35.0f);
         }
     }
     /* Local-baseline probes for WSPR, WEFAX, JT65, FT8, FT4 so harmonics never crowd them out! */
@@ -608,11 +642,12 @@ static void run_low_cyclic(void) {
     int fn = 1400;
     int fbase = (g_cyc_pos - fn) & (CYC_NFFT - 1);
     for (int i = 0; i < fn; i++) fs_buf[i] = g_cyc_fslow_ring[(fbase + i) & (CYC_NFFT - 1)];
-    qsort(fs_buf, (size_t)fn, sizeof(float), cmp_float_asc);
-    /* Trimmed IQR-based std (10th..90th pct) -> 100% immune to any NCO startup glitch! */
-    float f_med = fs_buf[fn / 2];
-    float fsv = 0.0f;
+    /* Trimmed IQR-based std (10th..90th pct) via quickselect -> 100% immune to any NCO startup glitch! */
     int f_lo = fn / 10, f_hi = (fn * 9) / 10;
+    (void)select_kth_f32(fs_buf, fn, f_lo);
+    (void)select_kth_f32(fs_buf + f_lo, fn - f_lo, f_hi - f_lo);
+    float f_med = select_kth_f32(fs_buf + f_lo, f_hi - f_lo, (f_hi - f_lo) / 2);
+    float fsv = 0.0f;
     for (int i = f_lo; i < f_hi; i++) { float d = fs_buf[i] - f_med; fsv += d * d; }
     float wspr_fi_std = sqrtf(fmaxf(fsv / (float)(f_hi - f_lo), 0.0f));
 
@@ -625,6 +660,10 @@ static void run_low_cyclic(void) {
     if (nf > 0 && fpk[0].snr_db > win_snr + 1.0f) {
         win_hz = fpk[0].hz; win_snr = fpk[0].snr_db; win_ff = true;
     }
+
+    g_priv_cyc_rate = win_hz;
+    g_priv_cyc_snr  = win_snr;
+    g_priv_cyc_ff   = win_ff;
 
     pthread_mutex_lock(&g_aud_lock);
     g_snap.cyc_rate_hz   = win_hz;
@@ -771,9 +810,8 @@ static void run_audio_fft(void) {
         db_arr[k] = d;
         if (k >= nb0 && k <= nb1) sorted[k - nb0] = d;
     }
-    qsort(sorted, (size_t)n_pb, sizeof(float), cmp_float_asc);
     /* 18th percentile inside active passband (+7.0 dB excess threshold ~= +6.0 dB above p35) */
-    float noise_db  = sorted[(n_pb * 18) / 100];
+    float noise_db  = select_kth_f32(sorted, n_pb, (n_pb * 18) / 100);
     float noise_lin = powf(10.0f, noise_db * 0.1f);
     float ex_thr    = noise_lin * 5.0f;
 
@@ -890,10 +928,10 @@ static void run_audio_fft(void) {
         float df = (float)(k_hi - k_lo) * AUD_BIN_HZ;
         if (df >= 70.0f && df <= 1200.0f) fsk_shift = df;
         /* True steady Two-Tone IMD3 test has low spectral flux & no FSK switching (vetoes RTTY/Packet/WEFAX!) */
-        float flux_est = g_snap.valid ? (g_snap.spec_flux * 0.72f + flux_now * 0.28f) : flux_now;
+        float flux_est = g_priv_valid ? (g_priv_flux * 0.72f + flux_now * 0.28f) : flux_now;
         bool  clean_2tone = (flux_est < 0.10f) &&
                             (nw == 2 || (wpk[1].db - wpk[2].db) >= 12.0f) &&
-                            !(g_snap.cyc_snr_db >= 14.0f && g_snap.cyc_rate_hz >= 25.0f && g_snap.cyc_from_freq);
+                            !(g_priv_cyc_snr >= 14.0f && g_priv_cyc_rate >= 25.0f && g_priv_cyc_ff);
         if (clean_2tone && df >= 140.0f && df <= 1600.0f &&
             (wpk[0].db - noise_db) >= 20.0f && (wpk[0].db - wpk[1].db) <= 5.0f) {
             int k3l = 2 * k_lo - k_hi;
@@ -988,6 +1026,10 @@ static void run_audio_fft(void) {
         disp_aud[i] = clampf(mx - noise_db, -6.0f, 66.0f);
     }
 
+    g_priv_flux  = g_priv_valid ? (g_priv_flux * 0.78f + flux_now * 0.22f) : flux_now;
+    g_priv_obw   = obw99;
+    g_priv_valid = true;
+
     pthread_mutex_lock(&g_aud_lock);
     g_snap.valid           = true;
     g_snap.obw99_hz        = obw99;
@@ -996,7 +1038,7 @@ static void run_audio_fft(void) {
     g_snap.centroid_hz     = centroid;
     g_snap.flatness        = flat;
     g_snap.crest_db        = crest;
-    g_snap.spec_flux       = g_snap.spec_flux * 0.78f + flux_now * 0.22f;
+    g_snap.spec_flux       = g_priv_flux;
     g_snap.fsk_shift_hz    = fsk_shift;
     g_snap.tone_count      = nw;
     g_snap.fine_tone_count = fine_tones;
@@ -1017,8 +1059,11 @@ static void run_audio_fft(void) {
 /* LPF-stopband-immune carrier-line detector on EMA-averaged complex power spectrum!
  * Returns:
  *   coh_out    = sqrt(pk3_power / total_power)  (0..1: ~0.95 pure tone, ~0.5-0.85 PSK carrier line, <0.25 spread)
- *   snr_db_out = 10*log10(pk_power / avg_inband_nonpeak_power) (immune to stopband zeros!) */
-static void c1024_ema_stats(float *psd_ema, bool init, float *snr_db_out, float *coh_out, float *pk_k_out) {
+ *   snr_db_out = 10*log10(pk_power / avg_inband_nonpeak_power) (immune to stopband zeros!)
+ * When mask_sym_clock is true (z^2 / z^4), also masks symmetric discrete baud-clock sideband pairs
+ * (pk + d, pk - d) so a clean BPSK/QPSK signal's own +-R clock lines never collapse n_eff! */
+static void c1024_ema_stats(float *psd_ema, bool init, bool mask_sym_clock,
+                            float *snr_db_out, float *coh_out, float *pk_k_out) {
 #ifdef HAVE_FFTW3F
     fftwf_execute(g_c1024_plan);
     float a = init ? 0.22f : 1.0f;
@@ -1050,11 +1095,43 @@ static void c1024_ema_stats(float *psd_ema, bool init, float *snr_db_out, float 
     float pk3  = p_m1 + pkv + p_p1;
     float coh  = clampf(sqrtf(pk3 / tot), 0.0f, 1.0f);
 
-    /* Measure background strictly outside pk ± 2 bins (consistent domain for rem & rem2!) */
+    /* Measure background strictly outside pk ± 2 bins (and optional symmetric ±R clock sidebands) */
+    uint8_t masked[BB_NFFT];
+    memset(masked, 0, sizeof(masked));
+    for (int o = -2; o <= 2; o++)
+        masked[(pk + o) & (BB_NFFT - 1)] = 1;
+
+    if (mask_sym_clock) {
+        for (int pass = 0; pass < 2; pass++) {
+            int   best_d    = -1;
+            float best_pair = 0.0f;
+            for (int d = 4; d < BB_NFFT / 2 - 2; d++) {
+                int kp = (pk + d) & (BB_NFFT - 1);
+                int km = (pk - d) & (BB_NFFT - 1);
+                if (masked[kp] || masked[km]) continue;
+                float vp = psd_ema[kp], vm = psd_ema[km];
+                if (vp >= psd_ema[(kp - 1) & (BB_NFFT - 1)] && vp >= psd_ema[(kp + 1) & (BB_NFFT - 1)] &&
+                    vm >= psd_ema[(km - 1) & (BB_NFFT - 1)] && vm >= psd_ema[(km + 1) & (BB_NFFT - 1)]) {
+                    float lo = vp < vm ? vp : vm;
+                    float hi = vp > vm ? vp : vm;
+                    if (hi <= 4.0f * lo && lo > best_pair) {
+                        best_pair = lo;
+                        best_d    = d;
+                    }
+                }
+            }
+            if (best_d >= 4) {
+                for (int o = -2; o <= 2; o++) {
+                    masked[(pk + best_d + o) & (BB_NFFT - 1)] = 1;
+                    masked[(pk - best_d + o) & (BB_NFFT - 1)] = 1;
+                }
+            }
+        }
+    }
+
     float rem = 1e-18f, rem2 = 1e-36f;
     for (int k = 0; k < BB_NFFT; k++) {
-        int dk = (k - pk) & (BB_NFFT - 1);
-        if (dk <= 2 || dk >= BB_NFFT - 2) continue;
+        if (masked[k]) continue;
         float v = psd_ema[k];
         rem  += v;
         rem2 += v * v;
@@ -1105,15 +1182,17 @@ static void run_bb_forensics(void) {
     float env_sig  = sqrtf(fmaxf(0.0f, amp2_sum / (float)BB_NFFT - mean_a * mean_a)) / fmaxf(mean_a, 1e-5f);
     float kurt_env = m4_sum / (float)BB_NFFT;
 
-    float obw_cur;
-    pthread_mutex_lock(&g_aud_lock);
-    obw_cur = g_snap.obw99_hz;
-    pthread_mutex_unlock(&g_aud_lock);
+    float obw_cur = g_priv_obw;
 
     /* z^1 / z^2 / z^4 carrier recovery on 4x-decimated baseband (2756.25 Hz -> 2.69 Hz/bin, 371 ms!)
-     * Gate on obw_cur < 650 Hz so wideband PSK z^4 products never alias at 2756 Hz! */
+     * Hysteresis on OBW + EMA reset on grid switch prevents blending 2.69 vs 10.77 Hz/bin spectra! */
     float zr[BB_NFFT], zi[BB_NFFT];
-    bool  use_zdec = (g_zdec_filled >= BB_NFFT && obw_cur < 650.0f);
+    bool  obw_narrow = g_z_last_dec ? (obw_cur < 750.0f) : (obw_cur < 600.0f);
+    bool  use_zdec   = (g_zdec_filled >= BB_NFFT && obw_narrow);
+    if (use_zdec != g_z_last_dec) {
+        g_z_ema_init = false;
+        g_z_last_dec = use_zdec;
+    }
     float z_fs     = use_zdec ? (AUD_FS * 0.25f) : AUD_FS;
     if (use_zdec) {
         float zp = 0.0f;
@@ -1140,9 +1219,9 @@ static void run_bb_forensics(void) {
 #endif
     }
     float z1_snr = 0.0f, c10 = 0.0f, k1 = 0.0f;
-    c1024_ema_stats(g_z1_psd_ema, g_z_ema_init, &z1_snr, &c10, &k1);
+    c1024_ema_stats(g_z1_psd_ema, g_z_ema_init, false, &z1_snr, &c10, &k1);
 
-    /* z^2 FFT (BPSK carrier line & |C20|) */
+    /* z^2 FFT (BPSK carrier line & |C20|; masks symmetric ±R baud-clock sidebands!) */
     for (int i = 0; i < BB_NFFT; i++) {
         float w = g_win1024[i];
         float r = zr[i], m = zi[i];
@@ -1155,9 +1234,9 @@ static void run_bb_forensics(void) {
 #endif
     }
     float z2_snr = 0.0f, c20 = 0.0f, k2 = 0.0f;
-    c1024_ema_stats(g_z2_psd_ema, g_z_ema_init, &z2_snr, &c20, &k2);
+    c1024_ema_stats(g_z2_psd_ema, g_z_ema_init, true, &z2_snr, &c20, &k2);
 
-    /* z^4 FFT (soft-limited -> crisp QPSK line & |C40|) */
+    /* z^4 FFT (soft-limited -> crisp QPSK line & |C40|; masks symmetric ±R clock sidebands!) */
     for (int i = 0; i < BB_NFFT; i++) {
         float w = g_win1024[i];
         float mag = sqrtf(zr[i] * zr[i] + zi[i] * zi[i]);
@@ -1173,7 +1252,7 @@ static void run_bb_forensics(void) {
 #endif
     }
     float z4_snr = 0.0f, m40 = 0.0f, k4 = 0.0f;
-    c1024_ema_stats(g_z4_psd_ema, g_z_ema_init, &z4_snr, &m40, &k4);
+    c1024_ema_stats(g_z4_psd_ema, g_z_ema_init, true, &z4_snr, &m40, &k4);
     g_z_ema_init = true;
 
     float c40 = clampf(fabsf(m40 - 3.0f * c20 * c20), 0.0f, 2.5f);
@@ -1292,8 +1371,7 @@ static void run_bb_forensics(void) {
             ac_s[n_ac++] = v;
             if (L >= 23 && v > best_v) { best_v = v; best_L = L; }
         }
-        qsort(ac_s, (size_t)n_ac, sizeof(float), cmp_float_asc);
-        float med = fmaxf(ac_s[n_ac / 2], 1e-4f);
+        float med = fmaxf(select_kth_f32(ac_s, n_ac, n_ac / 2), 1e-4f);
         /* True OFDM CP has ONE correlation spike at Tu (not a periodic comb at 2*Tu or Tu/2) */
         bool periodic_train = false;
         if (best_L >= 44 && ac[best_L / 2] > 0.65f * best_v) periodic_train = true;
@@ -1318,12 +1396,20 @@ static void run_bb_forensics(void) {
     float max_a = 1e-5f;
     int   step_iq = BB_NFFT / SIGLAB_IQ_PTS;
     if (step_iq < 1) step_iq = 1;
+    float dph = -2.0f * (float)M_PI * df_hz * ((float)step_iq / AUD_FS);
+    float dcs = cosf(dph), dsn = sinf(dph);
+    float pr = 1.0f, pi = 0.0f;
     for (int i = 0; i < SIGLAB_IQ_PTS; i++) {
         int s = i * step_iq;
-        float ph = -2.0f * (float)M_PI * df_hz * ((float)s / AUD_FS);
-        float cp = cosf(ph), sp = sinf(ph);
-        float rr = br[s] * cp - bi[s] * sp;
-        float ii = br[s] * sp + bi[s] * cp;
+        float rr = br[s] * pr - bi[s] * pi;
+        float ii = br[s] * pi + bi[s] * pr;
+        float tr = pr * dcs - pi * dsn;
+        pi = pr * dsn + pi * dcs;
+        pr = tr;
+        if ((i & 31) == 31) {
+            float inv = 1.0f / sqrtf(pr * pr + pi * pi + 1e-12f);
+            pr *= inv; pi *= inv;
+        }
         iq_re[i] = rr; iq_im[i] = ii;
         float a = sqrtf(rr * rr + ii * ii);
         if (a > max_a) max_a = a;
@@ -1369,7 +1455,7 @@ static void run_bb_forensics(void) {
 }
 
 void siglab_audio_push(unsigned int n, const float *samples) {
-    if (!g_inited || !samples || n == 0) return;
+    if (!atomic_load_explicit(&g_inited, memory_order_acquire) || !samples || n == 0) return;
 
     if (atomic_exchange_explicit(&g_aud_reset_req, false, memory_order_acq_rel))
         audio_reset_internal();

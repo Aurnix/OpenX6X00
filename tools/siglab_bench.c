@@ -472,6 +472,7 @@ typedef struct {
     bool     two_tone_imd;
     bool     slow_vfo_step;
     bool     mw_10k_raster;
+    bool     wrong_sb_loud;
 } extra_cfg_t;
 
 static void run_extra_case(const extra_cfg_t *cfg, float snr_db, siglab_report_t *out) {
@@ -484,8 +485,14 @@ static void run_extra_case(const extra_cfg_t *cfg, float snr_db, siglab_report_t
     float noise_aud = sig_amp * powf(10.0f, -snr_db / 20.0f) * 0.45f;
 
     r_biquad_t hp1, hp2, lp1, lp2;
-    float pb_lo = (float)(cfg->f_lo > 0 ? cfg->f_lo : 120);
-    float pb_hi = (float)(cfg->f_hi > 0 ? cfg->f_hi : 2800);
+    float pb_lo, pb_hi;
+    if (cfg->f_hi <= 0 && cfg->f_lo < cfg->f_hi) {
+        pb_lo = (float)(-cfg->f_hi);
+        pb_hi = (float)(-cfg->f_lo);
+    } else {
+        pb_lo = (float)(cfg->f_lo > 0 ? cfg->f_lo : 120);
+        pb_hi = (float)(cfg->f_hi > 0 ? cfg->f_hi : 2800);
+    }
     r_biquad_hpf(&hp1, pb_lo, AUD_FS); r_biquad_hpf(&hp2, pb_lo, AUD_FS);
     r_biquad_lpf(&lp1, pb_hi, AUD_FS); r_biquad_lpf(&lp2, pb_hi, AUD_FS);
 
@@ -566,6 +573,12 @@ static void run_extra_case(const extra_cfg_t *cfg, float snr_db, siglab_report_t
                     r += amp * (float)cos(p);
                     m += amp * (float)sin(p);
                 }
+            }
+            if (cfg->wrong_sb_loud) {
+                /* +20 dB louder blowtorch carrier on the OPPOSITE sideband (-1800 Hz in USB mode!) */
+                double p = 2.0 * M_PI * (-1800.0) * t;
+                r += 6.0f * (float)cos(p);
+                m += 6.0f * (float)sin(p);
             }
             r += grand() * noise_rf;
             m += grand() * noise_rf;
@@ -677,7 +690,7 @@ static int run_torture_suite(void) {
     {
         extra_cfg_t c = {.tc = TC_AM, .rmode = 2, .f_lo = 100, .f_hi = 3000, .rf_shift_hz = 1000.0f};
         run_extra_case(&c, 18.0f, &rep);
-        bool ok = (rep.mod == SIGLAB_MOD_AM);
+        bool ok = (rep.mod == SIGLAB_MOD_AM && fabsf(rep.sym_p) < 0.25f);
         printf("%-24s | %-25s | %-3s | peak=%+d sym_p=%+.2f\n",
                "AM USB +1kHz RF Offset", rep.mod_name, ok ? "OK" : "MIS", rep.peak_off_hz, rep.sym_p);
         pass += ok; total++;
@@ -739,6 +752,28 @@ static int run_torture_suite(void) {
         printf("%-24s | %-25s | %-3s | conf=%d%% sym=%+.2f obw=%.0f comb=%dx(cur=%d)\n",
                "MW AM +50dB +10k Raster", rep.mod_name, ok ? "OK" : "MIS",
                rep.confidence, rep.sym_p, rep.rf_obw99_hz, rep.comb_count, rep.comb_on_cursor);
+        pass += ok; total++;
+    }
+    /* 12. Loud opposite-sideband neighbor (-1800 Hz) must NOT hijack USB RTTY (+1400 Hz) ROI! */
+    {
+        extra_cfg_t c = {.tc = TC_RTTY, .rmode = 2, .f_lo = 100, .f_hi = 2900,
+                         .bp_filter_aud = true, .wrong_sb_loud = true};
+        run_extra_case(&c, 16.0f, &rep);
+        bool ok = (rep.mod == SIGLAB_MOD_FSK2 && rep.peak_off_hz > 0);
+        printf("%-24s | %-25s | %-3s | peak=%+d obw=%.0f\n",
+               "USB + Wrong-SB Neighbor", rep.mod_name, ok ? "OK" : "MIS",
+               rep.peak_off_hz, rep.obw99_hz);
+        pass += ok; total++;
+    }
+    /* 13. CW-R with real dsp.cpp negative filter coordinates (-1000..-500 Hz, CW RF at -750 Hz)! */
+    {
+        extra_cfg_t c = {.tc = TC_CW, .rmode = 5, .f_lo = -1000, .f_hi = -500,
+                         .rf_shift_hz = -1500.0f, .bp_filter_aud = true};
+        run_extra_case(&c, 18.0f, &rep);
+        bool ok = (rep.mod == SIGLAB_MOD_CW && rep.peak_off_hz < 0 && rep.obw99_hz < 250.0f);
+        printf("%-24s | %-25s | %-3s | peak=%+d obw=%.0f\n",
+               "CW-R Neg Filter -1k/-500", rep.mod_name, ok ? "OK" : "MIS",
+               rep.peak_off_hz, rep.obw99_hz);
         pass += ok; total++;
     }
 

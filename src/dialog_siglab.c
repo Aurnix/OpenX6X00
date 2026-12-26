@@ -25,6 +25,7 @@
 #include "main_screen.h"
 #include "msg_box.h"
 #include "radio.h"
+#include "radio_types.h"
 #include "screen_main.h"
 #include "styles.h"
 #include "theme.h"
@@ -240,11 +241,16 @@ static void draw_view_rf_cyc(lv_draw_ctx_t *ctx, lv_coord_t x0, lv_coord_t y0, l
     if (obw_x2 + adj_w <= px + pw)
         draw_box(ctx, obw_x2, py + ph - 12, adj_w, 12, ac_col, LV_OPA_20, ac_col, LV_OPA_50, 0);
 
-    /* Harmonic comb tick marks anchored on actual comb base offset */
+    /* Harmonic comb tick marks anchored on actual comb base offset across the full visible span */
     if (rep.comb_count >= 3 && rep.comb_step_hz >= 1500.0f) {
-        for (int k = -12; k <= 12; k++) {
+        float lim = span_hz * 0.48f;
+        int k_lo = (int)ceilf((-lim - (float)rep.comb_base_hz) / rep.comb_step_hz);
+        int k_hi = (int)floorf(( lim - (float)rep.comb_base_hz) / rep.comb_step_hz);
+        if (k_lo < -32) k_lo = -32;
+        if (k_hi >  32) k_hi =  32;
+        for (int k = k_lo; k <= k_hi; k++) {
             float f_off = (float)rep.comb_base_hz + (float)k * rep.comb_step_hz;
-            if (fabsf(f_off) > span_hz * 0.48f) continue;
+            if (fabsf(f_off) > lim) continue;
             lv_coord_t tx = px + (lv_coord_t)((0.5f + f_off / span_hz) * (float)pw);
             draw_seg(ctx, tx, py, tx, py + 7, lv_color_hex(0xFF6E40), 2, LV_OPA_COVER);
         }
@@ -394,6 +400,10 @@ static void draw_view_purity(lv_draw_ctx_t *ctx, lv_coord_t x0, lv_coord_t y0, l
             lv_coord_t x2  = px + (lv_coord_t)(((rep.imd_f2_hz - amin) / arng) * (float)pw);
             lv_coord_t xlo = px + (lv_coord_t)(((f_lo - amin) / arng) * (float)pw);
             lv_coord_t xhi = px + (lv_coord_t)(((f_hi - amin) / arng) * (float)pw);
+            if (x1  < px) x1  = px; else if (x1  > px + pw) x1  = px + pw;
+            if (x2  < px) x2  = px; else if (x2  > px + pw) x2  = px + pw;
+            if (xlo < px) xlo = px; else if (xlo > px + pw) xlo = px + pw;
+            if (xhi < px) xhi = px; else if (xhi > px + pw) xhi = px + pw;
             draw_seg(ctx, x1, py, x1, py + ph, lv_color_hex(0x00E676), 1, LV_OPA_90);
             draw_seg(ctx, x2, py, x2, py + ph, lv_color_hex(0x00E676), 1, LV_OPA_90);
             draw_seg(ctx, xlo, py + 12, xlo, py + ph, lv_color_hex(0xFF5252), 1, LV_OPA_90);
@@ -628,6 +638,9 @@ static void draw_view_class(lv_draw_ctx_t *ctx, lv_coord_t x0, lv_coord_t y0, lv
 
     if (!rep.audio_locked) {
         draw_txt(ctx, &sony_14, dim, rx + 8, fy + fstp * 2, rw - 16, LV_TEXT_ALIGN_CENTER, "QSY for audio AMC");
+    } else if (rep.radio_mode >= radio_mode_am) {
+        draw_txt(ctx, &sony_14, lv_color_hex(0xFFD54F), rx + 8, fy + fstp,     rw - 16, LV_TEXT_ALIGN_CENTER, "AM/FM: RF AMC");
+        draw_txt(ctx, &sony_14, dim,                    rx + 8, fy + fstp * 2, rw - 16, LV_TEXT_ALIGN_CENTER, "Use USB for I/Q");
     } else {
         snprintf(v, sizeof(v), "%.2f / %.2f", rep.c20_est, rep.c40_est);
         draw_txt(ctx, &sony_14, dim,   rx + 8,  fy, 68, LV_TEXT_ALIGN_LEFT,  "C20/C40");
@@ -768,12 +781,14 @@ static void draw_table(lv_draw_ctx_t *ctx, lv_coord_t x0, lv_coord_t y0, lv_coor
     snprintf(val, sizeof(val), "%+.2f (%s)", sp, sdir);
     draw_row(ctx, x0, ry, w, step, "SYM P", val, lv_color_hex(0xFFB74D)); ry += step;
 
-    /* 8. AM Depth or Envelope Sigma/Kurtosis */
+    /* 8. AM Depth or Envelope Sigma/Kurtosis (matches View 2 plotted source!) */
     if (rep.mod == SIGLAB_MOD_AM) {
         snprintf(val, sizeof(val), "+%.0f/-%.0f%%", rep.am_pos_pct, rep.am_neg_pct);
         draw_row(ctx, x0, ry, w, step, "AM MOD", val, lv_color_hex(0xFFD54F));
     } else {
-        snprintf(val, sizeof(val), "%.2f / %.1f", rep.env_sigma, rep.env_kurt);
+        float disp_esd = rep.const_from_aud ? rep.bb_env_sigma : rep.env_sigma;
+        float disp_ek  = rep.const_from_aud ? rep.bb_env_kurt  : rep.env_kurt;
+        snprintf(val, sizeof(val), "%.2f / %.1f", disp_esd, disp_ek);
         draw_row(ctx, x0, ry, w, step, "ENV SD/K", val, white);
     }
     ry += step;
@@ -783,10 +798,15 @@ static void draw_table(lv_draw_ctx_t *ctx, lv_coord_t x0, lv_coord_t y0, lv_coor
     lv_color_t fc = fabsf(rep.chirp_khz_s) > 30.0f ? lv_color_hex(0xFF5252) : white;
     draw_row(ctx, x0, ry, w, step, "FLT/CHRP", val, fc); ry += step;
 
-    /* 10. RFI Comb */
+    /* 10. RFI Comb (alert orange only when cursor sits on a comb tooth; muted when elsewhere in span) */
     if (rep.comb_count >= 3) {
-        snprintf(val, sizeof(val), "%dx @ %.1fk", rep.comb_count, rep.comb_step_hz * 1e-3f);
-        draw_row(ctx, x0, ry, w, step, "COMB", val, lv_color_hex(0xFF6E40));
+        if (rep.comb_on_cursor) {
+            snprintf(val, sizeof(val), "%dx @ %.1fk", rep.comb_count, rep.comb_step_hz * 1e-3f);
+            draw_row(ctx, x0, ry, w, step, "COMB", val, lv_color_hex(0xFF6E40));
+        } else {
+            snprintf(val, sizeof(val), "%dx %.1fk (off)", rep.comb_count, rep.comb_step_hz * 1e-3f);
+            draw_row(ctx, x0, ry, w, step, "COMB", val, lv_color_hex(0x90A4AE));
+        }
     } else {
         draw_row(ctx, x0, ry, w, step, "COMB", "None", dim);
     }
@@ -852,7 +872,8 @@ static void draw_cb(lv_event_t *e) {
         draw_box(ctx, rx + rw - 72, y0 + 5, 64, 20, lv_color_hex(0xD32F2F), LV_OPA_COVER, lv_color_hex(0xFF8A80), LV_OPA_COVER, 3);
         draw_txt(ctx, &sony_14, lv_color_white(), rx + rw - 72, y0 + 6, 64, LV_TEXT_ALIGN_CENTER, "TX MON");
     } else if (rep.filter_warn) {
-        draw_txt(ctx, &sony_14, lv_color_hex(0xFFD54F), rx + rw - 92, y0 + 6, 84, LV_TEXT_ALIGN_RIGHT, "FILT!");
+        const char *warn_lbl = (rep.radio_mode >= radio_mode_am) ? "RF AMC" : "FILT!";
+        draw_txt(ctx, &sony_14, lv_color_hex(0xFFD54F), rx + rw - 92, y0 + 6, 84, LV_TEXT_ALIGN_RIGHT, warn_lbl);
     } else {
         draw_txt(ctx, &sony_14, lv_color_hex(0x69F0AE), rx + rw - 72, y0 + 6, 64, LV_TEXT_ALIGN_RIGHT, "LIVE");
     }
@@ -971,8 +992,9 @@ static void qsy_cb(button_data_t *b) {
     }
     int32_t base_f   = rep.center_hz ? (int32_t)rep.center_hz : (int32_t)cparam_i_get(cfg_fg_freq);
     int32_t pass_mid = 0;
-    /* In USB/LSB modes, land snapped peak at the center of the active RX passband instead of 0 Hz zero-beat */
-    if (rep.radio_mode >= 0 && rep.radio_mode <= 3 && rep.filter_to_hz > rep.filter_from_hz) {
+    /* In linear single-sideband/CW modes, land snapped peak at the center of the active RX passband
+     * instead of 0 Hz zero-beat (which would land outside the CW/SSB filter & hit the DC blocker!) */
+    if (rep.radio_mode >= radio_mode_lsb && rep.radio_mode <= radio_mode_cwr && rep.filter_to_hz > rep.filter_from_hz) {
         pass_mid = (rep.filter_from_hz + rep.filter_to_hz) / 2;
         if (pass_mid < -2000) pass_mid = -2000;
         if (pass_mid >  2000) pass_mid =  2000;

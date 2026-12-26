@@ -95,9 +95,29 @@ static float clampf(float v, float lo, float hi) {
     return v < lo ? lo : (v > hi ? hi : v);
 }
 
-static int cmp_float_asc(const void *a, const void *b) {
-    float fa = *(const float *)a, fb = *(const float *)b;
-    return (fa > fb) - (fa < fb);
+/* O(N) in-place Hoare quickselect (zero qsort callback overhead on Cortex-A7) */
+static float select_kth_f32(float *a, int n, int k) {
+    if (n <= 0) return 0.0f;
+    if (k < 0) k = 0;
+    if (k >= n) k = n - 1;
+    int lo = 0, hi = n - 1;
+    while (lo < hi) {
+        int mid = lo + ((hi - lo) >> 1);
+        float pivot = a[mid];
+        int i = lo, j = hi;
+        while (i <= j) {
+            while (a[i] < pivot) i++;
+            while (a[j] > pivot) j--;
+            if (i <= j) {
+                float t = a[i]; a[i] = a[j]; a[j] = t;
+                i++; j--;
+            }
+        }
+        if (k <= j) hi = j;
+        else if (k >= i) lo = i;
+        else break;
+    }
+    return a[k];
 }
 
 static void rf_biquad_set_lpf(rf_biquad_t *q, float fc_hz, float fs_hz) {
@@ -381,8 +401,9 @@ void siglab_push_iq(const float *iq_interleaved, uint16_t n_complex, uint32_t sp
     float rms_a  = sqrtf(fmaxf(sum_a2 / (float)m, 1e-18f));
     if (mean_a < 1e-7f) return;
 
-    qsort(amp_sorted, (size_t)m, sizeof(float), cmp_float_asc);
-    float a99 = amp_sorted[(m * 99) / 100];
+    float a99 = select_kth_f32(amp_sorted, m, (m * 99) / 100);
+    float a95 = select_kth_f32(amp_sorted, m, (m * 95) / 100);
+    float a05 = select_kth_f32(amp_sorted, m, (m * 5)  / 100);
     float imp_crest = 20.0f * log10f(a99 / (rms_a + 1e-12f) + 1e-6f);
 
     float m2 = 0.0f, m4 = 0.0f;
@@ -489,8 +510,8 @@ void siglab_push_iq(const float *iq_interleaved, uint16_t n_complex, uint32_t sp
 
     pthread_mutex_lock(&g_iq_lock);
     g_iq.hist[g_iq.hist_pos].mean_amp = mean_a;
-    g_iq.hist[g_iq.hist_pos].peak_amp = amp_sorted[(m * 95) / 100];
-    g_iq.hist[g_iq.hist_pos].min_amp  = amp_sorted[(m * 5)  / 100];
+    g_iq.hist[g_iq.hist_pos].peak_amp = a95;
+    g_iq.hist[g_iq.hist_pos].min_amp  = a05;
     g_iq.hist_pos = (g_iq.hist_pos + 1) % IQ_HIST_LEN;
     if (g_iq.hist_n < IQ_HIST_LEN) g_iq.hist_n++;
 
@@ -512,17 +533,14 @@ void siglab_push_iq(const float *iq_interleaved, uint16_t n_complex, uint32_t sp
         for (int i = 0; i < hn; i++) { float d = (hm[i] - hmean) / (hmean + 1e-9f); hvar += d * d; }
         long_esig = fmaxf(pkt_esig, sqrtf(hvar / (float)hn));
 
-        qsort(hm,  (size_t)hn, sizeof(float), cmp_float_asc);
-        qsort(hpk, (size_t)hn, sizeof(float), cmp_float_asc);
-        qsort(hmn, (size_t)hn, sizeof(float), cmp_float_asc);
-        float p95 = hpk[(hn * 92) / 100];
-        float p05 = hmn[(hn * 8)  / 100];
+        float p95 = select_kth_f32(hpk, hn, (hn * 92) / 100);
+        float p05 = select_kth_f32(hmn, hn, (hn * 8)  / 100);
         am_pos = clampf((p95 - hmean) / (hmean + 1e-9f) * 100.0f, 0.0f, 160.0f);
         am_neg = clampf((hmean - p05) / (hmean + 1e-9f) * 100.0f, 0.0f, 100.0f);
 
         /* Off-VFO CW bimodality across packets */
-        float e10 = hm[(hn * 10) / 100];
-        float e90 = hm[(hn * 90) / 100];
+        float e10 = select_kth_f32(hm, hn, (hn * 10) / 100);
+        float e90 = select_kth_f32(hm, hn, (hn * 90) / 100);
         float contr = (e90 - e10) / (e90 + 1e-9f);
         float lo_b = e10 + 0.30f * (e90 - e10);
         float hi_b = e10 + 0.70f * (e90 - e10);
@@ -537,8 +555,8 @@ void siglab_push_iq(const float *iq_interleaved, uint16_t n_complex, uint32_t sp
         float cok   = clampf((contr - 0.40f) / 0.45f, 0.0f, 1.0f);
         iq_bimodal = sharp * cok * ((iq_duty >= 0.15f && iq_duty <= 0.80f) ? 1.0f : 0.3f);
     } else {
-        am_pos = clampf((amp_sorted[(m * 95) / 100] - mean_a) / mean_a * 100.0f, 0.0f, 160.0f);
-        am_neg = clampf((mean_a - amp_sorted[(m * 5) / 100]) / mean_a * 100.0f, 0.0f, 100.0f);
+        am_pos = clampf((a95 - mean_a) / mean_a * 100.0f, 0.0f, 160.0f);
+        am_neg = clampf((mean_a - a05) / mean_a * 100.0f, 0.0f, 100.0f);
     }
 
     float em = g_iq.valid ? 0.30f : 1.0f;
@@ -680,12 +698,11 @@ void siglab_push_spectrum(const float *lin_psd, const float *db_psd, uint16_t n_
     g_last_tx     = tx;
     g_last_rmode  = rmode;
 
-    /* 1. Robust noise floor (25th percentile) */
+    /* 1. Robust noise floor (25th percentile via O(N) quickselect) */
     float sorted[2048];
     int   ns = n > 2048 ? 2048 : n;
     memcpy(sorted, db_psd, (size_t)ns * sizeof(float));
-    qsort(sorted, (size_t)ns, sizeof(float), cmp_float_asc);
-    float noise_db = sorted[ns / 4];
+    float noise_db = select_kth_f32(sorted, ns, ns / 4);
 
     /* 2. Display-decimated RF spectrum + Peak Hold */
     float disp_rf[SIGLAB_RF_BINS];
@@ -702,8 +719,8 @@ void siglab_push_spectrum(const float *lin_psd, const float *db_psd, uint16_t n_
     }
     g_rf_hold_init = true;
 
-    /* 3. Span-wide peak scanner (collect up to 64 peaks + local ±5-bin prominence BEFORE sorting top 8!) */
-    cand_peak_t all_peaks[64];
+    /* 3. Span-wide peak scanner (collect up to 96 peaks + local ±5-bin prominence BEFORE sorting top 8!) */
+    cand_peak_t all_peaks[96];
     int n_all = 0;
     int min_sep = (int)fmaxf(4.0f, 1200.0f / bin_hz);
     int margin  = n / 25;
@@ -723,7 +740,7 @@ void siglab_push_spectrum(const float *lin_psd, const float *db_psd, uint16_t n_
                     all_peaks[n_all - 1].pk.power_db  = db_psd[b];
                     all_peaks[n_all - 1].prom_db      = prom;
                 }
-            } else if (n_all < 64) {
+            } else if (n_all < 96) {
                 all_peaks[n_all].pk.offset_hz = off;
                 all_peaks[n_all].pk.snr_db    = snr;
                 all_peaks[n_all].pk.power_db  = db_psd[b];
@@ -742,16 +759,45 @@ void siglab_push_spectrum(const float *lin_psd, const float *db_psd, uint16_t n_
     int np = n_all > SIGLAB_MAX_PEAKS ? SIGLAB_MAX_PEAKS : n_all;
     for (int i = 0; i < np; i++) peaks[i] = all_peaks[i].pk;
 
-    /* 4. ROI around cursor (tighter Auto search window resists adjacent-station hijack!) */
+    /* 4. ROI around cursor (sideband-aware Auto search window resists wrong-sideband neighbor hijack!) */
     int cbin = n / 2 + (int)lrintf((float)cur_hz / bin_hz);
     if (cbin < 4) cbin = 4;
     if (cbin > n - 5) cbin = n - 5;
 
     float user_bw = bw_mode_hz(siglab_get_bw());
-    float auto_search_hz = (abs(cur_hz) <= 450) ? 2100.0f : 1800.0f;
-    int search_half = (int)fmaxf(3.0f, ((user_bw > 0.0f ? user_bw * 0.5f : auto_search_hz)) / bin_hz);
-    int s0 = cbin - search_half; if (s0 < 2) s0 = 2;
-    int s1 = cbin + search_half; if (s1 > n - 3) s1 = n - 3;
+    int s0, s1;
+    if (user_bw > 0.0f) {
+        int search_half = (int)fmaxf(3.0f, (user_bw * 0.5f) / bin_hz);
+        s0 = cbin - search_half;
+        s1 = cbin + search_half;
+    } else if (abs(cur_hz) <= 450 && f_bw >= 120) {
+        /* Derive signed RF passband around VFO so a loud neighbor on the OPPOSITE sideband never steals pbin! */
+        int32_t rf_lo = f_lo, rf_hi = f_hi;
+        if (rmode == radio_mode_lsb || rmode == radio_mode_lsb_dig || rmode == radio_mode_cwr) {
+            if (f_lo >= 0 && f_hi > f_lo) { rf_lo = -f_hi; rf_hi = -f_lo; }
+        }
+        int32_t w_lo, w_hi;
+        if (f_bw < 1200 && (rf_lo >= 200 || rf_hi <= -200)) {
+            /* Narrow CW/CW-R filter: hug the passband tightly */
+            w_lo = rf_lo - 300;
+            w_hi = rf_hi + 300;
+        } else {
+            /* Wideband SSB/AM/FM: include 0 Hz carrier guard so zero-beat AM/WWV in USB still locks */
+            w_lo = (rf_lo < 0 ? rf_lo : 0) - 350;
+            w_hi = (rf_hi > 0 ? rf_hi : 0) + 350;
+            if (w_lo < -3200) w_lo = -3200;
+            if (w_hi >  3200) w_hi =  3200;
+        }
+        s0 = n / 2 + (int)lrintf((float)(cur_hz + w_lo) / bin_hz);
+        s1 = n / 2 + (int)lrintf((float)(cur_hz + w_hi) / bin_hz);
+        if (s1 - s0 < 6) { s0 = cbin - 3; s1 = cbin + 3; }
+    } else {
+        int search_half = (int)fmaxf(3.0f, 1800.0f / bin_hz);
+        s0 = cbin - search_half;
+        s1 = cbin + search_half;
+    }
+    if (s0 < 2) s0 = 2;
+    if (s1 > n - 3) s1 = n - 3;
 
     int pbin = cbin; float p_db = db_psd[cbin];
     for (int b = s0; b <= s1; b++) {
@@ -825,8 +871,7 @@ void siglab_push_spectrum(const float *lin_psd, const float *db_psd, uint16_t n_
     {
         float ls[2048];
         memcpy(ls, lin_psd, (size_t)ns * sizeof(float));
-        qsort(ls, (size_t)ns, sizeof(float), cmp_float_asc);
-        noise_lin = fmaxf(ls[ns / 4], 1e-18f);
+        noise_lin = fmaxf(select_kth_f32(ls, ns, ns / 4), 1e-18f);
     }
 
     float tot_ex = 0.0f, tot_raw = 0.0f;
