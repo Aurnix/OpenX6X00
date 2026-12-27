@@ -410,6 +410,7 @@ static button_data_t btn_siglab = app_btn("Signal\nLab", ACTION_APP_SIGLAB);
 static button_data_t btn_hfrecon = app_btn("HF\nRecon", ACTION_APP_HFRECON);
 static button_data_t btn_rfihunt = app_btn("RFI\nHunter", ACTION_APP_RFIHUNT);
 static button_data_t btn_astro = app_btn("Astro /\nIono", ACTION_APP_ASTRO);
+static button_data_t btn_globe = app_btn("3D\nGlobe", ACTION_APP_GLOBE);
 static button_data_t btn_rec = app_btn("RX\nRecorder", ACTION_APP_RECORDER);
 static button_data_t btn_settings = app_btn("Settings", ACTION_APP_SETTINGS);
 static button_data_t btn_cwt = app_btn("CW\nTrainer", ACTION_APP_CWTRAINER);
@@ -508,7 +509,7 @@ static const struct {
 } app_btns[] = {
     {&btn_modes, APPID_MODES},       {&btn_cluster, APPID_CLUSTER},       {&btn_swr, APPID_SWRSCAN},
     {&btn_siglab, APPID_SIGLAB},     {&btn_hfrecon, APPID_HFRECON},       {&btn_rfihunt, APPID_RFIHUNT},       {&btn_astro, APPID_ASTRO},
-    {&btn_rec, APPID_RECORDER},      {&btn_settings, APPID_SETTINGS},     {&btn_cwt, APPID_CWTRAINER},
+    {&btn_globe, APPID_GLOBE},       {&btn_rec, APPID_RECORDER},          {&btn_settings, APPID_SETTINGS},     {&btn_cwt, APPID_CWTRAINER},
     {&btn_field, APPID_FIELD},       {&btn_chans, APPID_CHANNELS},        {&btn_bands, APPID_BANDS},
     {&btn_gps, APPID_GPS},           {&btn_screen_rec, APPID_SCREEN_REC}, {&btn_cwkbd, APPID_CW_KBD},
     {&btn_prop, APPID_PROPAGATION},  {&btn_scan, APPID_SCAN},             {&btn_iradio, APPID_IRADIO},

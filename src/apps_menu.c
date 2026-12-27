@@ -62,6 +62,7 @@ static const struct {
     {"HF Recon", "Auto survey, WF tags", "scan", OPEN_APP, ACTION_APP_HFRECON, APPID_HFRECON},
     {"RFI Hunter", "DEMON, Comb, APD", "birdie", OPEN_APP, ACTION_APP_RFIHUNT, APPID_RFIHUNT},
     {"Astro / Iono", "Doppler, JOVE, SID", "prop", OPEN_APP, ACTION_APP_ASTRO, APPID_ASTRO},
+    {"3D Globe", "3D Earth, arcs, grayline", "prop", OPEN_APP, ACTION_APP_GLOBE, APPID_GLOBE},
     {"Recorder", "RX audio", "recorder", OPEN_APP, ACTION_APP_RECORDER, APPID_RECORDER},
     {"CW Trainer", "Learn CW", "trainer", OPEN_APP, ACTION_APP_CWTRAINER, APPID_CWTRAINER},
     {"CW Keyboard", "CW as you type", "text", OPEN_APP, ACTION_APP_CW_KBD, APPID_CW_KBD},   /* the keyboard of RTTY, PSK */

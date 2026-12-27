@@ -27,6 +27,7 @@ static const struct {
     [APPID_HFRECON]     = {"hfrecon", "HF Recon"},
     [APPID_RFIHUNT]     = {"rfihunt", "RFI Hunter"},
     [APPID_ASTRO]       = {"astro", "Astro / Iono"},
+    [APPID_GLOBE]       = {"globe", "3D Globe"},
     [APPID_RECORDER]    = {"recorder", "Recorder"},
     [APPID_CWTRAINER]   = {"cwtrainer", "CW Trainer"},
     [APPID_CW_KBD]      = {"cwkbd", "CW Keyboard"},

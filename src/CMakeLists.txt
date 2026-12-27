@@ -41,6 +41,7 @@ target_sources(${PROJECT_NAME} PUBLIC
     hfrecon.c dialog_hfrecon.c
     rfihunt_dsp.c dialog_rfihunt.c
     astro_dsp.c dialog_astro.c
+    globe_engine.c dialog_globe.c
     dialog_zello.c zello.c voice_net.c voice_link.c voice_ptt.c ctcss.c dialog_svx.c svx.c svx_proto.c
     dialog_dmr.c dmr_ambe.c dmr_proto.c live_map.c
     dialog_meteo.c meteo.c meteo_alerts.c units.c
