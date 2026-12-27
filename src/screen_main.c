@@ -64,6 +64,7 @@
 #include "bt_micgain.h"
 #include "swrscan_window.h"
 #include "dialog_siglab.h"
+#include "dialog_hfrecon.h"
 #include "dialog_rfihunt.h"
 #include "dialog_astro.h"
 #include "ft8_window.h"
@@ -660,6 +661,7 @@ static const char *app_name(press_action_t a) {
         case ACTION_APP_FT8:        return ftx_protocol_name(param_i_get(cfg_ft8_protocol));
         case ACTION_APP_SWRSCAN:    return "SWR Scan";
         case ACTION_APP_SIGLAB:     return "Signal Lab";
+        case ACTION_APP_HFRECON:    return "HF Recon";
         case ACTION_APP_RFIHUNT:    return "RFI Hunter";
         case ACTION_APP_ASTRO:      return "Astro / Iono";
         case ACTION_APP_GPS:        return "GPS";
@@ -779,6 +781,7 @@ void main_screen_start_app(press_action_t app_action) {
         {ACTION_APP_MODES, &dialog_modes},
         {ACTION_APP_SWRSCAN, &dialog_swrscan},
         {ACTION_APP_SIGLAB, &dialog_siglab},
+        {ACTION_APP_HFRECON, &dialog_hfrecon},
         {ACTION_APP_RFIHUNT, &dialog_rfihunt},
         {ACTION_APP_ASTRO, &dialog_astro},
         {ACTION_APP_FT8, &dialog_ft8},

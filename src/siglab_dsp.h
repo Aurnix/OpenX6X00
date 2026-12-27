@@ -311,6 +311,7 @@ void        siglab_set_subchan_mode(bool narrow_isolate);
 bool        siglab_get_subchan_mode(void);
 void        siglab_set_cma_view(bool show_cma);
 bool        siglab_get_cma_view(void);
+void        siglab_request_reclassify(void);
 
 /* DSP thread taps (called from dsp.cpp when siglab_is_active() is true) */
 void siglab_set_radio_ctx(int radio_mode, int32_t filter_from_hz, int32_t filter_to_hz);

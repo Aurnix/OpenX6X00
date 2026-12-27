@@ -51,6 +51,7 @@ static atomic_int  g_filter_to         = 2800;
 static atomic_int  g_span_hz           = 100000;
 static atomic_bool g_rf_hold_clear_req = false;
 static atomic_bool g_rf_roi_reset_req  = false;
+static atomic_bool g_reclassify_req    = false;
 static atomic_bool g_subchan_mode      = false;
 static atomic_bool g_cma_view          = false;
 
@@ -352,6 +353,10 @@ void siglab_set_cma_view(bool show_cma) {
 
 bool siglab_get_cma_view(void) {
     return atomic_load_explicit(&g_cma_view, memory_order_relaxed);
+}
+
+void siglab_request_reclassify(void) {
+    atomic_store_explicit(&g_reclassify_req, true, memory_order_release);
 }
 
 bool siglab_get_report(siglab_report_t *out) {
@@ -865,19 +870,23 @@ void siglab_push_spectrum(const float *lin_psd, const float *db_psd, uint16_t n_
         g_anchor_center = center_hz;
         g_anchor_cursor = cur_hz;
     }
+    bool reclass_req  = atomic_exchange_explicit(&g_reclassify_req, false, memory_order_acq_rel);
     bool vfo_jumped   = (abs((int32_t)center_hz - (int32_t)g_anchor_center) > 400);
     bool cur_jumped   = (abs(cur_hz - g_anchor_cursor) > 400);
     bool tx_changed   = (g_last_center != 0 && tx != g_last_tx);
     bool mode_changed = (g_last_rmode >= 0 && rmode != g_last_rmode);
-    bool jumped       = vfo_jumped || cur_jumped || tx_changed || mode_changed;
+    bool jumped       = reclass_req || vfo_jumped || cur_jumped || tx_changed || mode_changed;
     if (jumped) {
         g_anchor_center = center_hz;
         g_anchor_cursor = cur_hz;
         g_rf_hold_init  = false;
         reset_iq_history();
-        if (vfo_jumped || tx_changed || mode_changed) {
+        if (reclass_req || vfo_jumped || tx_changed || mode_changed) {
             siglab_audio_reset();
             siglab_comint_reset();
+        }
+        if (reclass_req) {
+            siglab_classify_reset();
         }
     }
     g_last_center = center_hz;

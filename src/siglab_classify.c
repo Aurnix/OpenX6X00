@@ -243,8 +243,13 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
             s -= 8.0f * ramp_up(s_1hz, 4.5f, 7.5f); /* Smooth WWV 1 Hz veto (matches WWV trigger!) */
             if (s_2hz >= 10.0f && s_1hz < 5.0f && r->c42_est <= -0.75f && obw <= 2400.0f)
                 s -= 9.0f; /* Constant-envelope 2 Hz scan-line comb is WEFAX, not AM! */
+            if (obw < 700.0f)
+                s -= 11.0f; /* Narrowband (< 700 Hz) signal is NEVER AM broadcast (carrier/CW/FT8/PSK)! */
+            else if (obw < 1100.0f && r->c42_est <= -0.65f)
+                s -= 9.0f;
             if (r->ofdm_cp_snr > 4.2f && flat > 0.50f) s -= 5.0f;
         }
+        if (fabsf(sym_c) >= 0.55f) s -= 5.0f; /* Strongly single-sided is NOT symmetric DSB-AM */
         if (r->chirp_r2 > 0.40f && fabsf(r->chirp_khz_s) > 25.0f) s -= 7.0f;
         if (rfobw < 1400.0f) s -= 7.0f;
         /* Only veto AM for a comb when the target itself is narrow (not a wide modulated AM broadcast!) */
@@ -739,7 +744,7 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
             bool has_grid = (r->tone_spacing_r >= 0.32f && r->fine_tone_count >= 4);
             bool grid_ft8 = has_grid && fabsf(r->tone_spacing_hz - 6.25f) <= 2.2f;
             bool grid_ft4 = has_grid && fabsf(r->tone_spacing_hz - 20.83f) <= 3.5f;
-            bool grid_other = has_grid && !grid_ft8 && !grid_ft4 && r->tone_spacing_hz >= 5.0f;
+            bool grid_other = has_grid && !grid_ft8 && !grid_ft4 && r->tone_spacing_hz >= 5.0f && obw >= 140.0f;
 
             float m_wspr = (obw < 30.0f) ? fmaxf(s_wspr, (ex->wspr_fi_std >= 0.48f && obw < 25.0f) ? 9.0f : 0.0f) : 0.0f;
             float m_ft8  = (obw < 160.0f) ? s_ft8 : 0.0f;

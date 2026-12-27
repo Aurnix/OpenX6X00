@@ -4,6 +4,7 @@
 
 #include "spot_marks.h"
 #include "birdie.h"
+#include "hfrecon.h"
 
 #include "board.h"
 #include "cluster/client.h"
@@ -49,6 +50,7 @@ static int            spots_n;
 static uint32_t       spots_gen;
 static uint16_t       last_min = 0xFFFF;
 static uint32_t       last_fgen;
+static uint32_t       last_rgen;
 
 static uint16_t utc_now_min(void) {
     time_t    now = time(NULL);
@@ -143,6 +145,64 @@ static void redraw(void) {
             lv_obj_clear_flag(m->line, LV_OBJ_FLAG_HIDDEN);
         }
     }
+
+    /* HF Recon Waterfall Mod Tags: painted in each modulation's Signal Lab color,
+     * anti-colliding with DX Cluster spots and registering tune_hz for magnetic snap */
+    last_rgen = hfrecon_tags_gen();
+    if (span_half > 0 && hfrecon_wf_tags_enabled() && n < POOL) {
+        hfrecon_tag_t rtags[POOL];
+        int rn = hfrecon_snapshot_span(left, left + 2 * span_half, rtags, POOL);
+        for (int i = 0; i < rn && n < POOL; i++) {
+            const hfrecon_tag_t *rt = &rtags[i];
+            int64_t   dx = (int64_t)(rt->freq_hz - left) * WIDTH / (2 * span_half);
+            lv_coord_t x = (lv_coord_t)dx, lx, w;
+            int       row;
+
+            if (dx < 0 || dx >= WIDTH || !rt->label[0]) continue;
+            w  = lv_txt_get_width(rt->label, strlen(rt->label), &SPOT_FONT, 0, LV_TEXT_FLAG_NONE) + 4;
+            lx = (x + w > WIDTH) ? x - w + 1 : x;
+
+            if (has_col && lx + w > col.x1) {
+                if (x < col.x1) {
+                    lx = x - w + 1;
+                } else {
+                    continue;
+                }
+            }
+
+            for (row = 0; row < ROWS; row++) {
+                int k;
+                for (k = 0; k < cnt[row]; k++) {
+                    if (lx < end[row][k] + GAP && lx + w + GAP > start[row][k]) {
+                        break;
+                    }
+                }
+                if (k == cnt[row]) break;
+            }
+            if (row == ROWS) continue;
+
+            start[row][cnt[row]] = lx;
+            end[row][cnt[row]++] = lx + w;
+
+            mark_t  *m     = &marks[n++];
+            uint32_t color = rt->color_hex;
+
+            lv_label_set_text(m->label, rt->label);
+            lv_obj_set_pos(m->label, lx, tag_y0 + row * ROW_H);
+            lv_obj_set_style_text_color(m->label, lv_color_hex(color), 0);
+            if (theme_shape.mono) {
+                lv_obj_set_style_bg_color(m->label, TC(text), 0);
+                lv_obj_set_style_bg_opa(m->label, LV_OPA_TRANSP, 0);
+            }
+            lv_obj_clear_flag(m->label, LV_OBJ_FLAG_HIDDEN);
+
+            shown_hz[n - 1] = rt->tune_hz;
+            lv_obj_set_pos(m->line, x - LINE_W / 2, line_y0);
+            lv_obj_set_height(m->line, tag_y0 + row * ROW_H - line_y0 + 2);
+            lv_obj_set_style_bg_color(m->line, lv_color_hex(color), 0);
+            lv_obj_clear_flag(m->line, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
     shown_n = n;
     for (; n < POOL; n++) {
         lv_obj_add_flag(marks[n].label, LV_OBJ_FLAG_HIDDEN);
@@ -164,11 +224,12 @@ static void redraw(void) {
     for (; b < BIRDIE_POOL; b++) lv_obj_add_flag(bticks[b], LV_OBJ_FLAG_HIDDEN);
 }
 
-/* 1 Hz: new spots or a new minute (the colours age) */
+/* 1 Hz: new spots, new HF Recon tags, or a new minute (the colours age) */
 static void timer_cb(lv_timer_t *t) {
-    int      n   = cluster_client_snapshot(spots, CLUSTER_MAX_SPOTS, &spots_gen);
-    uint16_t min = utc_now_min();
-    bool     changed = n >= 0 || min != last_min || cluster_filter()->gen != last_fgen;
+    int      n    = cluster_client_snapshot(spots, CLUSTER_MAX_SPOTS, &spots_gen);
+    uint16_t min  = utc_now_min();
+    uint32_t rgen = hfrecon_tags_gen();
+    bool     changed = n >= 0 || min != last_min || cluster_filter()->gen != last_fgen || rgen != last_rgen;
 
     if (n >= 0) {
         spots_n = n;

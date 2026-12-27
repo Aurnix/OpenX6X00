@@ -905,25 +905,53 @@ static void run_audio_fft(void) {
         float tgt_fc = clampf(centroid, 250.0f, 2800.0f);
         float target_lpf = clampf(0.65f * fmaxf(obw99, 160.0f), 140.0f, 1800.0f);
         if (subchan) {
-            float pk_hz = (float)pk_k * AUD_BIN_HZ;
-            int sb0 = pk_k - (int)(260.0f / AUD_BIN_HZ);
-            int sb1 = pk_k + (int)(260.0f / AUD_BIN_HZ);
-            if (sb0 < nb0) sb0 = nb0;
-            if (sb1 > nb1) sb1 = nb1;
+            /* Valley-stopped narrowband island isolator: walk outward from pk_k and stop at
+             * the first spectral valley (-15 dB below pk or below noise threshold), bridging
+             * at most 4 bins (~10.8 Hz) so FT8's 6.25 Hz tones stay grouped (~50-75 Hz)
+             * without ever merging adjacent FT8 stations sitting 50+ Hz away! */
+            float pk_hz  = (float)pk_k * AUD_BIN_HZ;
+            float pk_lin = g_aud_psd_ema[pk_k];
+            float iso_thr = fmaxf(ex_thr, pk_lin * 0.0316f); /* -15 dB below island peak */
+            int max_walk  = (int)(220.0f / AUD_BIN_HZ);
+            int bridge    = 4; /* ~10.8 Hz: crosses 6.25 Hz FT8 tone gaps, stops at inter-station gaps */
+            int sl = pk_k, sr = pk_k;
+
+            while (sl > nb0 && (pk_k - sl) < max_walk) {
+                if (g_aud_psd_ema[sl - 1] > iso_thr) {
+                    sl--;
+                } else {
+                    int jump = 0;
+                    for (int d = 2; d <= bridge && sl - d >= nb0 && (pk_k - (sl - d)) < max_walk; d++) {
+                        if (g_aud_psd_ema[sl - d] > iso_thr) { jump = d; break; }
+                    }
+                    if (jump) sl -= jump;
+                    else break;
+                }
+            }
+            while (sr < nb1 && (sr - pk_k) < max_walk) {
+                if (g_aud_psd_ema[sr + 1] > iso_thr) {
+                    sr++;
+                } else {
+                    int jump = 0;
+                    for (int d = 2; d <= bridge && sr + d <= nb1 && ((sr + d) - pk_k) < max_walk; d++) {
+                        if (g_aud_psd_ema[sr + d] > iso_thr) { jump = d; break; }
+                    }
+                    if (jump) sr += jump;
+                    else break;
+                }
+            }
+
             float s_ex = 0.0f, s_wf = 0.0f;
-            int   sl = pk_k, sr = pk_k;
-            for (int k = sb0; k <= sb1; k++) {
+            for (int k = sl; k <= sr; k++) {
                 float ex = g_aud_psd_ema[k] - ex_thr;
                 if (ex > 0.0f) {
                     s_ex += ex;
                     s_wf += ex * ((float)k * AUD_BIN_HZ);
-                    if (k < sl) sl = k;
-                    if (k > sr) sr = k;
                 }
             }
             tgt_fc = clampf((s_ex > 1e-15f) ? (s_wf / s_ex) : pk_hz, 200.0f, 3000.0f);
             float local_obw = (float)(sr - sl + 1) * AUD_BIN_HZ;
-            target_lpf = clampf(0.65f * fmaxf(local_obw, 100.0f), 90.0f, 320.0f);
+            target_lpf = clampf(0.75f * fmaxf(local_obw, 60.0f), 55.0f, 260.0f);
             obw99 = fminf(obw99, fmaxf(local_obw, 25.0f));
             centroid = tgt_fc;
         }
