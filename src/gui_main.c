@@ -522,6 +522,7 @@ static void gui_loop(void) {
          * as long as well (the Load meter's dot) */
         if (woken == WAKE_NONE && woke - end > sleep_ms) load_meter_busy(woke - end - sleep_ms);
         if (woken == WAKE_INPUT) {
+            cpu_power_boost(2500);
             lv_tick_mono_set(get_time());
             gui_wake_read_input();
             frame = refr_last_run();

@@ -2339,6 +2339,12 @@ static void on_vfo_att_change(Subject *subj, void *user_data) {
     LV_LOG_USER("Radio set vfo %i att=%i", vfo, new_val);
 }
 
+void radio_set_att_temp(int att) {
+    radio_vfo_t vfo = (radio_vfo_t)param_i_get(cfg_band_current_vfo);
+    int32_t     val = (att < 0) ? cparam_i_get(cfg_cur_att) : (att ? radio_att_on : radio_att_off);
+    WITH_RADIO_LOCK(hw_vfo_set_att(vfo, val));
+}
+
 static void on_vfo_pre_change(Subject *subj, void *user_data) {
     radio_vfo_t vfo = (radio_vfo_t )user_data;
     int32_t new_val = subject_i_get((SubjectInt*)subj);

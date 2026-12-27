@@ -129,6 +129,8 @@ extern ParamInt         *cfg_wf_3d_peak;         // p_wf_3d_peak
 extern ParamInt         *cfg_wf_3d_glide;        // p_wf_3d_glide
 extern ParamInt         *cfg_wf_3d_range;        // p_wf_3d_range
 extern ParamInt         *cfg_wf_closeup;         // p_wf_closeup
+extern ParamInt         *cfg_wf_view;            // p_wf_view (0=Normal, 1=Diff, 2=Mod)
+extern ParamInt         *cfg_eco_turbo;          // p_eco_turbo (0=Full, 1=Auto)
 
 /* The close-up's span for a p_wf_closeup value: 0 (off), 2000, 5000, 10000 Hz */
 uint32_t wf_closeup_span_hz(int32_t v);

@@ -209,3 +209,7 @@ int8_t radio_get_audio_in_lvl();
 
 /* The battery % as on the screen, -1 on external power or before the base measured it. Any thread. */
 int radio_get_battery();
+
+/* Temporary hardware ATT override for Ghostbuster IMD/birdie verification:
+ * att = 0 (force OFF), 1 (force ON), or -1 (restore cfg_cur_att). Does not mutate SQLite or S-meter comp. */
+void radio_set_att_temp(int att);

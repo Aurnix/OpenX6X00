@@ -24,7 +24,7 @@ target_sources(${PROJECT_NAME} PUBLIC
     digi_textlog.c
     tx_player.c tx_level.c voice_eq.c bt_micgain.c
     swr_guard.c tune_tx.c ext_tune.c
-    base_guard.c cpu_power.c
+    base_guard.c cpu_power.c ghostbuster.c
     app_sstv.c
     app_sstv_tx.c
     app_sstv_gallery.c

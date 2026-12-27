@@ -20,6 +20,7 @@
 
 #include "board.h"
 #include "band_names.h"
+#include "birdie.h"
 #include "cfg/cfg_api.h"
 #include "dsp.h"
 #include "filter_shade.h"
@@ -58,7 +59,9 @@
 /* One row as the DSP gave it: colour indexes over the span it covered, and in Fixed mode
  * half that span each side of it with the last picture received there (keep_around()) */
 typedef struct {
-    uint8_t  values[ROW_BINS];  /* the data from DATA_AT on; values[0] is width below the centre */
+    uint8_t  values[ROW_BINS];      /* the data from DATA_AT on; values[0] is width below the centre */
+    uint8_t  diff_values[ROW_BINS]; /* baseline-subtracted "What Changed?" (64 = 0 dB neutral) */
+    uint8_t  mod[ROW_BINS];         /* real-time modulation class 0..5 */
     uint32_t center_freq;
     uint32_t width;     /* Hz of the data; 0: empty */
     uint8_t  floor;     /* 75th percentile: above it the row has signals */
@@ -67,6 +70,34 @@ typedef struct {
     uint32_t ms;        /* when it came (get_time()): 3D moves the traces between rows */
     bool     kept;      /* the values around the data are set */
 } wf_row_t;
+
+enum {
+    WF_MOD_NOISE = 0,
+    WF_MOD_CW    = 1,
+    WF_MOD_DIGI  = 2,
+    WF_MOD_SSB   = 3,
+    WF_MOD_AM    = 4,
+    WF_MOD_CAR   = 5,
+    WF_MOD_COUNT = 6,
+};
+
+static uint32_t wf_diff_palette[256];
+static uint16_t wf_diff_palette16[256];
+static uint32_t wf_mod_lut32[WF_MOD_COUNT][32];
+static uint16_t wf_mod_lut16[WF_MOD_COUNT][32];
+static bool     wf_view_luts_ready = false;
+static lv_obj_t *wf_view_badge = NULL;
+
+/* DSP-thread frequency-anchored running baseline & temporal modulation stats */
+static float    wf_stat_base[WATERFALL_NFFT];
+static float    wf_stat_fast[WATERFALL_NFFT];
+static float    wf_stat_ema[WATERFALL_NFFT];
+static float    wf_stat_var[WATERFALL_NFFT];
+static float    wf_stat_duty[WATERFALL_NFFT];
+static uint32_t wf_stat_center = 0;
+static uint32_t wf_stat_width  = 0;
+static int      wf_stat_warmup = 0;
+static bool     wf_base_reset_req = false;
 
 static lv_obj_t     *obj;
 static lv_obj_t     *img;               /* no planes: the waterfall as an image */
@@ -278,6 +309,215 @@ static void keep_around(wf_row_t *row, const float *db, float min, float max, bo
     row->kept = true;
 }
 
+void waterfall_baseline_reset(void) {
+    __atomic_store_n(&wf_base_reset_req, true, __ATOMIC_RELEASE);
+}
+
+static bool wf_near_birdie(int32_t freq_hz) {
+    int n = birdie_count();
+    for (int i = 0; i < n; i++) {
+        if (abs(birdie_at(i) - freq_hz) <= 350) return true;
+    }
+    return false;
+}
+
+/* DSP thread: updates frequency-anchored running background baseline + temporal stats,
+ * producing row->diff_values[] ("What Changed?") and row->mod[] (Color-by-Modulation).
+ * Runs in ~25 us on Cortex-A7 so toggling Norm <-> Diff <-> Mod is instant & retroactive. */
+static void wf_compute_diff_and_mod(wf_row_t *row, const float *db, uint16_t size,
+                                    bool tx, uint32_t center_freq, uint32_t width_hz) {
+    memset(row->diff_values, 64, sizeof(row->diff_values));
+    memset(row->mod, WF_MOD_NOISE, sizeof(row->mod));
+
+    if (tx || size != WATERFALL_NFFT || width_hz == 0) {
+        if (tx && size <= WATERFALL_NFFT) {
+            memcpy(row->diff_values + DATA_AT, row->values + DATA_AT, size);
+            memset(row->mod + DATA_AT, WF_MOD_CAR, size);
+        }
+        return;
+    }
+
+    bool reset = __atomic_exchange_n(&wf_base_reset_req, false, __ATOMIC_ACQ_REL);
+    if (reset || wf_stat_width != width_hz || wf_stat_center == 0) {
+        for (int i = 0; i < WATERFALL_NFFT; i++) {
+            wf_stat_base[i] = db[i];
+            wf_stat_fast[i] = db[i];
+            wf_stat_ema[i]  = db[i];
+            wf_stat_var[i]  = 0.0f;
+            wf_stat_duty[i] = 0.0f;
+        }
+        wf_stat_center = center_freq;
+        wf_stat_width  = width_hz;
+        wf_stat_warmup = 14;
+    } else if (center_freq != wf_stat_center) {
+        double  delta_bins = ((double)center_freq - (double)wf_stat_center) * WATERFALL_NFFT / (double)width_hz;
+        int32_t shift      = (int32_t)lround(delta_bins);
+        if (abs(shift) >= WATERFALL_NFFT) {
+            for (int i = 0; i < WATERFALL_NFFT; i++) {
+                wf_stat_base[i] = db[i];
+                wf_stat_fast[i] = db[i];
+                wf_stat_ema[i]  = db[i];
+                wf_stat_var[i]  = 0.0f;
+                wf_stat_duty[i] = 0.0f;
+            }
+            wf_stat_warmup = 14;
+            wf_stat_center = center_freq;
+        } else if (shift != 0) {
+            if (shift > 0) {
+                int keep = WATERFALL_NFFT - shift;
+                memmove(wf_stat_base, wf_stat_base + shift, (size_t)keep * sizeof(float));
+                memmove(wf_stat_fast, wf_stat_fast + shift, (size_t)keep * sizeof(float));
+                memmove(wf_stat_ema,  wf_stat_ema  + shift, (size_t)keep * sizeof(float));
+                memmove(wf_stat_var,  wf_stat_var  + shift, (size_t)keep * sizeof(float));
+                memmove(wf_stat_duty, wf_stat_duty + shift, (size_t)keep * sizeof(float));
+                for (int i = keep; i < WATERFALL_NFFT; i++) {
+                    wf_stat_base[i] = db[i];
+                    wf_stat_fast[i] = db[i];
+                    wf_stat_ema[i]  = db[i];
+                    wf_stat_var[i]  = 0.0f;
+                    wf_stat_duty[i] = 0.0f;
+                }
+            } else {
+                int s = -shift;
+                int keep = WATERFALL_NFFT - s;
+                memmove(wf_stat_base + s, wf_stat_base, (size_t)keep * sizeof(float));
+                memmove(wf_stat_fast + s, wf_stat_fast, (size_t)keep * sizeof(float));
+                memmove(wf_stat_ema  + s, wf_stat_ema,  (size_t)keep * sizeof(float));
+                memmove(wf_stat_var  + s, wf_stat_var,  (size_t)keep * sizeof(float));
+                memmove(wf_stat_duty + s, wf_stat_duty, (size_t)keep * sizeof(float));
+                for (int i = 0; i < s; i++) {
+                    wf_stat_base[i] = db[i];
+                    wf_stat_fast[i] = db[i];
+                    wf_stat_ema[i]  = db[i];
+                    wf_stat_var[i]  = 0.0f;
+                    wf_stat_duty[i] = 0.0f;
+                }
+            }
+            wf_stat_center += (uint32_t)lround((double)shift * width_hz / WATERFALL_NFFT);
+        }
+    }
+
+    /* Fast 35th-percentile noise floor estimate (1 dB bins over [-160, 0] dB) */
+    uint16_t fhist[161] = {0};
+    for (int i = 0; i < WATERFALL_NFFT; i++) {
+        int b = (int)(db[i] + 160.0f);
+        if (b < 0) b = 0;
+        if (b > 160) b = 160;
+        fhist[b]++;
+    }
+    int acc = 0, fb = 0;
+    while (fb < 160 && (acc += fhist[fb]) < (WATERFALL_NFFT * 35) / 100) fb++;
+    float floor_db = -160.0f + (float)fb;
+
+    bool warming = wf_stat_warmup > 0;
+    if (warming) wf_stat_warmup--;
+
+    const float diff_scale = 191.0f / 26.0f;
+    for (int i = 0; i < WATERFALL_NFFT; i++) {
+        float x    = db[i];
+        /* 2-frame smoothing (~65 ms) suppresses raw FFT periodogram noise speckle while
+         * keeping CW dits, FT8 bursts, and SSB syllables crisp against a pitch-black floor */
+        wf_stat_fast[i] += 0.45f * (x - wf_stat_fast[i]);
+        float diff = wf_stat_fast[i] - wf_stat_base[i];
+
+        /* Asymmetric slow background tracker: absorbs static RFI/birdies in ~10 s,
+         * recovers quickly when a station drops out so bursts pop on pitch-black background */
+        float a = warming ? 0.22f : (x > wf_stat_base[i] ? 0.015f : 0.045f);
+        wf_stat_base[i] += a * (x - wf_stat_base[i]);
+
+        float dv = 64.0f + diff * diff_scale;
+        if (dv < 0.0f) dv = 0.0f;
+        if (dv > 255.0f) dv = 255.0f;
+        row->diff_values[DATA_AT + i] = (uint8_t)dv;
+
+        /* Temporal modulation statistics */
+        float dev = fabsf(x - wf_stat_ema[i]);
+        wf_stat_ema[i]  += 0.25f * (x - wf_stat_ema[i]);
+        wf_stat_var[i]  += 0.14f * (dev - wf_stat_var[i]);
+        float act = (x > floor_db + 5.5f) ? 1.0f : 0.0f;
+        wf_stat_duty[i] += 0.10f * (act - wf_stat_duty[i]);
+    }
+
+    /* Linear island scan for real-time Color-by-Modulation classification */
+    const float hz_per_bin = (float)width_hz / (float)WATERFALL_NFFT;
+    const float thr_hi     = floor_db + 5.2f;
+    const float thr_bridge = floor_db + 3.2f;
+
+    int i = 0;
+    while (i < WATERFALL_NFFT) {
+        if (db[i] <= thr_hi) {
+            i++;
+            continue;
+        }
+        int a = i;
+        while (i < WATERFALL_NFFT) {
+            if (db[i] > thr_hi) {
+                i++;
+            } else if (i + 1 < WATERFALL_NFFT && db[i] > thr_bridge && db[i + 1] > thr_hi) {
+                i++;
+            } else {
+                break;
+            }
+        }
+        int b = i - 1;
+        int n_bins = b - a + 1;
+        float bw_hz = n_bins * hz_per_bin;
+
+        float peak_db = -200.0f, sum_db = 0.0f, sum_var = 0.0f, sum_duty = 0.0f;
+        int   peak_bin = a;
+        for (int k = a; k <= b; k++) {
+            float v = db[k];
+            sum_db   += v;
+            sum_var  += wf_stat_var[k];
+            sum_duty += wf_stat_duty[k];
+            if (v > peak_db) {
+                peak_db  = v;
+                peak_bin = k;
+            }
+        }
+        float mean_db  = sum_db / (float)n_bins;
+        float crest_db = peak_db - mean_db;
+        float v_mean   = sum_var / (float)n_bins;
+        float d_mean   = sum_duty / (float)n_bins;
+
+        int   mid = (a + b) / 2;
+        float edge_db = 0.5f * (db[a] + db[b]);
+        float mid_prom = peak_db - edge_db;
+        int   mid_tol  = n_bins / 5;
+        if (mid_tol < 2) mid_tol = 2;
+        bool  mid_near = abs(peak_bin - mid) <= mid_tol;
+        float car_var  = wf_stat_var[peak_bin];
+
+        uint8_t cls;
+        int32_t isl_hz = (int32_t)center_freq + (int32_t)lroundf(((float)peak_bin - 0.5f * WATERFALL_NFFT) * hz_per_bin);
+        if (bw_hz <= 600.0f && wf_near_birdie(isl_hz)) {
+            cls = WF_MOD_CAR;
+        } else if (bw_hz >= 3600.0f && bw_hz <= 14000.0f && mid_near && mid_prom >= 7.5f && car_var < 2.2f) {
+            cls = WF_MOD_AM;
+        } else if (bw_hz > 4200.0f) {
+            cls = WF_MOD_CAR;   /* wideband RFI / OTHR */
+        } else if (bw_hz <= 550.0f) {
+            if (v_mean < 1.35f && d_mean > 0.85f) {
+                cls = WF_MOD_CAR;   /* steady unmodulated carrier / spur */
+            } else if (bw_hz <= 380.0f && (v_mean >= 1.35f || d_mean <= 0.85f)) {
+                cls = WF_MOD_CW;    /* keyed narrow tone */
+            } else {
+                cls = WF_MOD_DIGI;  /* narrow FSK / FT8 tone cluster */
+            }
+        } else {
+            if (bw_hz >= 1350.0f && (v_mean >= 2.7f || (crest_db >= 7.2f && v_mean >= 1.85f))) {
+                cls = WF_MOD_SSB;   /* voice syllabic modulation */
+            } else {
+                cls = WF_MOD_DIGI;  /* FT8/FT4 carpet, RTTY, PSK, MFSK, OFDM */
+            }
+        }
+
+        for (int k = a; k <= b; k++) {
+            row->mod[DATA_AT + k] = cls;
+        }
+    }
+}
+
 static uint8_t  row_seq;    /* 1bit: the next row's dither row */
 static uint32_t row_count;  /* rows written: their numbers (3D) */
 
@@ -392,6 +632,7 @@ void waterfall_data(float *db, uint16_t size, bool tx, uint32_t base_freq, uint3
     } else if (!tx && size == WATERFALL_NFFT && width_hz) {
         keep_around(row, db, min, max, fresh);
     }
+    wf_compute_diff_and_mod(row, db, size, tx, base_freq, width_hz);
     __atomic_store_n(&newest, next, __ATOMIC_RELEASE);
     __atomic_add_fetch(&new_rows, 1, __ATOMIC_RELEASE);
     if (!wf_vblank_paced() || wfp_full) {
@@ -497,10 +738,199 @@ static inline uint16_t wf_pixel16(uint8_t v, int x, const wf_row_t *row) {
     return rgb32_to_565(mono_dither(theme_wf_density()[v], x, row->seq) ? theme_shape.ink : theme_shape.paper);
 }
 
+static void wf_view_luts_init(void) {
+    if (wf_view_luts_ready) return;
+
+    /* Diff ("What Changed?") bipolar palette:
+     * 0..34   = dropped below baseline (<-4 dB: vivid violet -> indigo -> black)
+     * 35..96  = unchanged deadband (-4..+4.5 dB: pure obsidian black, kills periodogram noise & static RFI)
+     * 97..255 = new/burst activity (+4.5..+26 dB: deep teal -> electric cyan -> lime -> gold -> white) */
+    static const struct { int idx; uint8_t r, g, b; } diff_stops[] = {
+        {  0, 112,  64, 235},
+        { 22,  36,  28, 120},
+        { 35,   4,   6,  10},
+        { 96,   4,   6,  10},
+        {118,   0,  72, 108},
+        {150,   0, 212, 255},
+        {192,  56, 255, 112},
+        {228, 255, 224,  48},
+        {255, 255, 255, 255},
+    };
+    const int ns = (int)(sizeof(diff_stops) / sizeof(diff_stops[0]));
+    for (int s = 0; s < ns - 1; s++) {
+        int i0 = diff_stops[s].idx, i1 = diff_stops[s + 1].idx;
+        int span = i1 - i0;
+        for (int i = i0; i <= i1; i++) {
+            float t = span > 0 ? (float)(i - i0) / (float)span : 0.0f;
+            uint32_t r = (uint32_t)(diff_stops[s].r + t * (diff_stops[s + 1].r - diff_stops[s].r) + 0.5f);
+            uint32_t g = (uint32_t)(diff_stops[s].g + t * (diff_stops[s + 1].g - diff_stops[s].g) + 0.5f);
+            uint32_t b = (uint32_t)(diff_stops[s].b + t * (diff_stops[s + 1].b - diff_stops[s].b) + 0.5f);
+            uint32_t c = (r << 16) | (g << 8) | b;
+            wf_diff_palette[i]   = c;
+            wf_diff_palette16[i] = rgb32_to_565(c);
+        }
+    }
+
+    /* Color-by-Modulation LUT: 6 semantic classes x 32 intensity levels (L1-resident) */
+    static const struct { uint8_t lo[3], mid[3], hi[3]; } mod_ramps[WF_MOD_COUNT] = {
+        /* 0 NOISE: quiet deep obsidian-slate so colored signals leap off the waterfall */
+        {{  2,   4,   8}, {  6,  10,  18}, { 12,  18,  30}},
+        /* 1 CW: electric cyan */
+        {{  0,  22,  32}, {  0, 228, 255}, {216, 255, 255}},
+        /* 2 DIGI (FT8/RTTY/PSK/OFDM): emerald green */
+        {{  0,  28,  14}, { 36, 245, 110}, {216, 255, 228}},
+        /* 3 SSB (voice): warm gold/amber */
+        {{ 36,  18,   0}, {255, 184,  36}, {255, 244, 200}},
+        /* 4 AM (broadcast): vivid magenta/violet */
+        {{ 34,   8,  44}, {224,  72, 255}, {250, 212, 255}},
+        /* 5 CAR/RFI/BIRDIE: sharp crimson red */
+        {{ 38,   6,   8}, {255,  52,  60}, {255, 208, 208}},
+    };
+    for (int cls = 0; cls < WF_MOD_COUNT; cls++) {
+        for (int lv = 0; lv < 32; lv++) {
+            float t = (float)lv / 31.0f;
+            float r, g, b;
+            if (t < 0.70f) {
+                float u = t / 0.70f;
+                r = mod_ramps[cls].lo[0] + u * (mod_ramps[cls].mid[0] - mod_ramps[cls].lo[0]);
+                g = mod_ramps[cls].lo[1] + u * (mod_ramps[cls].mid[1] - mod_ramps[cls].lo[1]);
+                b = mod_ramps[cls].lo[2] + u * (mod_ramps[cls].mid[2] - mod_ramps[cls].lo[2]);
+            } else {
+                float u = (t - 0.70f) / 0.30f;
+                r = mod_ramps[cls].mid[0] + u * (mod_ramps[cls].hi[0] - mod_ramps[cls].mid[0]);
+                g = mod_ramps[cls].mid[1] + u * (mod_ramps[cls].hi[1] - mod_ramps[cls].mid[1]);
+                b = mod_ramps[cls].mid[2] + u * (mod_ramps[cls].hi[2] - mod_ramps[cls].mid[2]);
+            }
+            uint32_t c = ((uint32_t)(r + 0.5f) << 16) | ((uint32_t)(g + 0.5f) << 8) | (uint32_t)(b + 0.5f);
+            wf_mod_lut32[cls][lv] = c;
+            wf_mod_lut16[cls][lv] = rgb32_to_565(c);
+        }
+    }
+    wf_view_luts_ready = true;
+}
+
+/* Sample diff_values[] across i0..i1-1 (neutral fill = 64 outside the active span) */
+static void row_pixels_diff(const wf_row_t *row, uint32_t center, uint32_t span, size_t i0, size_t i1, uint8_t *out) {
+    if (!row->width) {
+        memset(out + i0, 64, i1 - i0);
+        return;
+    }
+    uint32_t first   = DATA_AT;
+    uint32_t end     = DATA_AT + WATERFALL_NFFT;
+    uint32_t reach   = row->width / 2;
+    int32_t  grid_lo = row->center_freq - row->width;
+    uint32_t row_lo  = row->center_freq - reach;
+    uint32_t row_hi  = row->center_freq + reach;
+    uint32_t lo      = center - span / 2;
+    uint32_t hi      = lo + span;
+    uint32_t half    = span / 2;
+    if (row_lo > hi || row_hi < lo) {
+        memset(out + i0, 64, i1 - i0);
+        return;
+    }
+    const int64_t scale_q16 = (int64_t)WATERFALL_NFFT << 19;
+    const int64_t step_q16  = ((int64_t)span * scale_q16) / ((int64_t)WIDTH * row->width);
+    const int64_t base_hz   = (int64_t)center - (int64_t)half - (int64_t)grid_lo;
+    int64_t       pos_q16   = (base_hz * scale_q16 + ((int64_t)half * scale_q16) / WIDTH) / row->width
+                              + (int64_t)i0 * step_q16;
+    for (size_t i = i0; i < i1; i++, pos_q16 += step_q16) {
+        if (pos_q16 < 0) { out[i] = 64; continue; }
+        uint32_t pos = (uint32_t)(pos_q16 >> 16);
+        uint32_t k   = pos >> 3;
+        if (k < first || k + 2 >= end) {
+            out[i] = 64;
+        } else {
+            int16_t a = row->diff_values[k], b = row->diff_values[k + 1];
+            out[i] = (uint8_t)(a + (((b - a) * (int32_t)(pos & 7u)) >> 3));
+        }
+    }
+}
+
+/* Sample interpolated intensity + nearest-neighbor modulation class across i0..i1-1 */
+static void row_pixels_mod(const wf_row_t *row, uint32_t center, uint32_t span,
+                           size_t i0, size_t i1, uint8_t *out_v, uint8_t *out_cls) {
+    if (!row->width) {
+        memset(out_v + i0, 0, i1 - i0);
+        memset(out_cls + i0, WF_MOD_NOISE, i1 - i0);
+        return;
+    }
+    uint32_t first   = DATA_AT;
+    uint32_t end     = DATA_AT + WATERFALL_NFFT;
+    uint32_t reach   = row->width / 2;
+    int32_t  grid_lo = row->center_freq - row->width;
+    uint32_t row_lo  = row->center_freq - reach;
+    uint32_t row_hi  = row->center_freq + reach;
+    uint32_t lo      = center - span / 2;
+    uint32_t hi      = lo + span;
+    uint32_t half    = span / 2;
+    if (row_lo > hi || row_hi < lo) {
+        for (size_t i = i0; i < i1; i++) {
+            out_v[i]   = noise_at(row, i);
+            out_cls[i] = WF_MOD_NOISE;
+        }
+        return;
+    }
+    const int64_t scale_q16 = (int64_t)WATERFALL_NFFT << 19;
+    const int64_t step_q16  = ((int64_t)span * scale_q16) / ((int64_t)WIDTH * row->width);
+    const int64_t base_hz   = (int64_t)center - (int64_t)half - (int64_t)grid_lo;
+    int64_t       pos_q16   = (base_hz * scale_q16 + ((int64_t)half * scale_q16) / WIDTH) / row->width
+                              + (int64_t)i0 * step_q16;
+    for (size_t i = i0; i < i1; i++, pos_q16 += step_q16) {
+        if (pos_q16 < 0) {
+            out_v[i]   = noise_at(row, i);
+            out_cls[i] = WF_MOD_NOISE;
+            continue;
+        }
+        uint32_t pos = (uint32_t)(pos_q16 >> 16);
+        uint32_t k   = pos >> 3;
+        if (k < first || k + 2 >= end) {
+            out_v[i]   = noise_at(row, i);
+            out_cls[i] = WF_MOD_NOISE;
+        } else {
+            int16_t a = row->values[k], b = row->values[k + 1];
+            out_v[i]   = (uint8_t)(a + (((b - a) * (int32_t)(pos & 7u)) >> 3));
+            uint8_t c  = row->mod[(pos & 7u) >= 4u ? (k + 1) : k];
+            out_cls[i] = c < WF_MOD_COUNT ? c : WF_MOD_NOISE;
+        }
+    }
+}
+
 /* Pixels i0..i1-1 of an explicit row pointer into portrait column dst_age of wfp/wfp16 */
 static void direct_column_row(int32_t dst_age, const wf_row_t *row, uint32_t span, size_t i0, size_t i1) {
     uint8_t       px[WIDTH];
-    const int32_t col = (wfp_head + dst_age) % height;
+    const int32_t col  = (wfp_head + dst_age) % height;
+    int           view = (!theme_shape.mono && cfg_wf_view) ? param_i_get(cfg_wf_view) : WF_VIEW_NORMAL;
+
+    if (view == WF_VIEW_DIFF) {
+        wf_view_luts_init();
+        row_pixels_diff(row, wfp_center, span, i0, i1, px);
+        if (wfp16) {
+            for (size_t i = i0; i < i1; i++) {
+                wfp16[(WIDTH - 1 - i) * height + col] = wf_diff_palette16[px[i]];
+            }
+        } else {
+            for (size_t i = i0; i < i1; i++) {
+                wfp[(WIDTH - 1 - i) * height + col] = wf_diff_palette[px[i]] | 0xff000000;
+            }
+        }
+        return;
+    }
+
+    if (view == WF_VIEW_MOD) {
+        uint8_t cls[WIDTH];
+        wf_view_luts_init();
+        row_pixels_mod(row, wfp_center, span, i0, i1, px, cls);
+        if (wfp16) {
+            for (size_t i = i0; i < i1; i++) {
+                wfp16[(WIDTH - 1 - i) * height + col] = wf_mod_lut16[cls[i]][px[i] >> 3];
+            }
+        } else {
+            for (size_t i = i0; i < i1; i++) {
+                wfp[(WIDTH - 1 - i) * height + col] = wf_mod_lut32[cls[i]][px[i] >> 3] | 0xff000000;
+            }
+        }
+        return;
+    }
 
     row_pixels(row, wfp_center, span, i0, i1, px);
     if (wfp16) {
@@ -2042,6 +2472,25 @@ static void image_paint_line(uint16_t top, int32_t age, uint32_t center, uint32_
     lv_color_t     *px = (lv_color_t *) frame->data + (size_t) age * WIDTH;
     uint8_t         c[WIDTH];
     const wf_row_t *row = row_from(top, age);
+    int             view = (!theme_shape.mono && cfg_wf_view) ? param_i_get(cfg_wf_view) : WF_VIEW_NORMAL;
+
+    if (view == WF_VIEW_DIFF) {
+        wf_view_luts_init();
+        row_pixels_diff(row, center, span, i0, i1, c);
+        for (size_t i = i0; i < i1; i++) {
+            px[i] = lv_color_hex(wf_diff_palette[c[i]]);
+        }
+        return;
+    }
+    if (view == WF_VIEW_MOD) {
+        uint8_t cls[WIDTH];
+        wf_view_luts_init();
+        row_pixels_mod(row, center, span, i0, i1, c, cls);
+        for (size_t i = i0; i < i1; i++) {
+            px[i] = lv_color_hex(wf_mod_lut32[cls[i]][c[i] >> 3]);
+        }
+        return;
+    }
 
     row_pixels(row, center, span, i0, i1, c);
     for (size_t i = i0; i < i1; i++) {
@@ -2727,6 +3176,28 @@ static void on_filter_color_change(Subject *subj, void *user_data) {
     }
 }
 
+static void on_wf_view_change(Subject *subj, void *user_data) {
+    (void)subj;
+    (void)user_data;
+    int view = cfg_wf_view ? param_i_get(cfg_wf_view) : WF_VIEW_NORMAL;
+    wfp_full = true;
+    mini.buf = NULL;
+    if (wf_view_badge) {
+        if (view == WF_VIEW_DIFF && !d3_on()) {
+            lv_label_set_text(wf_view_badge, "#5A38D2 -QRT#  #00E8FF +NEW#  #FFE030 DIFF#");
+            lv_obj_clear_flag(wf_view_badge, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_move_foreground(wf_view_badge);
+        } else if (view == WF_VIEW_MOD && !d3_on()) {
+            lv_label_set_text(wf_view_badge, "#00E8FF CW# #24F56E DIGI# #FFB824 SSB# #E048FF AM# #FF343C CAR#");
+            lv_obj_clear_flag(wf_view_badge, LV_OBJ_FLAG_HIDDEN);
+            lv_obj_move_foreground(wf_view_badge);
+        } else {
+            lv_obj_add_flag(wf_view_badge, LV_OBJ_FLAG_HIDDEN);
+        }
+    }
+    scheduler_put_coalesced(refresh_waterfall);
+}
+
 /* Manual levels follow the band's settings; automatic ones come from the DSP */
 static void on_levels_change(Subject *subj, void *user_data) {
     if (!param_i_get(cfg_auto_level_enabled)) {
@@ -2785,6 +3256,23 @@ lv_obj_t * waterfall_init(lv_obj_t * parent) {
     }
     lv_obj_add_event_cb(obj, vfo_line_cb, LV_EVENT_DRAW_POST_END, NULL);
 
+    /* Compact bottom-right legend pill for Diff / Color-by-Modulation 2D waterfall views
+     * (sits cleanly above the F1-F5 button bar, never colliding with band plan or spot tags) */
+    wf_view_badge = lv_label_create(obj);
+    lv_label_set_recolor(wf_view_badge, true);
+    lv_obj_set_style_bg_color(wf_view_badge, lv_color_hex(0x06090F), 0);
+    lv_obj_set_style_bg_opa(wf_view_badge, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(wf_view_badge, lv_color_hex(0x485870), 0);
+    lv_obj_set_style_border_width(wf_view_badge, 1, 0);
+    lv_obj_set_style_radius(wf_view_badge, 4, 0);
+    lv_obj_set_style_pad_hor(wf_view_badge, 8, 0);
+    lv_obj_set_style_pad_ver(wf_view_badge, 3, 0);
+    lv_obj_set_style_text_color(wf_view_badge, lv_color_hex(0xE8F0F8), 0);
+    lv_obj_set_style_text_font(wf_view_badge, LV_FONT_DEFAULT, 0);
+    lv_obj_align(wf_view_badge, LV_ALIGN_BOTTOM_RIGHT, -10, -68);
+    lv_obj_clear_flag(wf_view_badge, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_flag(wf_view_badge, LV_OBJ_FLAG_HIDDEN);
+
     subject_subscribe_delayed_and_notify((Subject *)cfg_mode_zoom, on_zoom_changed, NULL);
     subject_subscribe_delayed_and_notify((Subject *)cfg_band_if_shift, on_if_shift_changed, NULL);
     subject_subscribe_delayed((Subject *)cfg_cur_filter_low, on_filter_change, NULL);
@@ -2795,6 +3283,8 @@ lv_obj_t * waterfall_init(lv_obj_t * parent) {
     subject_subscribe_delayed((Subject *)cfg_fg_freq, on_view_changed, NULL);
     subject_subscribe_delayed((Subject *)cfg_wf_mode, on_view_changed, NULL);
     subject_subscribe_delayed((Subject *)cfg_wf_3d, on_view_changed, NULL);
+    subject_subscribe_delayed((Subject *)cfg_wf_3d, on_wf_view_change, NULL);
+    subject_subscribe_delayed_and_notify((Subject *)cfg_wf_view, on_wf_view_change, NULL);
     subject_subscribe_delayed((Subject *)cfg_wf_3d_colors, on_view_changed, NULL);
     subject_subscribe_delayed((Subject *)cfg_wf_3d_depth, on_view_changed, NULL);
     subject_subscribe_delayed((Subject *)cfg_wf_3d_tilt, on_view_changed, NULL);

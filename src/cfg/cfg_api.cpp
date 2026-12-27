@@ -99,6 +99,8 @@ ParamInt         *cfg_wf_3d_peak          = nullptr;
 ParamInt         *cfg_wf_3d_glide         = nullptr;
 ParamInt         *cfg_wf_3d_range         = nullptr;
 ParamInt         *cfg_wf_closeup          = nullptr;
+ParamInt         *cfg_wf_view             = nullptr;
+ParamInt         *cfg_eco_turbo           = nullptr;
 ParamText        *cfg_encoder_bind        = nullptr;
 ParamInt         *cfg_power_display       = nullptr;
 ParamInt         *cfg_callsign_show       = nullptr;
@@ -378,6 +380,8 @@ void cfg_api_init(void (*on_db_error)(const char *)) {
     cfg_wf_3d_glide      = &cfg_sm.p_wf_3d_glide;
     cfg_wf_3d_range      = &cfg_sm.p_wf_3d_range;
     cfg_wf_closeup       = &cfg_sm.p_wf_closeup;
+    cfg_wf_view          = &cfg_sm.p_wf_view;
+    cfg_eco_turbo        = &cfg_sm.p_eco_turbo;
     cfg_encoder_bind     = &cfg_sm.p_encoder_bind;
     cfg_power_display    = &cfg_sm.p_power_display;
     cfg_callsign_show    = &cfg_sm.p_callsign_show;

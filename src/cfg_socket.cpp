@@ -51,7 +51,9 @@ extern "C" {
     #include "band_plan.h"
     #include "cJSON.h"
     #include "countries.h"
+    #include "cpu_power.h"
     #include "digi_freqs.h"
+    #include "ghostbuster.h"
     #include "i18n.h"
     #include "meteo.h"
     #include "params/params.h"
@@ -62,6 +64,7 @@ extern "C" {
     #include "screen_main.h"
     #include "theme.h"
     #include "walkie.h"
+    #include "waterfall_view.h"
     #include "wavelog_cat.h"
 
     #include "lvgl/lvgl.h"
@@ -93,6 +96,8 @@ static const struct {
     {"wf_3d_glide", &cfg_sm.p_wf_3d_glide, 0, 3},
     {"wf_3d_range", &cfg_sm.p_wf_3d_range, 20, 60},
     {"wf_closeup", &cfg_sm.p_wf_closeup, 0, 3},     /* not on bases without IQ (closeup_shown()) */
+    {"wf_view", &cfg_sm.p_wf_view, 0, 2},           /* 0=Normal, 1=Diff ("What Changed?"), 2=Color-by-Modulation */
+    {"eco_turbo", &cfg_sm.p_eco_turbo, 0, 1},       /* 0=Full 1008 MHz, 1=Auto Eco-Turbo */
     {"wf_fixed_jump", &cfg_sm.p_wf_fixed_jump, 0, 2},  /* Fixed mode: live, waterfall_view.c reads them */
     {"wf_fixed_after", &cfg_sm.p_wf_fixed_after, 0, 2},
     {"auto_level", &cfg_sm.p_auto_level_enabled, 0, 1},
@@ -563,6 +568,15 @@ static const char *pos_get(char *out, size_t size, int *l) {
     return NULL;
 }
 
+static void ghost_check_cb(void *arg) {
+    *(bool *)arg = ghostbuster_start();
+}
+
+static void ghost_clear_cb(void *arg) {
+    (void)arg;
+    ghostbuster_clear();
+}
+
 /* The answer to one request line */
 static int handle_line(const char *line, char *out, size_t size) {
     cJSON      *req  = cJSON_Parse(line);
@@ -602,6 +616,28 @@ static int handle_line(const char *line, char *out, size_t size) {
             l += tx_own_fields(out + l, size - l);
             l += snprintf(out + l, size - l, "}\n");
         }
+    } else if (!strcmp(name->valuestring, "ghost_check")) {
+        bool started = false;
+        if (!scheduler_call(ghost_check_cb, &started)) {
+            err = "Busy, try again";
+        } else if (!started) {
+            err = "Ghost busy or TX";
+        }
+    } else if (!strcmp(name->valuestring, "ghost_clear")) {
+        if (!scheduler_call(ghost_clear_cb, NULL)) err = "Busy, try again";
+    } else if (!strcmp(name->valuestring, "ghost_status")) {
+        char sum[128];
+        ghostbuster_last_summary(sum, sizeof(sum));
+        l = snprintf(out, size, "{\"t\":\"ghost\",\"busy\":%d,\"summary\":\"%s\"}\n",
+                     ghostbuster_is_busy() ? 1 : 0, sum);
+    } else if (!strcmp(name->valuestring, "wf_base_reset")) {
+        waterfall_baseline_reset();
+    } else if (!strcmp(name->valuestring, "eco_status")) {
+        char st[128];
+        cpu_power_status_str(st, sizeof(st));
+        l = snprintf(out, size, "{\"t\":\"eco\",\"auto\":%d,\"eco\":%d,\"khz\":%u,\"cpus\":%d,\"text\":\"%s\"}\n",
+                     (int)cfg_sm.p_eco_turbo.get(), cpu_power_is_eco() ? 1 : 0,
+                     cpu_power_cur_khz(), cpu_power_online_cpus(), st);
     } else {
         err = "Unknown command";
     }

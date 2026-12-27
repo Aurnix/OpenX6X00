@@ -38,6 +38,9 @@ extern "C" {
 #include "screen_light.h"
 #include "rtty_send.h"
 #include "apps_menu.h"
+#include "cpu_power.h"
+#include "ghostbuster.h"
+#include "waterfall_view.h"
 }
 #include "voice.h"
 
@@ -152,6 +155,16 @@ static const char *wf_mode_label() {
 
 static const char *wf_3d_label() {
     return cfg_sm.p_wf_3d.get() ? "WF\n3D" : "WF\n2D";
+}
+
+static const char *wf_view_label() {
+    static const char *const names[] = {"Normal", "Diff", "Mod"};
+    int32_t v = cfg_sm.p_wf_view.get();
+    return text("WF View:\n%s", (v >= 0 && v <= 2) ? names[v] : "Normal");
+}
+
+static const char *eco_turbo_label() {
+    return cfg_sm.p_eco_turbo.get() ? "Eco:\nAuto" : "Eco:\nFull";
 }
 
 /* Label shows the span the button selects */
@@ -334,6 +347,58 @@ static button_data_t btn_span_wider = fn_btn(span_wider_label, controls_span_wid
 static button_data_t btn_span_narrower = fn_btn(span_narrower_label, controls_span_narrower, &cfg_sm.p_mode_zoom);
 static button_data_t btn_screen_rec = fn_btn(screen_rec_label, [](button_data_t *) { screen_rec_toggle(); }, NULL);
 
+/* Turbo RX tools (MFK 5:5): WF View (Normal / Diff / Color-by-Mod), Ghostbuster IMD/Birdie Check, Eco-Turbo */
+static button_data_t btn_wf_view = {
+    .type = BTN_TEXT_FN,
+    .label_fn = wf_view_label,
+    .press = [](button_data_t *b) {
+        int32_t next = (cfg_sm.p_wf_view.get() + 1) % 3;
+        cfg_sm.p_wf_view.set(next);
+        static const char *const names[] = {"Normal", "Diff (What Changed?)", "Color-by-Modulation"};
+        msg_update_text_fmt("WF View: %s", names[next]);
+        buttons_refresh(b);
+    },
+    .hold = [](button_data_t *) {
+        waterfall_baseline_reset();
+        msg_update_text_fmt("WF Diff baseline reset");
+    },
+    .subj = (Subject *)&cfg_sm.p_wf_view,
+};
+static button_data_t btn_ghost_check = {
+    .type = BTN_TEXT,
+    .label = "Ghost\nCheck",
+    .press = [](button_data_t *) { ghostbuster_start(); },
+    .hold = [](button_data_t *) {
+        ghostbuster_clear();
+        msg_update_text_fmt("Ghost tags cleared");
+    },
+};
+static button_data_t btn_eco_turbo = {
+    .type = BTN_TEXT_FN,
+    .label_fn = eco_turbo_label,
+    .press = [](button_data_t *b) {
+        int32_t next = !cfg_sm.p_eco_turbo.get();
+        cfg_sm.p_eco_turbo.set(next);
+        msg_update_text_fmt("Eco-Turbo: %s", next ? "Auto (648 MHz idle)" : "Full (1008 MHz)");
+        buttons_refresh(b);
+    },
+    .hold = [](button_data_t *) {
+        char st[96];
+        cpu_power_status_str(st, sizeof(st));
+        msg_update_text_fmt("%s", st);
+    },
+    .subj = (Subject *)&cfg_sm.p_eco_turbo,
+};
+static button_data_t btn_wf_base_rst = {
+    .type = BTN_TEXT,
+    .label = "WF Base\nReset",
+    .press = [](button_data_t *) {
+        waterfall_baseline_reset();
+        ghostbuster_clear();
+        msg_update_text_fmt("WF baseline reset & tags cleared");
+    },
+};
+
 /* KEY */
 static button_data_t btn_key_speed = knob([] { return text("Speed:\n%i wpm", cfg_sm.p_key_speed.get()); },
                                           CTRL_KEY_SPEED, &cfg_sm.p_key_speed);
@@ -449,8 +514,9 @@ buttons_page_t buttons_page_rtty = {{&btn_rtty_p1, &btn_rtty_rate, &btn_rtty_shi
 /* ---- pages and groups; buttons_init() links the page buttons of a group in a ring ---- */
 
 static button_data_t btn_vol_p1 = page_btn("(VOL 1:2)"), btn_vol_p2 = page_btn("(VOL 2:2)");
-static button_data_t btn_mfk_p1 = page_btn("(MFK 1:4)"), btn_mfk_p2 = page_btn("(MFK 2:4)"),
-                     btn_mfk_p3 = page_btn("(MFK 3:4)"), btn_mfk_p4 = page_btn("(MFK 4:4)");
+static button_data_t btn_mfk_p1 = page_btn("(MFK 1:5)"), btn_mfk_p2 = page_btn("(MFK 2:5)"),
+                     btn_mfk_p3 = page_btn("(MFK 3:5)"), btn_mfk_p4 = page_btn("(MFK 4:5)"),
+                     btn_mfk_p5 = page_btn("(MFK 5:5)");
 static button_data_t btn_app_p1 = page_btn("(APP 1:7)"), btn_app_p2 = page_btn("(APP 2:7)"),
                      btn_app_p3 = page_btn("(APP 3:7)"), btn_app_p4 = page_btn("(APP 4:7)"),
                      btn_app_p5 = page_btn("(APP 5:7)"), btn_app_p6 = page_btn("(APP 6:7)"),
@@ -467,6 +533,7 @@ static buttons_page_t page_mfk_1 = {{&btn_mfk_p1, &btn_rit, &btn_xit, &btn_zoom,
 static buttons_page_t page_mfk_2 = {{&btn_mfk_p2, &btn_agc, &btn_comp, &btn_if_shift, &btn_vox}};
 static buttons_page_t page_mfk_3 = {{&btn_mfk_p3, &btn_wf_mode, &btn_span_wider, &btn_span_narrower, &btn_screen_rec}};
 static buttons_page_t page_mfk_4 = {{&btn_mfk_p4, &btn_wf_3d, &btn_3d_depth, &btn_3d_tilt, &btn_3d_floor}};
+static buttons_page_t page_mfk_5 = {{&btn_mfk_p5, &btn_wf_view, &btn_ghost_check, &btn_eco_turbo, &btn_wf_base_rst}};
 
 static buttons_page_t page_app_1 = {{&btn_app_p1, &btn_modes, &btn_cluster, &btn_swr, &btn_rec}};
 static buttons_page_t page_app_2 = {{&btn_app_p2, &btn_settings, &btn_cwt, &btn_field, &btn_chans}};
@@ -494,7 +561,7 @@ static buttons_page_t page_mem_1 = {{&btn_mem_p1, &btn_mem[0], &btn_mem[1], &btn
 static buttons_page_t page_mem_2 = {{&btn_mem_p2, &btn_mem[4], &btn_mem[5], &btn_mem[6], &btn_mem[7]}};
 
 buttons_group_t buttons_group_gen = {&buttons_page_vol_1, &page_vol_2,
-                                     &page_mfk_1, &page_mfk_2, &page_mfk_3, &page_mfk_4};
+                                     &page_mfk_1, &page_mfk_2, &page_mfk_3, &page_mfk_4, &page_mfk_5};
 buttons_group_t buttons_group_app = {&page_app_1, &page_app_2, &page_app_3, &page_app_4, &page_app_5, &page_app_6, &page_app_7};
 buttons_group_t buttons_group_key = {&page_key_1, &page_key_2, &page_cw_1, &page_cw_2};
 buttons_group_t buttons_group_dfn = {&page_dfn_1, &page_dfn_2, &page_dfn_3};

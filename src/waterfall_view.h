@@ -56,3 +56,13 @@ void waterfall_redraw();
 int     waterfall_pending_rows(void);
 void    waterfall_vblank_tick(void);
 int32_t waterfall_next_tick_ms(void);
+
+/* 2D Waterfall view modes (cfg_wf_view): Normal, Diff ("What Changed?"), Color-by-Modulation */
+typedef enum {
+    WF_VIEW_NORMAL = 0,
+    WF_VIEW_DIFF   = 1,
+    WF_VIEW_MOD    = 2,
+} wf_view_mode_t;
+
+/* Immediately re-learn the Diff baseline from incoming frames (any thread) */
+void waterfall_baseline_reset(void);

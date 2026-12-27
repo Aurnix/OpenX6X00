@@ -393,6 +393,13 @@ class SettingsManager {
     // (wf_closeup_span_hz()); not on bases without IQ (HW_CAP_PSD)
     Parameter<int32_t> p_wf_closeup{"wf_closeup", 2, 0, 3,
         StorageType::GLOBAL, pending_writes_, &global_params_};
+    // 2D waterfall view mode: 0 = Normal, 1 = Diff ("What Changed?" baseline-subtracted), 2 = Color-by-Modulation
+    Parameter<int32_t> p_wf_view{"wf_view", 0, 0, 2,
+        StorageType::GLOBAL, pending_writes_, &global_params_};
+    // Eco-Turbo automatic power manager: 1 = Auto (648 MHz + 2 cores + wlan0 power_save in idle 2D RX,
+    // instant boost to 1008 MHz + 4 cores for dialogs/decoders/3D/TX/input), 0 = Full 1008 MHz
+    Parameter<int32_t> p_eco_turbo{"eco_turbo", 1, 0, 1,
+        StorageType::GLOBAL, pending_writes_, &global_params_};
     // String mapping encoder (cfg_ctrl_t) positions to bind values
     // (ENCODER_BIND_VOL/ENCODER_BIND_MFK/ENCODER_BIND_NONE). GLOBAL: persisted in the flat `params` table under key
     // "encoder_bind", matching the legacy src/cfg key for DB compatibility.

@@ -43,6 +43,7 @@
 extern "C" {
     #include "audio.h"
     #include "closeup_view.h"
+    #include "ghostbuster.h"
     #include "meter.h"
     #include "radio.h"
     #include "recorder.h"
@@ -673,6 +674,10 @@ static void frame_out(uint64_t now, bool tx, uint32_t base_freq) {
     }
     if (astro_is_active()) {
         astro_push_spectrum(wf_lin, wf_db, WATERFALL_NFFT, span, base_freq ? base_freq : cur_freq, tx);
+    }
+    if (ghostbuster_is_busy()) {
+        uint32_t gb_freq = base_freq ? base_freq : (cur_freq ? cur_freq : (uint32_t)cfg_sm.cp_fg_freq.get());
+        ghostbuster_push_spectrum(wf_db, WATERFALL_NFFT, span, gb_freq, tx);
     }
 
     if (waterfall_enabled.load(std::memory_order_relaxed))

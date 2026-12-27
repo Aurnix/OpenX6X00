@@ -1,13 +1,14 @@
 /*
  *  SPDX-License-Identifier: LGPL-2.1-or-later
  *
- *  OpenX6X00 - The processor at full speed (cpu_power.c)
+ *  OpenX6X00 Turbo - Eco-Turbo Automatic Power Manager (cpu_power.c)
  *
- *  The radios run their four cores at 1008 MHz all the time: the kernel's "performance" governor, as their kernels
- *  start. v0.3.11 had a Processor setting whose Saves power put the kernel's "ondemand" governor on from 480 MHz up.
- *  On the bench X6200 it ran no cooler, the base's data came late about once a second ("Flow reset" in the log) and
- *  once the audio server stopped, so v0.3.12 took it out. A radio that v0.3.11 left on it runs at full speed again from
- *  the next start of the GUI (an update restarts it), without a restart of the radio.
+ *  In idle 2D RX, pins cpufreq statically to 648 MHz (1.04 V, zero governor
+ *  sampling jitter), hotplugs Cores 2-3 offline, and enables wlan0 power_save.
+ *  Instantly boosts back to 1008 MHz + 4 cores + wlan0 full-power on any dialog,
+ *  3D waterfall, 60 Hz waterfall, TX/ATU/SWR, recorder, Ghostbuster sweep, or
+ *  knob/key input (with 3.5 s cool-down hysteresis). All sysfs/hotplug writes
+ *  run on a background worker thread so the LVGL thread never blocks.
  *
  *  Copyright (c) 2026 Joeri Van Dooren ON6URE / Guru-RF
  */
@@ -15,6 +16,8 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -29,8 +32,17 @@ extern "C" {
  * be read or written */
 int cpu_power_restore(const char *cpufreq_dir);
 
-/* LVGL thread, at the start: cpu_power_restore on the radio's cpufreq files (the PC build leaves its own alone) */
+/* LVGL thread, at the start: restores cpufreq and starts Eco-Turbo manager (no-op on HOST_BUILD) */
 void cpu_power_start(void);
+
+/* Request instant TURBO boost (1008 MHz + 4 cores) for at least hold_ms milliseconds. Any thread. */
+void cpu_power_boost(uint32_t hold_ms);
+
+/* Current Eco-Turbo telemetry (any thread). */
+bool     cpu_power_is_eco(void);
+uint32_t cpu_power_cur_khz(void);
+int      cpu_power_online_cpus(void);
+void     cpu_power_status_str(char *buf, size_t size);
 
 #ifdef __cplusplus
 }
