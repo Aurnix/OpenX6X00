@@ -91,11 +91,13 @@ static void buttons_press(int n, bool hold) {
 #define radio_get_state()         0
 #define RADIO_RX                  0
 #define band_keep_end()           ((void)0)
+#define winlink_mode_back()       ((void)0)
 #define radio_poweroff()          other()
 #define say_lock(v)               ((void)(v), other())
 #define toggle_freq_lock()        0
 #define lock_reset_start()        ((void)0)
 #define lock_reset_stop()         ((void)0)
+#define rtty_send_front_key(key)  ((void)(key), false)     /* none of RTTY's boxes up: tools/rtty_keyboard has them */
 #define vnet_ptt_key(state)       false
 #define side_ptt_key(state)       ((void)(state), other())
 

@@ -54,6 +54,7 @@
 #include "charger_step.h"
 #include "dial_lock.h"
 #include "dialog_cw_kbd.h"
+#include "winlink.h"
 #include "winlink_mail.h"
 #include "voice_messages.h"
 #include "audio.h"
@@ -709,6 +710,7 @@ static void close_apps(void) {
         app_mem_save("RTTY");
         mem_load(MEM_BACKUP_ID);
     }
+    rtty_send_close();      /* its text box is no window of dialog_destruct()'s: it stayed over the buttons (#498) */
     rtty_set_state(RTTY_OFF);
     radio_set_digi_cap(false);
     panel_update_visibility(false);
@@ -1547,9 +1549,10 @@ static void front_key_cb(lv_event_t *e) {
     if (woke && ev->state == KEYPAD_PRESS && ev->key >= KEYPAD_F1 && ev->key <= KEYPAD_F5) {
         woke_key = ev->key;
     }
-    /* The Log QSO box up: a key of the buttons under it only closes it. Acting, it opened a second box or took the
-     * knob from this one, and the box stayed until a power off (#381) */
-    if (ev->state == KEYPAD_PRESS && cw_field_log_front_key(ev->key)) {
+    /* The Log QSO box up, or the on-screen keyboard of one of RTTY's boxes: a key of the buttons under it only closes
+     * it. Acting, it opened a second box or took the knob from this one, and the box stayed until a power off (#381,
+     * #498) */
+    if (ev->state == KEYPAD_PRESS && (cw_field_log_front_key(ev->key) || rtty_send_front_key(ev->key))) {
         woke_key = ev->key;     /* the rest of this press does nothing */
     }
     if (woke_key != KEYPAD_UNKNOWN && ev->key == woke_key) {
@@ -1651,8 +1654,10 @@ static void front_key_cb(lv_event_t *e) {
             } else if (hold) {
                 msg_update_text_fmt("Power off");
                 cluster_client_stop();      /* the cluster link closed, not left to time out at the node */
-                if (radio_get_state() == RADIO_RX)
+                if (radio_get_state() == RADIO_RX) {
                     band_keep_end();        /* the Scanner or Propagation open: the dials back first, never on the air */
+                    winlink_mode_back();    /* Winlink under way: not in its USB-D at the next start */
+                }
                 radio_poweroff();
             }
             break;
@@ -3001,8 +3006,10 @@ static void power_off_cb(lv_timer_t *t) {
     msg_update_text_fmt("Power off");
     radio_set_charger(true);
     cluster_client_stop();
-    if (radio_get_state() == RADIO_RX)
+    if (radio_get_state() == RADIO_RX) {
         band_keep_end();
+        winlink_mode_back();
+    }
     radio_poweroff();
 }
 

@@ -169,7 +169,7 @@ Baseband shows which base the radio runs.
 
 #### OpenX6X00's own X6200 base
 
-An X6200 that runs OpenX6X00's own base (1.2.4-rfg0; how to get and write it:
+An X6200 that runs OpenX6X00's own base (1.2.4-rfg1; how to get and write it:
 [The X6200's base firmware](#the-x6200s-base-firmware)) has three settings
 that Xiegu's base has not. With Xiegu's base they are hidden and nothing of
 them is sent.
@@ -340,12 +340,13 @@ are the ones with every app shown.
   nothing; on the main screen it still works as ESC. Held, it is still one
   press.
 - A text box (a call, a message, a password) takes Enter as OK. Without a
-  keyboard the on-screen keyboard is under it: its tick is OK, its keyboard
-  key (bottom left) closes the box and nothing is taken or sent. With a
-  keyboard a line under the text says it: Enter OK, Esc or the MFK held
-  closes the box, nothing taken or sent. Up to v0.3.12 the MFK's hold did
-  nothing there, and a keyboard without an Esc key had no way out but OK
-  (issue #280).
+  keyboard the on-screen keyboard is under it: its Enter, its tick and the
+  hand mic's F-INP are OK, its keyboard key (bottom left) closes the box and
+  nothing is taken or sent. Up to v0.3.15 the on-screen Enter and F-INP did
+  nothing (issue #498). With a keyboard a line under the text says it: Enter
+  OK, Esc or the MFK held closes the box, nothing taken or sent. Up to
+  v0.3.12 the MFK's hold did nothing there, and a keyboard without an Esc
+  key had no way out but OK (issue #280).
 
 Knobs. On the main screen the main knob tunes, and VOL and the MFK each turn
 one control of their own list. The two lines over the buttons say which
@@ -964,7 +965,7 @@ setting is kept with the others.
 From a computer over SSH, the same steps: `tools/base_update/fetch.sh`
 (`fetch.sh ours` for OpenX6X00's own), then `tools/base_update/build.sh` and
 `tools/base_update/flash.sh root@<radio> --check` or `--flash` (`--to 1.0.7`,
-`--to 1.2.4-rfg0`, `--file FILE.xgf`, `--recover`).
+`--to 1.2.4-rfg1`, `--file FILE.xgf`, `--recover`).
 
 ### The X6100's base firmware
 
@@ -4323,7 +4324,9 @@ First steps:
    tells them you are here; those that hear you answer and come first,
    "heard you" with their report. A card turns red only for a message to you. Turn the MFK onto a card and press:
    the conversations open on that station.
-5. ESC or the top knob stops sending; the next ESC leaves the app.
+5. While a message is queued or transmitting, F4 becomes Stop TX on every
+   JS8 page, including chat. Tap Stop TX, press F4 or press the MFK to stop
+   sending. ESC also stops sending from the board or chat.
 
 Nothing sends by itself: AUTO (automatic replies), HB (heartbeats) and HB ACK
 are off every time the app opens.
@@ -4597,10 +4600,16 @@ or NTP).
 - After the update WSPR beacons go out at 0.2 W until you choose another
   power. Before, WSPR used the radio's power, and its Power button changed
   it for SSB and the other apps too.
-- The message is the callsign, the first 4 characters of the locator and
-  that power. Compound calls with a `/` can't be sent. Without a callsign or
-  a locator (Settings > General > STATION, or a GPS fix when WSPR opens) TX
-  next and TX % say which one is missing and stay off.
+- A standard beacon sends the callsign, the first 4 characters of the
+  locator and the power. For a compound call such as `XX0/XX0XXX`, the
+  first beacon on each band sends the full call and power (Type 2). With
+  a 6-character locator, the next beacon on that band sends the locator,
+  a hash of the full call and the power (Type 3). The two alternate.
+  TX next still sends one beacon per press. With a 4-character locator,
+  each compound beacon sends the full call and power only.
+- If WSPR cannot encode the callsign or locator, TX next and TX % show
+  an error and stay off. Check Settings > General > STATION. A GPS fix
+  when WSPR opens also supplies the locator.
 - The main knob moves the TX audio offset (1410-1590 Hz).
 - Upload: the spots of each cycle go to WSPRnet (plain HTTP over WiFi). The
   status line counts what was sent and what failed. Each cycle's spots go
@@ -5040,8 +5049,10 @@ Frequency and mode come back when the app closes.
   about 8 s at 8/250).
 - Dial (page 2): the MFK moves the VFO in 1 kHz steps, up to 50 kHz either
   side; hold goes back to the standard frequency.
-- DX call and RST (page 2): the DX call is taken from "DE <call>" in the
-  received text, or typed in; hold clears it.
+- On page 2, type the DX call or let the decoder pick it up. A callsign
+  on its own fills an empty DX call. A call after `DE` updates it even
+  during a contact. Hold DX call to clear the call and both reports.
+  Press RST snt to step the middle digit (signal strength).
 - TX: Free Text, or the macros (pages 3-5: press sends, hold edits; an empty
   text deletes). Page 6: Ext tune, a carrier at the TX frequency for an
   external tuner. Tokens `<MYCALL>`, `<CALL>`, `<RST>`, `<RSTR>`. Stop TX ends
@@ -5053,10 +5064,13 @@ Frequency and mode come back when the app closes.
 - The macros can also be edited on the web configurator's Macros page.
 - What is received and sent is kept on the card, a file a day (see
   [Text log of the keyboard modes](#text-log-of-the-keyboard-modes)).
-- The apps don't log QSOs themselves yet. A QSO logged from the browser
-  panel's Log tab while one is open goes into the log in its mode: PSK31 or
-  PSK63 (ADIF mode PSK with that submode), OLIVIA or CONTESTI (see
-  [Browser panel](#browser-panel)).
+- In PSK, press RST rcv on page 6 to step the received strength. Hold
+  either report button to reset that report to 599. Check DX call and
+  press Log QSO on page 6 to save the contact as PSK31 or PSK63. Both
+  your station callsign and DX call are required. The contact goes into
+  the active Field Ops log or the day's log, and the worked list.
+- The [browser panel](#browser-panel) Log tab also records the mode of
+  the open app, including Olivia and Contestia.
 
 ### JTTY
 
@@ -5162,8 +5176,8 @@ the text.
   while the card's DATA partition is not mounted.
 - The web configurator's Logs page lists the days under the QSOs: read one
   in the browser, download it, or delete it.
-- These lines are not QSOs: to log a QSO in these modes, use the Log tab of
-  the [browser panel](#browser-panel).
+- To log a contact, press Log QSO on page 6 in RTTY or PSK, or use the
+  [browser panel](#browser-panel) Log tab in any of these modes.
 
 ### RTTY
 
@@ -5183,6 +5197,7 @@ under [Waterfall](#waterfall)).
 | 3 macros | CQ, Answer, Report, Stop TX |
 | 4 macros | TNX, 73, QRZ, Stop TX |
 | 5 | Power, Ext tune, Clear, Preset |
+| 6 logging | DX call, RST snt, RST rcv, Log QSO |
 
 Up to v0.3.13 RTTY had two pages: the decoder's and Power.
 
@@ -5191,7 +5206,7 @@ Up to v0.3.13 RTTY had two pages: the decoder's and Power.
   mark is the higher radio frequency in either. The transmitter takes mark
   and space as the decoder does, Reverse too: what you copy right goes out
   right.
-- Preset (page 5; held F1 on page 1 goes there): RTTY starts on 50 baud,
+- Preset (page 5): RTTY starts on 50 baud,
   Shift 450 and Reverse On, for the weather stations, and the button shows
   Weather. A press sets Rate, Shift and Reverse for ham RTTY at once (Ham,
   "45.45 Bd, 170 Hz, Reverse Off" in the message); a press on Ham goes back
@@ -5200,9 +5215,20 @@ Up to v0.3.13 RTTY had two pages: the decoder's and Power.
   transmitter from the next transmission, and the three are kept as when
   turned with the knob.
 - Send... (page 2) opens a line to type, up to 199 characters; Enter (or
-  the on-screen keyboard's tick) sends it, Esc closes it unsent (with a
-  keyboard the MFK held too). With a USB or Bluetooth keyboard, a letter or
-  digit typed on the main screen opens the line with it in.
+  the on-screen keyboard's tick) sends it and, with nothing typed, only
+  closes it. Esc, or the on-screen keyboard's keyboard key (bottom left),
+  closes it unsent (with a keyboard the MFK held too). With a USB or
+  Bluetooth keyboard, a letter or digit typed on the main screen opens the
+  line with it in.
+- Without a keyboard the on-screen one lies over the buttons while you type
+  the line, the DX call, a report or a macro. A key of those buttons (F1 to
+  F5, GEN, APP, KEY, MSG, DFN, DFL and VM) closes it as Esc does, nothing
+  sent or kept, and does nothing else; the next press is the button's again.
+  Stop TX still stops a transmission, and the line stays. PTT and the band
+  and mode keys work with it up. Up to v0.3.15 its Enter did nothing, nor
+  did a slow press of the MFK on its tick or keyboard key, and a key of the
+  buttons acted under it, so it could stay over them until the radio was
+  turned off (issue #498).
 - A transmission starts with half a second of mark, three LTRS (the diddle
   a receiver finds the characters on) and CR LF, so your text starts on a
   line of its own at the other end, and each line ends with CR LF. A line
@@ -5219,13 +5245,22 @@ Up to v0.3.13 RTTY had two pages: the decoder's and Power.
 - Macros (pages 3 and 4; CapsLock+1 to CapsLock+6 on a keyboard): press
   sends, hold edits the name and then the text (an empty text deletes, the
   ones after move up). `<MYCALL>` is your callsign (Settings > General >
-  STATION), `<CALL>` the DX call, `<RST>` the report you send (RST snt:
-  press steps the strength, hold goes back to 599), `<RSTR>` the one you
-  got. The DX call is taken from "DE <call>" in what RTTY decodes, or typed
-  in with DX call (hold clears it and the reports); a macro with `<CALL>`
-  and no DX call is not sent. PSK and Olivia have the same DX call and
-  reports. The macros are kept in `/mnt/rtty_macros.txt`, also on the web
-  configurator's Macros page, and read each time RTTY opens.
+  STATION), `<CALL>` the DX call, `<RST>` the report you send and `<RSTR>`
+  the report you receive. A macro with `<CALL>` needs a DX call. PSK and
+  Olivia share the same call and reports. RTTY reads `/mnt/rtty_macros.txt`
+  each time it opens. You can also edit it on the web configurator's
+  Macros page.
+- DX call on pages 2 and 6 opens a box for typing the call. A decoded
+  call such as `9A7B` in `CQ TEST 9A7B 9A7B` fills an empty box. A call
+  after `DE` replaces the current call. Hold DX call to clear the call
+  and reset both reports.
+- Press RST snt or RST rcv to edit all three digits with the on-screen
+  or external keyboard. For example, enter `579` for strength 7. Hold
+  the button to reset that report to `599`.
+- Hold F1 on page 1 to reach page 6. Check DX call and both reports,
+  then press Log QSO. Both your station callsign and DX call are
+  required. The contact goes into the active Field Ops log or the day's
+  log, and the worked list.
 - TX goes through the same path as FT8 and PSK: power capped at 7 W (Power,
   page 5), the ALC levelling (see
   [Digital-mode TX level](#digital-mode-tx-level)), the SWR protection,
@@ -5469,8 +5504,9 @@ open it too (Settings > Keys > FRONT KEYS, LONG PRESS: APP CW Keyboard).
   app.
 - Without a keyboard: a press of the MFK, or Send, with the line empty opens
   the on-screen keyboard. Turn the MFK to a key and press to type it; OK (the
-  tick) keys the line, the keyboard key at the bottom left closes it without
-  sending. With a line typed on a keyboard, the MFK press or Send keys it.
+  tick or Enter) keys the line, the keyboard key at the bottom left closes it
+  without sending. With a line typed on a keyboard, the MFK press or Send
+  keys it.
 - Turning the MFK (or the arrow keys) sets the speed, 5 to 60 WPM, the same
   as KEY > Speed; the head of the window shows it.
 - The log: what was sent dim, the line on the air bright up to the key and
@@ -8477,7 +8513,8 @@ Setting it up:
    - Mode: Pat's QSY to a gateway sets USB-D (USB is kept), and so does the
      modem's first key in any other mode, for a connection with no
      frequency in it (a call typed in): up to v0.3.12 it keyed in the
-     dial's mode, in CW with almost no power. While an app holds the mode
+     dial's mode, in CW with almost no power. After the connection the mode
+     from before is back (below). While an app holds the mode
      (the CW Trainer, an SSTV transmission) it does not key: "Winlink: no
      TX, the radio is in CW, not USB-D (an app holds the mode)".
    - Filter: whether the RX filter (and the TX filter, on a base that has
@@ -8617,6 +8654,16 @@ Connecting to a gateway:
   the radio's other digital modes. To tune the antenna on the gateway's
   frequency before the call, connect from [APP > Mail](#mail-on-the-radio):
   its first press puts the radio there and transmits nothing.
+- A second or two after the connection the mode from before is back: LSB
+  where the radio was in LSB, on the gateway's band and on the one Pat tunes
+  back to, however the connection began or ended. USB-D stays only where it
+  was the mode before. A mode you choose yourself during the connection stays
+  too, but not LSB-D, which the SSB button makes of USB-D. With FT8, the
+  Scanner or another app open that puts the radio back when it closes, the
+  mode comes back after that; after a gateway chosen in the mailbox with no
+  connection made, in a minute. Up to v0.3.15 the radio was left in USB-D
+  (issue #466): a microphone's PTT gives no power in it, and a press of the
+  SSB button only goes to LSB-D (hold the button for LSB or USB).
 - ARDOP keys the radio the way the radio's own digital modes do, and
   identifies with your callsign in CW. Its call carries your callsign too
   and counts as an ID: no ID frame keys the radio by itself about 9 minutes
@@ -8910,21 +8957,22 @@ web mailbox.
   connection", or "Pat just tuned the radio for a connection, try again in a
   moment" in the 4 seconds after Pat tuned). Back, another band or closing the app
   without calling takes the radio back to where it was before the first
-  press, and so does the end of the connection, as Pat's own tune back does
-  for a connection from the web mailbox; a dial you turned yourself in
-  between stays where you put it. After Set freq you can also connect from
-  the web mailbox: the radio is then left on the gateway's frequency, where
-  Pat found it. The mode stays USB-D, as after any
-  Winlink connection.
+  press, in the mode it was in, and so does the end of the connection, as
+  Pat's own tune back does for a connection from the web mailbox; a dial you
+  turned yourself in between stays where you put it. After Set freq you can
+  also connect from the web mailbox: the radio is then left on the gateway's
+  frequency, where Pat found it, in the mode from before.
 - After call (the list's second button page, CONNECT 2:2; or After a call
   from the radio on the Winlink page; issue #336) says what the radio does
   once that connection is over. Go back, the default, is the above. Stay:
-  the radio is left on the gateway's frequency, in USB-D, after the
-  connection, and also when you leave the list or close the app after Set
-  freq without calling; the frequency it was on before is not brought back,
-  the VFO simply stays where the gateway was. The next press on that gateway
-  is a Set freq again, which moves nothing. It is for connections from this
-  list only: one from the web mailbox ends as Pat ends it.
+  the radio is left on the gateway's frequency after the connection, and
+  also when you leave the list or close the app after Set freq without
+  calling; the frequency it was on before is not brought back, the VFO
+  simply stays where the gateway was. The mode does come back, to the one
+  this band was in before Set freq (up to v0.3.15 it stayed USB-D). The next
+  press on that gateway is a Set freq again, which moves nothing. It is for
+  connections from this list only: one from the web mailbox ends as Pat ends
+  it.
 - A gateway with no frequency in Pat's list is called
   where the radio is: Connect, twice within 5 seconds. Up to v0.3.13 the
   radio changed frequency only as it began to transmit.
@@ -9001,7 +9049,8 @@ on**, as you would during a connection you made.
   (P2P) on 7101.5 kHz, ARDOP, and the radio transmits for it"). Tune there and
   set the power first, and run the antenna tuner then if it needs one.
 - Listen: Off/On turns it on. The radio stays where the dial is, in USB-D
-  unless it is in USB already (as for a connection), and Pat listens with
+  unless it is in USB already (as for a connection; the mode from before is
+  back once Listen is off and no call is under way), and Pat listens with
   the modem chosen (Modem, page 2): ARDOP, or VARA HF with Mercury or XARA.
   The page says "Listening for calls to N0BBB on 7101.5 kHz, ARDOP", the top
   right of every page of the app "Listening 7101.5", and the Winlink page's
