@@ -98,7 +98,8 @@ static int32_t          phosphor_view;  /* RF centre (Hz) phosphor[] currently h
 static uint8_t          phosphor_zoom;
 static uint16_t         phosphor_lut16[256];
 static uint32_t         phosphor_lut32[256];
-static uint32_t         phosphor_lut_bg = 0xdeadbeefu;
+static uint32_t         phosphor_lut_bg  = 0xdeadbeefu;
+static uint32_t         phosphor_lut_sig = 0xdeadbeefu;
 static int32_t          strip_h;
 static int32_t          drawn_markers[16];
 
@@ -744,9 +745,42 @@ static void fill_columns(float min, float max, lv_coord_t shift) {
     }
 }
 
-/* Build 256-entry Digital Phosphor (DPO) heat-map LUT: panel bg -> deep indigo -> electric cyan -> gold -> white-hot */
+/* Build 256-entry Digital Phosphor (DPO) heat-map LUT:
+ *  - Custom themes with their own waterfall palette (Night, NERV, Ops Room, Codec): follow wf_palette seamlessly
+ *    from panel bg so Night stays 100% red/crimson and NERV stays molten magma with zero blue/white glare.
+ *  - Built-in default themes (waterfall_n == 0): classic panel bg -> deep indigo -> cyan -> gold -> white-hot. */
 static void phosphor_lut_sync(uint32_t bg) {
-    if (phosphor_lut_bg == bg) return;
+    bool     use_wf = (theme_shape.waterfall_n > 0 && wf_palette != NULL);
+    uint32_t sig    = use_wf ? (wf_palette[64] ^ (wf_palette[160] * 33u) ^ (wf_palette[255] * 131u) ^ 1u) : 0u;
+    if (phosphor_lut_bg == bg && phosphor_lut_sig == sig) return;
+
+    uint8_t br = (bg >> 16) & 0xff, bgc = (bg >> 8) & 0xff, bb = bg & 0xff;
+
+    if (use_wf) {
+        for (int v = 0; v < 256; v++) {
+            uint8_t r, g, b;
+            if (v == 0) {
+                r = br; g = bgc; b = bb;
+            } else {
+                uint32_t wc = wf_palette[v];
+                uint8_t  wr = (wc >> 16) & 0xff, wg = (wc >> 8) & 0xff, wb = wc & 0xff;
+                if (v < 24) {
+                    r = (uint8_t)(br  + ((int)wr - (int)br)  * v / 24);
+                    g = (uint8_t)(bgc + ((int)wg - (int)bgc) * v / 24);
+                    b = (uint8_t)(bb  + ((int)wb - (int)bb)  * v / 24);
+                } else {
+                    r = wr; g = wg; b = wb;
+                }
+            }
+            uint32_t c32 = 0xff000000u | ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
+            phosphor_lut32[v] = c32;
+            phosphor_lut16[v] = sp_rgb32_to_565(c32);
+        }
+        phosphor_lut_bg  = bg;
+        phosphor_lut_sig = sig;
+        return;
+    }
+
     static const struct { uint8_t idx, r, g, b; } stops[] = {
         {  0,   0,   0,   0}, /* replaced by bg */
         { 18,  10,  26,  72}, /* faint QRN midnight indigo */
@@ -757,7 +791,6 @@ static void phosphor_lut_sync(uint32_t bg) {
         {255, 255, 255, 255}, /* white-hot core */
     };
     const int nstops = (int)(sizeof(stops) / sizeof(stops[0]));
-    uint8_t br = (bg >> 16) & 0xff, bgc = (bg >> 8) & 0xff, bb = bg & 0xff;
 
     for (int v = 0; v < 256; v++) {
         uint8_t r, g, b;
@@ -780,7 +813,8 @@ static void phosphor_lut_sync(uint32_t bg) {
         phosphor_lut32[v] = c32;
         phosphor_lut16[v] = sp_rgb32_to_565(c32);
     }
-    phosphor_lut_bg = bg;
+    phosphor_lut_bg  = bg;
+    phosphor_lut_sig = sig;
 }
 
 static inline void phosphor_add(uint8_t *col, int y, int h, uint8_t amt) {

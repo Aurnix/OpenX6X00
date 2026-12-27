@@ -1080,7 +1080,7 @@ static void open_cb(lv_obj_t *parent) {
     globe_engine_init();
 
     /* Match the radio's active theme automatically & sync F3 button text */
-    if (strcasecmp(theme_shape.name, "NERV") == 0) {
+    if (strcasecmp(theme_shape.name, "NERV") == 0 || strcasecmp(theme_shape.name, "Night") == 0) {
         cur_style = GLOBE_STYLE_NERV;
     }
 
