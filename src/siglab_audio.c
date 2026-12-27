@@ -10,6 +10,7 @@
  */
 
 #include "siglab_internal.h"
+#include "siglab_comint.h"
 
 #include <math.h>
 #include <pthread.h>
@@ -64,16 +65,25 @@ static atomic_bool       g_inited        = ATOMIC_VAR_INIT(false);
 static atomic_bool       g_aud_reset_req = ATOMIC_VAR_INIT(false);
 static atomic_int        g_aud_pb_lo     = ATOMIC_VAR_INIT(120);
 static atomic_int        g_aud_pb_hi     = ATOMIC_VAR_INIT(3200);
+static atomic_bool       g_subchan_narrow = ATOMIC_VAR_INIT(false);
+static atomic_uint_least32_t g_meta_rf_hz = ATOMIC_VAR_INIT(0);
+static atomic_int        g_meta_rmode    = ATOMIC_VAR_INIT(2);
+static atomic_int        g_meta_mod      = ATOMIC_VAR_INIT(SIGLAB_MOD_NOISE);
 static siglab_aud_snap_t g_snap;
 
 /* Audio-thread-private shadow scalars (zero cross-thread races with siglab_audio_reset) */
-static float g_priv_obw      = 0.0f;
-static float g_priv_flux     = 0.0f;
-static bool  g_priv_valid    = false;
-static float g_priv_cyc_rate = 0.0f;
-static float g_priv_cyc_snr  = 0.0f;
-static bool  g_priv_cyc_ff   = false;
-static bool  g_z_last_dec    = false;
+static float g_priv_obw       = 0.0f;
+static float g_priv_flux      = 0.0f;
+static bool  g_priv_valid     = false;
+static float g_priv_cyc_rate  = 0.0f;
+static float g_priv_cyc_snr   = 0.0f;
+static bool  g_priv_cyc_ff    = false;
+static float g_priv_hcyc_rate = 0.0f;
+static float g_priv_hcyc_snr  = 0.0f;
+static bool  g_z_last_dec     = false;
+static float g_comint_buf_re[512];
+static float g_comint_buf_im[512];
+static int   g_comint_buf_n   = 0;
 
 /* Windows & Hilbert coefficients */
 static float g_hilb_coeff[HILB_TAPS];
@@ -325,10 +335,13 @@ static void audio_reset_internal(void) {
     g_priv_obw      = 0.0f;
     g_priv_flux     = 0.0f;
     g_priv_valid    = false;
-    g_priv_cyc_rate = 0.0f;
-    g_priv_cyc_snr  = 0.0f;
-    g_priv_cyc_ff   = false;
-    g_z_last_dec    = false;
+    g_priv_cyc_rate  = 0.0f;
+    g_priv_cyc_snr   = 0.0f;
+    g_priv_cyc_ff    = false;
+    g_priv_hcyc_rate = 0.0f;
+    g_priv_hcyc_snr  = 0.0f;
+    g_z_last_dec     = false;
+    g_comint_buf_n   = 0;
 
     memset(g_aud_ring, 0, sizeof(g_aud_ring));
     g_aud_pos = g_aud_filled = g_aud_hop = 0;
@@ -379,6 +392,16 @@ void siglab_audio_set_passband(int32_t lo_hz, int32_t hi_hz) {
     if (hi_hz > (int32_t)SIGLAB_AUD_MAX_HZ) hi_hz = (int32_t)SIGLAB_AUD_MAX_HZ;
     atomic_store_explicit(&g_aud_pb_lo, lo_hz, memory_order_relaxed);
     atomic_store_explicit(&g_aud_pb_hi, hi_hz, memory_order_relaxed);
+}
+
+void siglab_audio_set_subchan_mode(bool narrow_isolate) {
+    atomic_store_explicit(&g_subchan_narrow, narrow_isolate, memory_order_relaxed);
+}
+
+void siglab_audio_set_rf_meta(uint32_t center_rf_hz, int radio_mode, siglab_mod_t stage1_mod) {
+    atomic_store_explicit(&g_meta_rf_hz, center_rf_hz, memory_order_relaxed);
+    atomic_store_explicit(&g_meta_rmode, radio_mode, memory_order_relaxed);
+    atomic_store_explicit(&g_meta_mod,   (int)stage1_mod, memory_order_relaxed);
 }
 
 void siglab_audio_reset(void) {
@@ -735,6 +758,9 @@ static void run_high_cyclic(void) {
         }
     }
 
+    g_priv_hcyc_rate = hz;
+    g_priv_hcyc_snr  = sn;
+
     pthread_mutex_lock(&g_aud_lock);
     g_snap.hcyc_rate_hz = hz;
     g_snap.hcyc_snr_db  = sn;
@@ -871,9 +897,36 @@ static void run_audio_fft(void) {
         crest = 10.0f * log10f(pk_lin / am + 1e-9f);
     }
 
-    /* Update continuous baseband NCO & LPF smoothly (snap immediately on first valid frame!) */
+    /* Update continuous baseband NCO & LPF smoothly (snap immediately on first valid frame!)
+     * In Narrow Sub-Channelizer mode, snap tightly to the strongest local peak (±250 Hz OBW)
+     * so a single 50 Hz FT8 or 170 Hz RTTY emission is isolated out of a crowded 2.8 kHz passband! */
+    bool subchan = atomic_load_explicit(&g_subchan_narrow, memory_order_relaxed);
     if (pk_db - noise_db >= 7.0f) {
         float tgt_fc = clampf(centroid, 250.0f, 2800.0f);
+        float target_lpf = clampf(0.65f * fmaxf(obw99, 160.0f), 140.0f, 1800.0f);
+        if (subchan) {
+            float pk_hz = (float)pk_k * AUD_BIN_HZ;
+            int sb0 = pk_k - (int)(260.0f / AUD_BIN_HZ);
+            int sb1 = pk_k + (int)(260.0f / AUD_BIN_HZ);
+            if (sb0 < nb0) sb0 = nb0;
+            if (sb1 > nb1) sb1 = nb1;
+            float s_ex = 0.0f, s_wf = 0.0f;
+            int   sl = pk_k, sr = pk_k;
+            for (int k = sb0; k <= sb1; k++) {
+                float ex = g_aud_psd_ema[k] - ex_thr;
+                if (ex > 0.0f) {
+                    s_ex += ex;
+                    s_wf += ex * ((float)k * AUD_BIN_HZ);
+                    if (k < sl) sl = k;
+                    if (k > sr) sr = k;
+                }
+            }
+            tgt_fc = clampf((s_ex > 1e-15f) ? (s_wf / s_ex) : pk_hz, 200.0f, 3000.0f);
+            float local_obw = (float)(sr - sl + 1) * AUD_BIN_HZ;
+            target_lpf = clampf(0.65f * fmaxf(local_obw, 100.0f), 90.0f, 320.0f);
+            obw99 = fminf(obw99, fmaxf(local_obw, 25.0f));
+            centroid = tgt_fc;
+        }
         if (!g_bb_fc_locked) {
             g_bb_fc_hz = tgt_fc;
             g_bb_fc_locked = true;
@@ -882,8 +935,7 @@ static void run_audio_fft(void) {
             g_bb_fc_hz = g_bb_fc_hz * 0.65f + tgt_fc * 0.35f;
             if (fabsf(tgt_fc - g_bb_fc_hz) > 200.0f) g_z_ema_init = false;
         }
-        float target_lpf = clampf(0.65f * fmaxf(obw99, 160.0f), 140.0f, 1800.0f);
-        if (fabsf(target_lpf - g_bb_lpf_hz) > 55.0f) {
+        if (fabsf(target_lpf - g_bb_lpf_hz) > 35.0f) {
             g_bb_lpf_hz = target_lpf;
             biquad_set_lpf(&g_bb_lpf, g_bb_lpf_hz, AUD_FS);
         }
@@ -1505,6 +1557,20 @@ void siglab_audio_push(unsigned int n, const float *samples) {
         g_bb_pos = (g_bb_pos + 1) & (BB_RING - 1);
         if (g_bb_filled < BB_RING) g_bb_filled++;
         g_bb_hop++;
+
+        /* Lock-free 512-sample batch push into Core 2/3 Pocket COMINT burst ring */
+        g_comint_buf_re[g_comint_buf_n] = br;
+        g_comint_buf_im[g_comint_buf_n] = bi;
+        if (++g_comint_buf_n >= 512) {
+            siglab_comint_push_bb(g_comint_buf_re, g_comint_buf_im, 512,
+                                  g_bb_fc_hz, g_priv_obw,
+                                  g_priv_cyc_rate, g_priv_cyc_snr,
+                                  g_priv_hcyc_rate, g_priv_hcyc_snr,
+                                  (siglab_mod_t)atomic_load_explicit(&g_meta_mod, memory_order_relaxed),
+                                  atomic_load_explicit(&g_meta_rf_hz, memory_order_relaxed),
+                                  atomic_load_explicit(&g_meta_rmode, memory_order_relaxed));
+            g_comint_buf_n = 0;
+        }
 
         g_dec4_ar += br; g_dec4_ai += bi;
         if (++g_dec4_cnt >= 4) {

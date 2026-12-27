@@ -9,6 +9,7 @@
  */
 
 #include "siglab_internal.h"
+#include "siglab_comint.h"
 #include "radio_types.h"
 
 #include <math.h>
@@ -50,6 +51,13 @@ static atomic_int  g_filter_to         = 2800;
 static atomic_int  g_span_hz           = 100000;
 static atomic_bool g_rf_hold_clear_req = false;
 static atomic_bool g_rf_roi_reset_req  = false;
+static atomic_bool g_subchan_mode      = false;
+static atomic_bool g_cma_view          = false;
+
+/* Wideband 2D Waterfall Signal Extractor (±48 kHz persistent emission tracker) */
+static siglab_emit_t g_emits[SIGLAB_MAX_EMITS];
+static float         g_emit_miss[SIGLAB_MAX_EMITS];
+static int           g_emit_n = 0;
 
 static pthread_mutex_t g_rep_lock = PTHREAD_MUTEX_INITIALIZER;
 static siglab_report_t g_rep;
@@ -172,9 +180,14 @@ void siglab_open(void) {
     siglab_audio_init();
     siglab_audio_reset();
     siglab_classify_reset();
+    siglab_comint_start();
+    siglab_comint_reset();
 
     pthread_mutex_lock(&g_rep_lock);
     memset(&g_rep, 0, sizeof(g_rep));
+    memset(g_emits, 0, sizeof(g_emits));
+    memset(g_emit_miss, 0, sizeof(g_emit_miss));
+    g_emit_n = 0;
     g_rep.cyc_max_hz = 275.0f;
     g_rep.aud_max_hz = SIGLAB_AUD_MAX_HZ;
     g_rep.fhist_span_hz = 400.0f;
@@ -202,6 +215,7 @@ void siglab_open(void) {
 
 void siglab_close(void) {
     atomic_store_explicit(&g_active, false, memory_order_release);
+    siglab_comint_stop();
 }
 
 bool siglab_is_active(void) {
@@ -313,6 +327,31 @@ void siglab_set_hold(bool hold) {
 
 bool siglab_get_hold(void) {
     return atomic_load_explicit(&g_hold, memory_order_relaxed);
+}
+
+void siglab_trigger_scf(bool high_rate) {
+    siglab_comint_trigger_scf(high_rate);
+}
+
+void siglab_request_capture(void) {
+    siglab_comint_request_capture();
+}
+
+void siglab_set_subchan_mode(bool narrow_isolate) {
+    atomic_store_explicit(&g_subchan_mode, narrow_isolate, memory_order_relaxed);
+    siglab_audio_set_subchan_mode(narrow_isolate);
+}
+
+bool siglab_get_subchan_mode(void) {
+    return atomic_load_explicit(&g_subchan_mode, memory_order_relaxed);
+}
+
+void siglab_set_cma_view(bool show_cma) {
+    atomic_store_explicit(&g_cma_view, show_cma, memory_order_relaxed);
+}
+
+bool siglab_get_cma_view(void) {
+    return atomic_load_explicit(&g_cma_view, memory_order_relaxed);
 }
 
 bool siglab_get_report(siglab_report_t *out) {
@@ -653,6 +692,151 @@ static void detect_rfi_comb(const cand_peak_t *peaks, int np, int32_t target_off
 
 /* ==================== Engine A2: RF Spectrum Purity + Report Assembly ==================== */
 
+/* ---- Wideband 2D Waterfall Signal Extractor (±48 kHz persistent emission tracker) ---- */
+static void update_signal_extractor(const float *db_psd, int n, float bin_hz, float noise_db,
+                                    int comb_count, float comb_step, int32_t comb_base, bool reset_tracks) {
+    if (reset_tracks) {
+        memset(g_emits, 0, sizeof(g_emits));
+        memset(g_emit_miss, 0, sizeof(g_emit_miss));
+        g_emit_n = 0;
+    }
+
+    int margin = n / 25;
+    if (margin < 6) margin = 6;
+    float thr = noise_db + 7.5f;
+    int   max_gap = (int)fmaxf(1.0f, 240.0f / bin_hz);
+
+    typedef struct { int32_t c_hz; float bw_hz; float snr_db; char tag[12]; } det_emit_t;
+    det_emit_t dets[24];
+    int n_det = 0;
+
+    int b = margin;
+    while (b < n - margin && n_det < 24) {
+        if (db_psd[b] < thr) { b++; continue; }
+        int b0 = b, b1 = b, gap = 0, pk_b = b;
+        float pk_v = db_psd[b];
+        b++;
+        while (b < n - margin) {
+            if (db_psd[b] >= thr) {
+                b1 = b;
+                gap = 0;
+                if (db_psd[b] > pk_v) { pk_v = db_psd[b]; pk_b = b; }
+            } else {
+                if (++gap > max_gap) break;
+            }
+            b++;
+        }
+        float snr = pk_v - noise_db;
+        if (snr < 9.0f) continue;
+        float bw = (float)(b1 - b0 + 1) * bin_hz;
+        int32_t c_hz = (int32_t)lrintf((((float)(b0 + b1) * 0.5f) - (float)n * 0.5f) * bin_hz);
+
+        const char *tag = "FSK";
+        bool on_comb = false;
+        if (comb_count >= 3 && comb_step >= 1500.0f) {
+            float k_f = ((float)c_hz - (float)comb_base) / comb_step;
+            float err = fabsf(k_f - roundf(k_f)) * comb_step;
+            if (err <= 320.0f) on_comb = true;
+        }
+        if (on_comb && bw < 1400.0f) tag = "COMB";
+        else if (bw >= 7500.0f)      tag = "RADR";
+        else if (bw >= 4200.0f)      tag = "WIDE";
+        else if (bw >= 1700.0f) {
+            float pk_off = ((float)pk_b - 0.5f * (float)(b0 + b1)) / (float)(b1 - b0 + 1);
+            float sh_l = (pk_b >= 4) ? db_psd[pk_b - 4] : noise_db;
+            float sh_r = (pk_b + 4 < n) ? db_psd[pk_b + 4] : noise_db;
+            tag = (fabsf(pk_off) < 0.16f && (pk_v - fmaxf(sh_l, sh_r)) >= 7.0f) ? "AM" : "SSB";
+        } else if (bw < 190.0f) {
+            tag = "CW";
+        }
+
+        dets[n_det].c_hz   = c_hz;
+        dets[n_det].bw_hz  = bw;
+        dets[n_det].snr_db = snr;
+        snprintf(dets[n_det].tag, sizeof(dets[n_det].tag), "%s", tag);
+        n_det++;
+    }
+
+    bool matched_det[24];
+    memset(matched_det, 0, sizeof(matched_det));
+
+    /* Associate detections to existing tracks */
+    for (int i = 0; i < g_emit_n; i++) {
+        int   best_d = -1;
+        float best_dist = 1e9f;
+        for (int d = 0; d < n_det; d++) {
+            if (matched_det[d]) continue;
+            float dist = fabsf((float)(dets[d].c_hz - g_emits[i].center_hz));
+            float gate = fmaxf(450.0f, 0.55f * (dets[d].bw_hz + g_emits[i].bw_hz));
+            if (dist <= gate && dist < best_dist) { best_dist = dist; best_d = d; }
+        }
+        if (best_d >= 0) {
+            matched_det[best_d] = true;
+            if (!g_emits[i].active) g_emits[i].bursts++;
+            g_emits[i].active    = true;
+            g_emits[i].center_hz = (int32_t)lrintf((float)g_emits[i].center_hz * 0.70f + (float)dets[best_d].c_hz * 0.30f);
+            g_emits[i].bw_hz     = g_emits[i].bw_hz * 0.75f + dets[best_d].bw_hz * 0.25f;
+            g_emits[i].snr_db    = g_emits[i].snr_db * 0.65f + dets[best_d].snr_db * 0.35f;
+            g_emits[i].age_s    += 0.036f;
+            snprintf(g_emits[i].tag, sizeof(g_emits[i].tag), "%s", dets[best_d].tag);
+            g_emit_miss[i] = 0.0f;
+        } else {
+            g_emits[i].active = false;
+            g_emit_miss[i]   += 0.036f;
+        }
+    }
+
+    /* Evict tracks missing > 3.5 s */
+    int out_n = 0;
+    for (int i = 0; i < g_emit_n; i++) {
+        if (g_emit_miss[i] <= 3.5f) {
+            if (out_n != i) {
+                g_emits[out_n]     = g_emits[i];
+                g_emit_miss[out_n] = g_emit_miss[i];
+            }
+            out_n++;
+        }
+    }
+    g_emit_n = out_n;
+
+    /* Spawn new tracks for unmatched detections */
+    for (int d = 0; d < n_det; d++) {
+        if (matched_det[d]) continue;
+        int slot = -1;
+        if (g_emit_n < SIGLAB_MAX_EMITS) {
+            slot = g_emit_n++;
+        } else {
+            float worst = dets[d].snr_db;
+            for (int i = 0; i < g_emit_n; i++) {
+                float sc = g_emits[i].snr_db - (g_emits[i].active ? 0.0f : 12.0f);
+                if (sc < worst) { worst = sc; slot = i; }
+            }
+        }
+        if (slot >= 0) {
+            g_emits[slot].center_hz = dets[d].c_hz;
+            g_emits[slot].bw_hz     = dets[d].bw_hz;
+            g_emits[slot].snr_db    = dets[d].snr_db;
+            g_emits[slot].age_s     = 0.036f;
+            g_emits[slot].bursts    = 1;
+            g_emits[slot].active    = true;
+            snprintf(g_emits[slot].tag, sizeof(g_emits[slot].tag), "%s", dets[d].tag);
+            g_emit_miss[slot] = 0.0f;
+        }
+    }
+
+    /* Sort tracks: active first, then strongest SNR */
+    for (int i = 0; i < g_emit_n; i++) {
+        for (int j = i + 1; j < g_emit_n; j++) {
+            bool swap = (!g_emits[i].active && g_emits[j].active) ||
+                        (g_emits[i].active == g_emits[j].active && g_emits[j].snr_db > g_emits[i].snr_db);
+            if (swap) {
+                siglab_emit_t te = g_emits[i]; g_emits[i] = g_emits[j]; g_emits[j] = te;
+                float tm = g_emit_miss[i]; g_emit_miss[i] = g_emit_miss[j]; g_emit_miss[j] = tm;
+            }
+        }
+    }
+}
+
 void siglab_push_spectrum(const float *lin_psd, const float *db_psd, uint16_t n_bins, uint32_t span_hz,
                           uint32_t center_hz, bool tx) {
     if (!siglab_is_active() || atomic_load_explicit(&g_hold, memory_order_relaxed))
@@ -691,8 +875,10 @@ void siglab_push_spectrum(const float *lin_psd, const float *db_psd, uint16_t n_
         g_anchor_cursor = cur_hz;
         g_rf_hold_init  = false;
         reset_iq_history();
-        if (vfo_jumped || tx_changed || mode_changed)
+        if (vfo_jumped || tx_changed || mode_changed) {
             siglab_audio_reset();
+            siglab_comint_reset();
+        }
     }
     g_last_center = center_hz;
     g_last_tx     = tx;
@@ -975,6 +1161,9 @@ void siglab_push_spectrum(const float *lin_psd, const float *db_psd, uint16_t n_
         sym_p = (p_l + p_u > 1e-18f) ? clampf((p_l - p_u) / (p_l + p_u), -1.0f, 1.0f) : 0.0f;
     }
 
+    /* 5b. Wideband 2D Waterfall Signal Extractor (±48 kHz persistent emission tracker) */
+    update_signal_extractor(db_psd, n, bin_hz, noise_db, comb_count, comb_step, comb_base, vfo_jumped);
+
     /* 6. Pull Audio & IQ snapshots and assemble report */
     siglab_aud_snap_t as;
     siglab_audio_get_snap(&as);
@@ -1009,6 +1198,14 @@ void siglab_push_spectrum(const float *lin_psd, const float *db_psd, uint16_t n_
     rep.comb_on_cursor = comb_on_cur;
     rep.peak_n         = np;
     memcpy(rep.peaks, peaks, (size_t)np * sizeof(siglab_peak_t));
+    rep.emit_n         = g_emit_n;
+    if (g_emit_n > 0) memcpy(rep.emits, g_emits, (size_t)g_emit_n * sizeof(siglab_emit_t));
+    siglab_comint_get_report(&rep.comint);
+    rep.comint.subchan_locked = siglab_get_subchan_mode() && as.valid;
+    if (as.valid) {
+        rep.comint.subchan_fc_hz = as.centroid_hz;
+        rep.comint.subchan_bw_hz = as.obw99_hz;
+    }
     memcpy(rep.rf_db, disp_rf, sizeof(disp_rf));
     memcpy(rep.rf_hold_db, g_rf_hold, sizeof(g_rf_hold));
     rep.cyc_max_hz     = 275.0f;
@@ -1155,6 +1352,7 @@ void siglab_push_spectrum(const float *lin_psd, const float *db_psd, uint16_t n_
     }
 
     siglab_classify_run(&rep, &ex);
+    siglab_audio_set_rf_meta(center_hz, rmode, rep.mod);
 
     pthread_mutex_lock(&g_rep_lock);
     g_rep = rep;

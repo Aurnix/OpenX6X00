@@ -40,6 +40,8 @@ typedef enum {
     VIEW_PURITY,
     VIEW_CONST,
     VIEW_CLASS,
+    VIEW_COMINT,
+    VIEW_SCF,
     VIEW_COUNT,
 } siglab_view_t;
 
@@ -48,18 +50,22 @@ static void close_cb(void);
 static void rotary_cb(int32_t steps);
 static void view_cb(button_data_t *b);
 static void snap_cb(button_data_t *b);
+static void snap_long_cb(button_data_t *b);
 static void qsy_cb(button_data_t *b);
+static void qsy_long_cb(button_data_t *b);
 static void bw_cb(button_data_t *b);
 static void hold_cb(button_data_t *b);
 static void hold_long_cb(button_data_t *b);
 
 static const char *view_label(void);
+static const char *snap_label(void);
+static const char *qsy_label(void);
 static const char *bw_label(void);
 static const char *hold_label(void);
 
 static button_data_t btn_view = {.type = BTN_TEXT_FN, .label_fn = view_label, .press = view_cb};
-static button_data_t btn_snap = {.type = BTN_TEXT,    .label = "Snap\nPeak",  .press = snap_cb};
-static button_data_t btn_qsy  = {.type = BTN_TEXT,    .label = "QSY\nCursor", .press = qsy_cb};
+static button_data_t btn_snap = {.type = BTN_TEXT_FN, .label_fn = snap_label, .press = snap_cb, .hold = snap_long_cb};
+static button_data_t btn_qsy  = {.type = BTN_TEXT_FN, .label_fn = qsy_label,  .press = qsy_cb,  .hold = qsy_long_cb};
 static button_data_t btn_bw   = {.type = BTN_TEXT_FN, .label_fn = bw_label,   .press = bw_cb};
 static button_data_t btn_hold = {.type = BTN_TEXT_FN, .label_fn = hold_label, .press = hold_cb, .hold = hold_long_cb};
 
@@ -240,6 +246,22 @@ static void draw_view_rf_cyc(lv_draw_ctx_t *ctx, lv_coord_t x0, lv_coord_t y0, l
         draw_box(ctx, obw_x1 - adj_w, py + ph - 12, adj_w, 12, ac_col, LV_OPA_20, ac_col, LV_OPA_50, 0);
     if (obw_x2 + adj_w <= px + pw)
         draw_box(ctx, obw_x2, py + ph - 12, adj_w, 12, ac_col, LV_OPA_20, ac_col, LV_OPA_50, 0);
+
+    /* Wideband 2D Signal Extractor active emission brackets across ±48 kHz */
+    for (int e = 0; e < rep.emit_n && e < 8; e++) {
+        if (!rep.emits[e].active) continue;
+        float f_lo = (float)rep.emits[e].center_hz - rep.emits[e].bw_hz * 0.5f;
+        float f_hi = (float)rep.emits[e].center_hz + rep.emits[e].bw_hz * 0.5f;
+        lv_coord_t ex1 = px + (lv_coord_t)((0.5f + f_lo / span_hz) * (float)pw);
+        lv_coord_t ex2 = px + (lv_coord_t)((0.5f + f_hi / span_hz) * (float)pw);
+        if (ex1 < px) ex1 = px;
+        if (ex2 > px + pw) ex2 = px + pw;
+        if (ex2 < ex1 + 3) ex2 = ex1 + 3;
+        lv_color_t ec = (strcmp(rep.emits[e].tag, "COMB") == 0) ? lv_color_hex(0xFF6E40) : lv_color_hex(0x69F0AE);
+        draw_seg(ctx, ex1, py + 2, ex2, py + 2, ec, 2, LV_OPA_80);
+        draw_seg(ctx, ex1, py + 2, ex1, py + 6, ec, 1, LV_OPA_80);
+        draw_seg(ctx, ex2, py + 2, ex2, py + 6, ec, 1, LV_OPA_80);
+    }
 
     /* Harmonic comb tick marks anchored on actual comb base offset across the full visible span */
     if (rep.comb_count >= 3 && rep.comb_step_hz >= 1500.0f) {
@@ -474,10 +496,17 @@ static void draw_view_const(lv_draw_ctx_t *ctx, lv_coord_t x0, lv_coord_t y0, lv
     lv_coord_t rx0  = x0 + sq_w + gap;
     lv_coord_t rw   = w - sq_w - gap;
 
-    /* ---- Left square: Baseband I/Q Vector Scope ---- */
+    /* ---- Left square: Baseband I/Q Vector Scope (Raw or Blind CMA Equalized) ---- */
+    bool use_cma = siglab_get_cma_view() && rep.comint.cma_valid;
     draw_box(ctx, x0, y0, sq_w, h, bg, LV_OPA_COVER, border, LV_OPA_COVER, 4);
-    draw_txt(ctx, &sony_14, lv_color_hex(0xB0C4DE), x0 + 8, y0 + 4, sq_w - 16, LV_TEXT_ALIGN_LEFT,
-             rep.const_from_aud ? "AUDIO BASEBAND I/Q" : "RF IQ BASEBAND");
+    if (use_cma) {
+        char chdr[40];
+        snprintf(chdr, sizeof(chdr), "CMA EQ  EVM %.0f%% (%+.1fdB)", rep.comint.cma_evm_pct, rep.comint.cma_gain_db);
+        draw_txt(ctx, &sony_14, lv_color_hex(0xFFD54F), x0 + 6, y0 + 4, sq_w - 12, LV_TEXT_ALIGN_LEFT, chdr);
+    } else {
+        draw_txt(ctx, &sony_14, lv_color_hex(0xB0C4DE), x0 + 8, y0 + 4, sq_w - 16, LV_TEXT_ALIGN_LEFT,
+                 rep.const_from_aud ? "AUDIO BASEBAND I/Q" : "RF IQ BASEBAND");
+    }
 
     lv_coord_t cx = x0 + sq_w / 2;
     lv_coord_t cy = y0 + 22 + (h - 28) / 2;
@@ -490,12 +519,21 @@ static void draw_view_const(lv_draw_ctx_t *ctx, lv_coord_t x0, lv_coord_t y0, lv
     draw_box(ctx, cx - rad, cy - rad, rad * 2, rad * 2, bg, LV_OPA_TRANSP, grid, LV_OPA_90, rad);
     draw_box(ctx, cx - rad / 2, cy - rad / 2, rad, rad, bg, LV_OPA_TRANSP, grid, LV_OPA_60, rad / 2);
 
-    /* Plot 192 I/Q dots (older dim cyan -> newer bright yellow-cyan) */
-    for (int i = 0; i < SIGLAB_IQ_PTS; i++) {
-        lv_coord_t px = cx + (lv_coord_t)(rep.iq_re[i] * (float)(rad - 2));
-        lv_coord_t py = cy - (lv_coord_t)(rep.iq_im[i] * (float)(rad - 2));
-        lv_color_t c  = (i > SIGLAB_IQ_PTS * 2 / 3) ? lv_color_hex(0x00E5FF) : lv_color_hex(0x00838F);
-        draw_box(ctx, px - 1, py - 1, 3, 3, c, LV_OPA_COVER, c, 0, 1);
+    /* Plot I/Q dots (CMA gold when equalized, else older dim cyan -> newer bright cyan) */
+    if (use_cma) {
+        for (int i = 0; i < SIGLAB_CMA_PTS; i++) {
+            lv_coord_t px = cx + (lv_coord_t)(rep.comint.cma_re[i] * (float)(rad - 2));
+            lv_coord_t py = cy - (lv_coord_t)(rep.comint.cma_im[i] * (float)(rad - 2));
+            lv_color_t c  = (i > SIGLAB_CMA_PTS * 2 / 3) ? lv_color_hex(0xFFD54F) : lv_color_hex(0xFFA000);
+            draw_box(ctx, px - 1, py - 1, 3, 3, c, LV_OPA_COVER, c, 0, 1);
+        }
+    } else {
+        for (int i = 0; i < SIGLAB_IQ_PTS; i++) {
+            lv_coord_t px = cx + (lv_coord_t)(rep.iq_re[i] * (float)(rad - 2));
+            lv_coord_t py = cy - (lv_coord_t)(rep.iq_im[i] * (float)(rad - 2));
+            lv_color_t c  = (i > SIGLAB_IQ_PTS * 2 / 3) ? lv_color_hex(0x00E5FF) : lv_color_hex(0x00838F);
+            draw_box(ctx, px - 1, py - 1, 3, 3, c, LV_OPA_COVER, c, 0, 1);
+        }
     }
 
     /* ---- Right top: Instantaneous Frequency f_i(t) (stats match plotted source!) ---- */
@@ -676,12 +714,250 @@ static void draw_view_class(lv_draw_ctx_t *ctx, lv_coord_t x0, lv_coord_t y0, lv
 
         if (rep.hcyc_snr_db >= 7.0f)
             snprintf(v, sizeof(v), "%.0f (+%.0f)", rep.hcyc_rate_hz, rep.hcyc_snr_db);
+        else if (rep.comint.cnn_valid)
+            snprintf(v, sizeof(v), "%s %d%%", siglab_mod_short_name(rep.comint.cnn_top_mod), rep.comint.cnn_conf_pct);
         else
             snprintf(v, sizeof(v), "---");
-        draw_txt(ctx, &sony_14, dim, rx + 8,  fy, 68, LV_TEXT_ALIGN_LEFT,  "HiCyc Hz");
-        draw_txt(ctx, &sony_14, rep.hcyc_snr_db >= 7.0f ? lv_color_hex(0xFF80AB) : dim,
+        draw_txt(ctx, &sony_14, dim, rx + 8,  fy, 68, LV_TEXT_ALIGN_LEFT,
+                 (rep.hcyc_snr_db >= 7.0f) ? "HiCyc Hz" : "2D CNN");
+        draw_txt(ctx, &sony_14, (rep.hcyc_snr_db >= 7.0f) ? lv_color_hex(0xFF80AB) :
+                 (rep.comint.cnn_valid ? mod_color(rep.comint.cnn_top_mod) : dim),
                  rx + 76, fy, rw - 84, LV_TEXT_ALIGN_RIGHT, v);
     }
+}
+
+/* ---- Thermal RGB Palette for 2D Cyclostationary SCF Heatmap ---- */
+static lv_color_t scf_heat_color(uint8_t v) {
+    if (v < 48)  return lv_color_make(8, 12 + v / 3, 24 + v);
+    if (v < 112) { int t = v - 48;  return lv_color_make(8 + t / 4, 28 + t * 2, 72 + t * 2); }
+    if (v < 180) { int t = v - 112; return lv_color_make(24 + t * 3, 156 + t, 200 - t * 2); }
+    { int t = v - 180; int g = 224 + t / 3; if (g > 255) g = 255; return lv_color_make(255, g, 64 + t * 2); }
+}
+
+/* ---- View 4: Pocket COMINT (Stage-2 Bitstream ACF + Wideband Extractor + Physics/CNN) ---- */
+
+static void draw_view_comint(lv_draw_ctx_t *ctx, lv_coord_t x0, lv_coord_t y0, lv_coord_t w, lv_coord_t h) {
+    lv_color_t bg     = lv_color_hex(0x0A0E14);
+    lv_color_t grid   = lv_color_hex(0x1E2A38);
+    lv_color_t border = lv_color_hex(0x2E4054);
+    lv_color_t dim    = lv_color_hex(0x8899AA);
+    lv_color_t white  = lv_color_hex(0xECEFF1);
+
+    lv_coord_t gap   = 6;
+    lv_coord_t top_h = (h * 47) / 100;
+    lv_coord_t bot_y = y0 + top_h + gap;
+    lv_coord_t bot_h = h - top_h - gap;
+
+    /* ---- Top Panel: Stage-2 Blind Demod & Bitstream Autocorrelation R_b(L) ---- */
+    draw_box(ctx, x0, y0, w, top_h, bg, LV_OPA_COVER, border, LV_OPA_COVER, 4);
+    char hdr[96];
+    if (rep.comint.s2_valid) {
+        snprintf(hdr, sizeof(hdr), "STAGE-2 BITSTREAM ACF  %.1f Bd (%d sym)",
+                 rep.comint.s2_baud_hz, rep.comint.s2_bits_n);
+        draw_txt(ctx, &sony_14, lv_color_hex(0x00E5FF), x0 + 8, y0 + 3, w - 190, LV_TEXT_ALIGN_LEFT, hdr);
+        draw_txt(ctx, &sony_14,
+                 (rep.comint.s2_frame_corr >= 0.22f) ? lv_color_hex(0xFFD54F) : dim,
+                 x0 + w - 188, y0 + 3, 180, LV_TEXT_ALIGN_RIGHT, rep.comint.s2_proto);
+    } else {
+        draw_txt(ctx, &sony_14, lv_color_hex(0x00E5FF), x0 + 8, y0 + 3, w - 16, LV_TEXT_ALIGN_LEFT,
+                 "STAGE-2 BITSTREAM AUTOCORRELATION  (waiting for symbol lock)");
+    }
+
+    lv_coord_t px = x0 + 8, py = y0 + 22, pw = w - 16, ph = top_h - 38;
+    for (int g = 1; g <= 3; g++) {
+        lv_coord_t gy = py + (g * ph) / 4;
+        draw_seg(ctx, px, gy, px + pw, gy, grid, 1, LV_OPA_80);
+    }
+    if (rep.comint.s2_valid) {
+        lv_coord_t bw_bar = pw / SIGLAB_ACF_PTS;
+        if (bw_bar < 2) bw_bar = 2;
+        int pk_bin = (rep.comint.s2_frame_lag >= 4) ? ((rep.comint.s2_frame_lag - 4) / 2) : -1;
+        for (int i = 0; i < SIGLAB_ACF_PTS; i++) {
+            float v = rep.comint.s2_acf[i];
+            if (v < 0.0f) v = 0.0f; else if (v > 1.0f) v = 1.0f;
+            lv_coord_t bh = (lv_coord_t)(v * (float)(ph - 2));
+            if (bh < 1) continue;
+            lv_coord_t bx = px + (i * pw) / SIGLAB_ACF_PTS;
+            lv_color_t bc = (i == pk_bin && rep.comint.s2_frame_corr >= 0.22f)
+                            ? lv_color_hex(0xFFD54F) : lv_color_hex(0x26C6DA);
+            draw_box(ctx, bx, py + ph - bh, bw_bar, bh, bc, LV_OPA_COVER, bc, 0, 0);
+        }
+        if (pk_bin >= 0 && pk_bin < SIGLAB_ACF_PTS && rep.comint.s2_frame_corr >= 0.22f) {
+            lv_coord_t lx = px + (pk_bin * pw) / SIGLAB_ACF_PTS + 1;
+            draw_seg(ctx, lx, py, lx, py + ph, lv_color_hex(0xFF6E40), 1, LV_OPA_90);
+        }
+    }
+    /* Lag axis markers (4 .. 260 symbols) */
+    const int lags[6] = {7, 24, 48, 100, 180, 256};
+    for (int i = 0; i < 6; i++) {
+        lv_coord_t lx = px + ((lags[i] - 4) * pw) / 256;
+        char lt[12];
+        snprintf(lt, sizeof(lt), "L%d", lags[i]);
+        draw_txt(ctx, &sony_14, dim, lx - 16, py + ph + 1, 34, LV_TEXT_ALIGN_CENTER, lt);
+    }
+
+    /* ---- Bottom Left: Wideband Signal Extractor Table (±48 kHz) ---- */
+    lv_coord_t lw = (w * 56) / 100;
+    lv_coord_t rx = x0 + lw + gap;
+    lv_coord_t rw = w - lw - gap;
+
+    draw_box(ctx, x0, bot_y, lw, bot_h, bg, LV_OPA_COVER, border, LV_OPA_COVER, 4);
+    snprintf(hdr, sizeof(hdr), "WIDEBAND EXTRACTOR (%d)", rep.emit_n);
+    draw_txt(ctx, &sony_14, lv_color_hex(0x69F0AE), x0 + 8, bot_y + 3, lw - 16, LV_TEXT_ALIGN_LEFT, hdr);
+
+    lv_coord_t ey = bot_y + 22;
+    lv_coord_t estp = (bot_h - 26) / 5;
+    if (estp < 18) estp = 18;
+    if (rep.emit_n == 0) {
+        draw_txt(ctx, &sony_14, dim, x0 + 8, ey + estp, lw - 16, LV_TEXT_ALIGN_CENTER, "No emitters > +9 dB");
+    } else {
+        for (int i = 0; i < rep.emit_n && i < 5; i++) {
+            const siglab_emit_t *em = &rep.emits[i];
+            char bws[14], line[64];
+            fmt_bw(bws, sizeof(bws), em->bw_hz);
+            snprintf(line, sizeof(line), "%+5.1fk  %5s  +%2.0fdB  #%u",
+                     (float)em->center_hz * 1e-3f, bws, em->snr_db, (unsigned)em->bursts);
+            lv_color_t tc = em->active ? white : dim;
+            draw_txt(ctx, &sony_14, tc, x0 + 8, ey, lw - 62, LV_TEXT_ALIGN_LEFT, line);
+            draw_txt(ctx, &sony_14, em->active ? lv_color_hex(0x00E5FF) : dim,
+                     x0 + lw - 54, ey, 48, LV_TEXT_ALIGN_RIGHT, em->tag);
+            ey += estp;
+        }
+    }
+
+    /* ---- Bottom Right: Hybrid Physics vs. 2D-STFT CNN + Burst Gate ---- */
+    draw_box(ctx, rx, bot_y, rw, bot_h, bg, LV_OPA_COVER, border, LV_OPA_COVER, 4);
+    draw_txt(ctx, &sony_14, lv_color_hex(0xEA80FC), rx + 8, bot_y + 3, rw - 16, LV_TEXT_ALIGN_LEFT,
+             "HYBRID AMC & CMA");
+
+    lv_coord_t ry = bot_y + 22;
+    lv_coord_t rstp = (bot_h - 26) / 5;
+    if (rstp < 18) rstp = 18;
+    char val[36];
+
+    snprintf(val, sizeof(val), "%s (%d%%)", siglab_mod_short_name(rep.mod), rep.confidence);
+    draw_txt(ctx, &sony_14, dim, rx + 8, ry, 54, LV_TEXT_ALIGN_LEFT, "Fused");
+    draw_txt(ctx, &sony_14, mod_color(rep.mod), rx + 62, ry, rw - 70, LV_TEXT_ALIGN_RIGHT, val);
+    ry += rstp;
+
+    if (rep.comint.cnn_valid) {
+        snprintf(val, sizeof(val), "%s %d%% %.0fms",
+                 siglab_mod_short_name(rep.comint.cnn_top_mod), rep.comint.cnn_conf_pct, rep.comint.cnn_ms);
+        draw_txt(ctx, &sony_14, dim, rx + 8, ry, 54, LV_TEXT_ALIGN_LEFT,
+                 rep.comint.cnn_loaded_ext ? "CNN*" : "CNN");
+        draw_txt(ctx, &sony_14, mod_color(rep.comint.cnn_top_mod), rx + 62, ry, rw - 70, LV_TEXT_ALIGN_RIGHT, val);
+    } else {
+        draw_txt(ctx, &sony_14, dim, rx + 8, ry, 54, LV_TEXT_ALIGN_LEFT, "CNN");
+        draw_txt(ctx, &sony_14, dim, rx + 62, ry, rw - 70, LV_TEXT_ALIGN_RIGHT, "Acquiring...");
+    }
+    ry += rstp;
+
+    if (rep.comint.cma_valid)
+        snprintf(val, sizeof(val), "EVM %.0f%% (%+.1fdB)", rep.comint.cma_evm_pct, rep.comint.cma_gain_db);
+    else
+        snprintf(val, sizeof(val), "---");
+    draw_txt(ctx, &sony_14, dim, rx + 8, ry, 54, LV_TEXT_ALIGN_LEFT, "CMA EQ");
+    draw_txt(ctx, &sony_14, rep.comint.cma_valid ? lv_color_hex(0xFFD54F) : dim,
+             rx + 62, ry, rw - 70, LV_TEXT_ALIGN_RIGHT, val);
+    ry += rstp;
+
+    if (rep.comint.burst_active)
+        snprintf(val, sizeof(val), "ON %.1fs (#%u)", rep.comint.burst_dur_ms * 1e-3f, (unsigned)rep.comint.burst_count);
+    else if (rep.comint.burst_held)
+        snprintf(val, sizeof(val), "HELD %.1fs (#%u)", rep.comint.burst_dur_ms * 1e-3f, (unsigned)rep.comint.burst_count);
+    else
+        snprintf(val, sizeof(val), "IDLE (#%u)", (unsigned)rep.comint.burst_count);
+    draw_txt(ctx, &sony_14, dim, rx + 8, ry, 54, LV_TEXT_ALIGN_LEFT, "Burst");
+    draw_txt(ctx, &sony_14, rep.comint.burst_active ? lv_color_hex(0x69F0AE) :
+             (rep.comint.burst_held ? lv_color_hex(0xFFD54F) : dim),
+             rx + 62, ry, rw - 70, LV_TEXT_ALIGN_RIGHT, val);
+    ry += rstp;
+
+    snprintf(val, sizeof(val), "%s (%.0fHz)",
+             siglab_get_subchan_mode() ? "ISOL" : "WIDE", rep.comint.subchan_fc_hz);
+    draw_txt(ctx, &sony_14, dim, rx + 8, ry, 54, LV_TEXT_ALIGN_LEFT, "SubCh");
+    draw_txt(ctx, &sony_14, siglab_get_subchan_mode() ? lv_color_hex(0x00E5FF) : white,
+             rx + 62, ry, rw - 70, LV_TEXT_ALIGN_RIGHT, val);
+}
+
+/* ---- View 5: On-Demand 2D Cyclostationary SCF (FAM) Deep Scan & IQ Capture ---- */
+
+static void draw_view_scf(lv_draw_ctx_t *ctx, lv_coord_t x0, lv_coord_t y0, lv_coord_t w, lv_coord_t h) {
+    lv_color_t bg     = lv_color_hex(0x0A0E14);
+    lv_color_t border = lv_color_hex(0x2E4054);
+    lv_color_t dim    = lv_color_hex(0x8899AA);
+
+    lv_coord_t gap   = 6;
+    lv_coord_t bar_h = 34;
+    lv_coord_t map_h = h - bar_h - gap;
+
+    /* ---- Top Panel: 2D Spectral Correlation Function |S_x^alpha(f)| Heatmap ---- */
+    draw_box(ctx, x0, y0, w, map_h, bg, LV_OPA_COVER, border, LV_OPA_COVER, 4);
+    char hdr[96];
+    if (rep.comint.scf_running) {
+        snprintf(hdr, sizeof(hdr), "2D CYCLOSTATIONARY SCF (FAM)  —  Scanning on Core 2/3...");
+        draw_txt(ctx, &sony_14, lv_color_hex(0xFFD54F), x0 + 8, y0 + 3, w - 16, LV_TEXT_ALIGN_LEFT, hdr);
+    } else if (rep.comint.scf_valid) {
+        snprintf(hdr, sizeof(hdr), "2D SCF (%s)  Pk a=%.1fHz f=%+.0fHz (+%.1fdB) %.0fms",
+                 rep.comint.scf_high_rate ? "0.1-2.5k" : "1-250Hz",
+                 rep.comint.scf_peak_a_hz, rep.comint.scf_peak_f_hz,
+                 rep.comint.scf_peak_snr_db, rep.comint.scf_ms);
+        draw_txt(ctx, &sony_14, lv_color_hex(0x00E5FF), x0 + 8, y0 + 3, w - 16, LV_TEXT_ALIGN_LEFT, hdr);
+    } else {
+        draw_txt(ctx, &sony_14, lv_color_hex(0x00E5FF), x0 + 8, y0 + 3, w - 16, LV_TEXT_ALIGN_LEFT,
+                 "2D CYCLOSTATIONARY SCF (FAM)  —  F2: Lo Scan | Long-F2: Hi Scan");
+    }
+
+    lv_coord_t px = x0 + 36, py = y0 + 22, pw = w - 44, ph = map_h - 40;
+    if (rep.comint.scf_valid) {
+        for (int a = 0; a < SIGLAB_SCF_ABINS; a++) {
+            lv_coord_t cy0 = py + ((SIGLAB_SCF_ABINS - 1 - a) * ph) / SIGLAB_SCF_ABINS;
+            lv_coord_t cy1 = py + ((SIGLAB_SCF_ABINS - a) * ph) / SIGLAB_SCF_ABINS;
+            lv_coord_t ch  = (cy1 > cy0) ? (cy1 - cy0) : 1;
+            for (int f = 0; f < SIGLAB_SCF_FBINS; f++) {
+                lv_coord_t cx0 = px + (f * pw) / SIGLAB_SCF_FBINS;
+                lv_coord_t cx1 = px + ((f + 1) * pw) / SIGLAB_SCF_FBINS;
+                lv_coord_t cw  = (cx1 > cx0) ? (cx1 - cx0) : 1;
+                lv_color_t col = scf_heat_color(rep.comint.scf_map[a][f]);
+                draw_box(ctx, cx0, cy0, cw, ch, col, LV_OPA_COVER, col, 0, 0);
+            }
+        }
+        /* Peak crosshair */
+        float a_max = rep.comint.scf_high_rate ? 2500.0f : 250.0f;
+        float f_norm = (rep.comint.scf_peak_f_hz + 1600.0f) / 3200.0f;
+        float a_norm = rep.comint.scf_peak_a_hz / a_max;
+        if (f_norm < 0.0f) f_norm = 0.0f; else if (f_norm > 1.0f) f_norm = 1.0f;
+        if (a_norm < 0.0f) a_norm = 0.0f; else if (a_norm > 1.0f) a_norm = 1.0f;
+        lv_coord_t kx = px + (lv_coord_t)(f_norm * (float)pw);
+        lv_coord_t ky = py + ph - (lv_coord_t)(a_norm * (float)ph);
+        draw_seg(ctx, px, ky, px + pw, ky, lv_color_hex(0xFFFFFF), 1, LV_OPA_50);
+        draw_seg(ctx, kx, py, kx, py + ph, lv_color_hex(0xFFFFFF), 1, LV_OPA_50);
+        draw_box(ctx, kx - 4, ky - 4, 9, 9, bg, LV_OPA_TRANSP, lv_color_hex(0xFF5252), LV_OPA_COVER, 4);
+    } else {
+        draw_box(ctx, px, py, pw, ph, lv_color_hex(0x06090D), LV_OPA_COVER, lv_color_hex(0x1E2A38), LV_OPA_COVER, 2);
+        draw_txt(ctx, &sony_16, dim, px + 8, py + ph / 2 - 10, pw - 16, LV_TEXT_ALIGN_CENTER,
+                 rep.comint.scf_running ? "Computing 2D FAM on 2s IQ..." : "Press F2 for Deep 2D SCF Scan");
+    }
+
+    /* Axis labels (Y: cyclic alpha, X: spectral freq) */
+    draw_txt(ctx, &sony_14, dim, x0 + 2, py,          32, LV_TEXT_ALIGN_RIGHT, rep.comint.scf_high_rate ? "2.5k" : "250");
+    draw_txt(ctx, &sony_14, dim, x0 + 2, py + ph / 2 - 7, 32, LV_TEXT_ALIGN_RIGHT, "aHz");
+    draw_txt(ctx, &sony_14, dim, x0 + 2, py + ph - 14, 32, LV_TEXT_ALIGN_RIGHT, "0");
+    draw_txt(ctx, &sony_14, dim, px,           py + ph + 1, 60, LV_TEXT_ALIGN_LEFT,   "-1.6k");
+    draw_txt(ctx, &sony_14, dim, px + pw/2-30, py + ph + 1, 60, LV_TEXT_ALIGN_CENTER, "f = 0");
+    draw_txt(ctx, &sony_14, dim, px + pw - 60, py + ph + 1, 60, LV_TEXT_ALIGN_RIGHT,  "+1.6k");
+
+    /* ---- Bottom Strip: Burst Gate & 5s IQ Capture Status ---- */
+    lv_coord_t by = y0 + map_h + gap;
+    draw_box(ctx, x0, by, w, bar_h, bg, LV_OPA_COVER, border, LV_OPA_COVER, 4);
+    char bstat[64];
+    snprintf(bstat, sizeof(bstat), "Burst: %s %.1fs (#%u)",
+             rep.comint.burst_active ? "ACTIVE" : (rep.comint.burst_held ? "HELD" : "IDLE"),
+             rep.comint.burst_dur_ms * 1e-3f, (unsigned)rep.comint.burst_count);
+    draw_txt(ctx, &sony_14, rep.comint.burst_active ? lv_color_hex(0x69F0AE) : lv_color_hex(0xFFD54F),
+             x0 + 8, by + 9, 210, LV_TEXT_ALIGN_LEFT, bstat);
+    const char *cap_s = (rep.comint.cap_status[0] != '\0') ? rep.comint.cap_status : "F3: Save 5s IQ -> /mnt/siglab_captures";
+    draw_txt(ctx, &sony_14, lv_color_hex(0xB0BEC5), x0 + 218, by + 9, w - 226, LV_TEXT_ALIGN_RIGHT, cap_s);
 }
 
 /* ---- Right-Hand Rohde & Schwarz Lab Telemetry Table ---- */
@@ -889,6 +1165,8 @@ static void draw_cb(lv_event_t *e) {
         case VIEW_PURITY: draw_view_purity(ctx, x0, body_y, sc_w, body_h); break;
         case VIEW_CONST:  draw_view_const(ctx, x0, body_y, sc_w, body_h);  break;
         case VIEW_CLASS:  draw_view_class(ctx, x0, body_y, sc_w, body_h);  break;
+        case VIEW_COMINT: draw_view_comint(ctx, x0, body_y, sc_w, body_h); break;
+        case VIEW_SCF:    draw_view_scf(ctx, x0, body_y, sc_w, body_h);    break;
         default:          break;
     }
     draw_table(ctx, x0 + sc_w + 8, body_y, tbl_w, body_h);
@@ -953,8 +1231,26 @@ static const char *view_label(void) {
         case VIEW_PURITY: return "View:\nPurity";
         case VIEW_CONST:  return "View:\nI/Q+Mod";
         case VIEW_CLASS:  return "View:\nClass";
+        case VIEW_COMINT: return "View:\nCOMINT";
+        case VIEW_SCF:    return "View:\nDeep SCF";
         default:          return "View";
     }
+}
+
+static const char *snap_label(void) {
+    if (cur_view == VIEW_COMINT)
+        return siglab_get_subchan_mode() ? "SubCh:\nISOL" : "SubCh:\nWide";
+    if (cur_view == VIEW_SCF)
+        return "2D SCF:\nScan";
+    return "Snap\nPeak";
+}
+
+static const char *qsy_label(void) {
+    if (cur_view == VIEW_COMINT)
+        return siglab_get_cma_view() ? "CMA EQ:\nON" : "CMA EQ:\nRaw";
+    if (cur_view == VIEW_SCF)
+        return "Save\nIQ 5s";
+    return "QSY\nCursor";
 }
 
 static const char *bw_label(void) {
@@ -971,18 +1267,60 @@ static void view_cb(button_data_t *b) {
     (void)b;
     cur_view = (siglab_view_t)((cur_view + 1) % VIEW_COUNT);
     buttons_refresh(&btn_view);
+    buttons_refresh(&btn_snap);
+    buttons_refresh(&btn_qsy);
     lv_obj_invalidate(plot);
 }
 
 static void snap_cb(button_data_t *b) {
     (void)b;
+    if (cur_view == VIEW_COMINT) {
+        siglab_set_subchan_mode(!siglab_get_subchan_mode());
+        buttons_refresh(&btn_snap);
+        lv_obj_invalidate(plot);
+        return;
+    }
+    if (cur_view == VIEW_SCF) {
+        siglab_trigger_scf(false); /* Low-rate 1..250 Hz 2D FAM scan */
+        lv_obj_invalidate(plot);
+        return;
+    }
     if (siglab_get_hold()) return;
     siglab_snap_next_peak();
     lv_obj_invalidate(plot);
 }
 
+static void snap_long_cb(button_data_t *b) {
+    (void)b;
+    if (cur_view == VIEW_SCF) {
+        siglab_trigger_scf(true); /* High-rate 100..2500 Hz 2D FAM scan */
+    } else {
+        siglab_set_subchan_mode(!siglab_get_subchan_mode());
+        buttons_refresh(&btn_snap);
+    }
+    lv_obj_invalidate(plot);
+}
+
+static void qsy_long_cb(button_data_t *b) {
+    (void)b;
+    siglab_set_cma_view(!siglab_get_cma_view());
+    buttons_refresh(&btn_qsy);
+    lv_obj_invalidate(plot);
+}
+
 static void qsy_cb(button_data_t *b) {
     (void)b;
+    if (cur_view == VIEW_COMINT) {
+        siglab_set_cma_view(!siglab_get_cma_view());
+        buttons_refresh(&btn_qsy);
+        lv_obj_invalidate(plot);
+        return;
+    }
+    if (cur_view == VIEW_SCF) {
+        siglab_request_capture();
+        lv_obj_invalidate(plot);
+        return;
+    }
     if (!have_rep) return;
     int32_t off = siglab_get_cursor_hz();
     if (off == 0) return;

@@ -572,6 +572,19 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
 
     sc[SIGLAB_MOD_UNKNOWN] = 4.5f;
 
+    /* ---- v3 Hybrid 2D-STFT INT8 CNN Soft Log-Odds Fusion (never overrides hard noise/comb vetoes!) ----
+     * Gate on rfobw <= 3600 Hz because the 64x64 audio STFT tile spans ±1.72 kHz (3.45 kHz);
+     * wider RF emissions (8 kHz NFM, 4.3 kHz AM, 10 kHz OTHR) are cropped inside the audio tile. */
+    if (aud && rfobw <= 3600.0f && r->comint.cnn_valid && r->comint.cnn_conf_pct >= 35) {
+        float w_cnn = (r->comint.cnn_conf_pct >= 65) ? 3.2f : 1.8f;
+        for (int i = 1; i < SIGLAB_CNN_CLASSES; i++) {
+            /* Do not let CNN override RFI comb veto or non-RF wideband OTHR/comb rules */
+            if (i == SIGLAB_MOD_RFI_COMB && !comb_hit) continue;
+            float p = clampf(r->comint.cnn_probs[i], 0.0f, 1.0f);
+            sc[i] += w_cnn * (p - (1.0f / (float)SIGLAB_CNN_CLASSES));
+        }
+    }
+
     /* ---- Temporal EMA Hysteresis ---- */
     float ema_a = g_score_init ? 0.24f : 1.0f;
     for (int i = 1; i < SIGLAB_MOD_COUNT; i++) {
@@ -785,7 +798,12 @@ void siglab_classify_run(siglab_report_t *r, const siglab_extra_t *ex) {
             break;
 
         case SIGLAB_MOD_SERIAL_PSK:
-            if (fabsf(r->hcyc_rate_hz - 2400.0f) <= 45.0f)
+            if (r->comint.s2_valid && r->comint.s2_frame_corr >= 0.24f &&
+                (strncmp(r->comint.s2_proto, "STANAG", 6) == 0 ||
+                 strncmp(r->comint.s2_proto, "MIL-110A", 8) == 0 ||
+                 strncmp(r->comint.s2_proto, "HFDL", 4) == 0)) {
+                snprintf(r->mod_name, sizeof(r->mod_name), "%s", r->comint.s2_proto);
+            } else if (fabsf(r->hcyc_rate_hz - 2400.0f) <= 45.0f)
                 snprintf(r->mod_name, sizeof(r->mod_name), "STANAG 4285 / MIL-110A");
             else if (fabsf(r->hcyc_rate_hz - 1800.0f) <= 40.0f)
                 snprintf(r->mod_name, sizeof(r->mod_name), "HFDL (1800 Bd PSK)");

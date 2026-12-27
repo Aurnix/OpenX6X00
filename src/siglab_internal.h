@@ -124,6 +124,8 @@ typedef struct {
 void siglab_audio_init(void);
 void siglab_audio_reset(void);
 void siglab_audio_set_passband(int32_t lo_hz, int32_t hi_hz);
+void siglab_audio_set_subchan_mode(bool narrow_isolate);
+void siglab_audio_set_rf_meta(uint32_t center_rf_hz, int radio_mode, siglab_mod_t stage1_mod);
 void siglab_audio_push(unsigned int n, const float *samples);
 void siglab_audio_get_snap(siglab_aud_snap_t *out);
 

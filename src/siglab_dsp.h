@@ -34,6 +34,16 @@ extern "C" {
 #define SIGLAB_MAX_PEAKS    8
 #define SIGLAB_TOP_HYPS     4
 
+/* SigLab v3 Pocket COMINT constants */
+#define SIGLAB_MAX_EMITS    12    /* wideband tracked emissions across ±48 kHz */
+#define SIGLAB_ACF_PTS      128   /* Stage-2 bitstream autocorrelation plot bins */
+#define SIGLAB_CMA_PTS      128   /* Blind CMA equalized constellation scatter pts */
+#define SIGLAB_SCF_FBINS    64    /* 2D Cyclostationary FAM freq axis */
+#define SIGLAB_SCF_ABINS    48    /* 2D Cyclostationary FAM cyclic-alpha axis */
+#define SIGLAB_CNN_CLASSES  18    /* SIGLAB_MOD_NOISE .. SIGLAB_MOD_RFI_IMP */
+#define SIGLAB_STFT_T       64    /* 2D-STFT CNN time frames */
+#define SIGLAB_STFT_F       64    /* 2D-STFT CNN dual-scale freq bins */
+
 typedef enum {
     SIGLAB_MOD_NOISE = 0,
     SIGLAB_MOD_CARRIER,
@@ -78,6 +88,67 @@ typedef struct {
     int          prob_pct;
     char         name[24];
 } siglab_hyp_t;
+
+/* Tracked wideband emission from 2D Waterfall Signal Extractor (±48 kHz) */
+typedef struct {
+    int32_t  center_hz;      /* offset from VFO center_hz */
+    float    bw_hz;          /* estimated emission bandwidth */
+    float    snr_db;         /* peak SNR over noise floor */
+    float    age_s;          /* seconds tracked */
+    uint16_t bursts;         /* ON/OFF burst count */
+    bool     active;         /* currently above threshold */
+    char     tag[12];        /* quick RF tag: CW, FSK, SSB, AM, WIDE, RADR, COMB */
+} siglab_emit_t;
+
+/* Stage-2 COMINT + Blind CMA + 2D-STFT CNN + 2D SCF report block */
+typedef struct {
+    /* Energy-gated burst buffer & sub-channelizer */
+    bool     burst_active;
+    bool     burst_held;     /* true when displaying frozen last-burst analysis */
+    float    burst_dur_ms;
+    float    burst_snr_db;
+    uint32_t burst_count;
+    bool     subchan_locked; /* true when narrowband DDC isolated a single sub-channel */
+    float    subchan_fc_hz;  /* isolated sub-channel center in audio passband */
+    float    subchan_bw_hz;  /* isolated sub-channel bandwidth */
+
+    /* Blind CMA Adaptive Equalizer */
+    bool     cma_valid;
+    float    cma_evm_pct;    /* post-CMA constellation EVM % */
+    float    cma_gain_db;    /* kurtosis/EVM improvement over raw baseband (dB) */
+    float    cma_re[SIGLAB_CMA_PTS];
+    float    cma_im[SIGLAB_CMA_PTS];
+
+    /* Stage-2 Blind Symbol Demod + Bitstream Autocorrelation R_b(L) */
+    bool     s2_valid;
+    float    s2_baud_hz;     /* locked Gardner symbol rate */
+    int      s2_bits_n;      /* extracted symbol/bit count */
+    int      s2_frame_lag;   /* dominant autocorrelation frame lag (symbols/bits) */
+    float    s2_frame_corr;  /* normalized correlation strength 0..1 */
+    char     s2_proto[36];   /* e.g. "STANAG 4285 (256-sym)", "MIL-110A (48-sym)" */
+    float    s2_acf[SIGLAB_ACF_PTS]; /* lag 4..(4+2*i) max-pooled normalized 0..1 */
+
+    /* Hybrid 2D-STFT INT8 NEON CNN */
+    bool         cnn_valid;
+    bool         cnn_loaded_ext; /* true if loaded from /mnt/siglab_cnn.bin */
+    siglab_mod_t cnn_top_mod;
+    int          cnn_conf_pct;
+    float        cnn_ms;         /* last inference time (ms) */
+    float        cnn_probs[SIGLAB_CNN_CLASSES];
+
+    /* On-demand 2D Cyclostationary SCF (FAM) Deep Scan */
+    bool     scf_running;
+    bool     scf_valid;
+    bool     scf_high_rate;  /* false: 1..250 Hz alpha, true: 100..2500 Hz alpha */
+    float    scf_peak_f_hz;  /* peak spectral frequency offset */
+    float    scf_peak_a_hz;  /* peak cyclic frequency alpha */
+    float    scf_peak_snr_db;
+    float    scf_ms;         /* last 2D FAM compute time (ms) */
+    uint8_t  scf_map[SIGLAB_SCF_ABINS][SIGLAB_SCF_FBINS]; /* 0..255 thermal intensity */
+
+    /* Last IQ capture status */
+    char     cap_status[48];
+} siglab_comint_rep_t;
 
 typedef struct {
     uint32_t seq;
@@ -196,6 +267,13 @@ typedef struct {
     int           peak_n;
     siglab_peak_t peaks[SIGLAB_MAX_PEAKS];
 
+    /* v3 Wideband 2D Signal Extractor emissions (±48 kHz) */
+    int           emit_n;
+    siglab_emit_t emits[SIGLAB_MAX_EMITS];
+
+    /* v3 COMINT Stage-2 / CMA / 2D-STFT CNN / 2D SCF block */
+    siglab_comint_rep_t comint;
+
     /* Display traces */
     float    rf_db[SIGLAB_RF_BINS];
     float    rf_hold_db[SIGLAB_RF_BINS];
@@ -226,6 +304,14 @@ void        siglab_clear_peak_hold(void);
 void        siglab_set_hold(bool hold);
 bool        siglab_get_hold(void);
 
+/* v3 COMINT controls (called from GUI thread) */
+void        siglab_trigger_scf(bool high_rate);
+void        siglab_request_capture(void);
+void        siglab_set_subchan_mode(bool narrow_isolate);
+bool        siglab_get_subchan_mode(void);
+void        siglab_set_cma_view(bool show_cma);
+bool        siglab_get_cma_view(void);
+
 /* DSP thread taps (called from dsp.cpp when siglab_is_active() is true) */
 void siglab_set_radio_ctx(int radio_mode, int32_t filter_from_hz, int32_t filter_to_hz);
 void siglab_push_iq(const float *iq_interleaved, uint16_t n_complex, uint32_t span_hz, uint32_t center_hz, bool tx);
@@ -235,6 +321,7 @@ void siglab_push_audio(unsigned int n, float *samples);
 
 /* Snapshot copy for GUI thread (returns true if populated) */
 bool siglab_get_report(siglab_report_t *out);
+const char *siglab_mod_short_name(siglab_mod_t m);
 
 #ifdef __cplusplus
 }

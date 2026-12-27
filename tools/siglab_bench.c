@@ -5,6 +5,8 @@
  */
 
 #include "siglab_dsp.h"
+#include "siglab_cnn.h"
+#include "siglab_comint.h"
 
 #include <fftw3.h>
 #include <math.h>
@@ -781,6 +783,188 @@ static int run_torture_suite(void) {
     return (pass == total) ? 0 : 1;
 }
 
+/* ==================== COMINT v3 VERIFICATION SUITE ==================== */
+static int run_comint_v3_suite(void) {
+    printf("\n==================== POCKET COMINT v3 SUITE ====================\n");
+    int pass = 0, total = 0;
+
+    /* 1. INT8 NEON 2D-STFT CNN init & Cortex-A7 inference latency */
+    {
+        bool ext = false;
+        bool init_ok = siglab_cnn_init(NULL, &ext);
+        static float re[SIGLAB_CNN_SAMPLES], im[SIGLAB_CNN_SAMPLES];
+        /* Realistic raised-cosine keyed 20 WPM Morse ("CQ DE X6100") at baseband */
+        const char *morse = "11101011101000111011101011100000001110101000100000001110101011100011101010101";
+        int mlen = (int)strlen(morse);
+        float env_lp = 0.0f;
+        for (int i = 0; i < SIGLAB_CNN_SAMPLES; i++) {
+            int idx = (i / 661) % mlen; /* 60 ms dit @ 11025 Hz = 20 WPM */
+            float tgt = (morse[idx] == '1') ? 1.0f : 0.0f;
+            env_lp += 0.04f * (tgt - env_lp); /* ~5 ms raised-edge key shaping */
+            re[i] = env_lp + 0.04f * grand();
+            im[i] = 0.04f * grand();
+        }
+        uint8_t tile[SIGLAB_STFT_T][SIGLAB_STFT_F];
+        float probs[SIGLAB_CNN_CLASSES], logits[SIGLAB_CNN_CLASSES];
+        struct timespec t0, t1;
+        clock_gettime(CLOCK_MONOTONIC, &t0);
+        siglab_cnn_build_stft(re, im, SIGLAB_CNN_SAMPLES, tile);
+        bool inf_ok = siglab_cnn_infer(tile, probs, logits);
+        clock_gettime(CLOCK_MONOTONIC, &t1);
+        double ms = (double)(t1.tv_sec - t0.tv_sec) * 1e3 + (double)(t1.tv_nsec - t0.tv_nsec) * 1e-6;
+        int best = 0; float psum = 0.0f;
+        for (int c = 0; c < SIGLAB_CNN_CLASSES; c++) {
+            psum += probs[c];
+            if (probs[c] > probs[best]) best = c;
+        }
+        bool ok = init_ok && inf_ok && fabsf(psum - 1.0f) < 1e-3f && best == SIGLAB_MOD_CW;
+        printf("%-26s | %-25s | %-3s | top=%s(%.0f%%) %.2f ms\n",
+               "2D-STFT INT8 NEON CNN", siglab_mod_short_name((siglab_mod_t)best),
+               ok ? "OK" : "MIS", siglab_mod_short_name((siglab_mod_t)best), probs[best] * 100.0f, ms);
+        pass += ok; total++;
+    }
+
+    /* 2. Stage-2 STANAG 4285 (256-sym frame) + Blind CMA Multipath Equalizer */
+    {
+        siglab_comint_reset();
+        const int N = 22050;
+        static float re[22050], im[22050];
+        static float syms[5000];
+        /* 80-sym PRBS repeating sync preamble + 176-sym random data = exact 256-sym STANAG 4285 frame */
+        float sync80[80];
+        uint32_t lfsr = 0x5Au;
+        for (int k = 0; k < 80; k++) {
+            uint32_t bit = ((lfsr >> 6) ^ (lfsr >> 5)) & 1u;
+            lfsr = ((lfsr << 1) | bit) & 0x7Fu;
+            sync80[k] = bit ? 1.0f : -1.0f;
+        }
+        for (int s = 0; s < 5000; s++) {
+            int pos = s % 256;
+            syms[s] = (pos < 80) ? sync80[pos] : (frand01() > 0.5f ? 1.0f : -1.0f);
+        }
+        double sps = AUD_FS / 2400.0;
+        float prev_r = 0.0f, prev_i = 0.0f;
+        for (int i = 0; i < N; i++) {
+            int si = (int)((double)i / sps);
+            float b = syms[si < 5000 ? si : 4999];
+            /* Inject 2-path HF multipath (+0.42 delayed echo) + 20 Hz CFO + AWGN */
+            double ph = 2.0 * M_PI * 20.0 * ((double)i / AUD_FS);
+            float sr = b * (float)cos(ph);
+            float si_ = b * (float)sin(ph);
+            float mr = sr + 0.42f * prev_r + 0.04f * grand();
+            float mi = si_ + 0.42f * prev_i + 0.04f * grand();
+            prev_r = sr; prev_i = si_;
+            re[i] = mr; im[i] = mi;
+        }
+        for (int off = 0; off < N; off += 512) {
+            int chunk = (N - off < 512) ? (N - off) : 512;
+            siglab_comint_push_bb(re + off, im + off, chunk, 1500.0f, 2400.0f,
+                                  0.0f, 0.0f, 2400.0f, 20.0f, SIGLAB_MOD_SERIAL_PSK, 14074000, 2);
+        }
+        siglab_comint_rep_t cr;
+        siglab_comint_run_sync(&cr);
+        bool ok_s2  = cr.s2_valid && abs(cr.s2_frame_lag - 256) <= 2 && cr.s2_frame_corr >= 0.20f;
+        bool ok_cma = cr.cma_valid && cr.cma_gain_db > 1.5f;
+        printf("%-26s | %-25s | %-3s | lag=%d r=%.2f cma=%+.1fdB\n",
+               "Stage-2 STANAG + CMA EQ", cr.s2_proto, (ok_s2 && ok_cma) ? "OK" : "MIS",
+               cr.s2_frame_lag, cr.s2_frame_corr, cr.cma_gain_db);
+        pass += (ok_s2 && ok_cma); total++;
+    }
+
+    /* 3. Stage-2 MIL-STD-188-110A (48-sym mini-probe @ 2400 Bd -> separates from STANAG!) */
+    {
+        siglab_comint_reset();
+        const int N = 22050;
+        static float re[22050], im[22050];
+        static float syms[5000];
+        float probe16[16] = {1,-1,1,1,-1,1,-1,-1,1,1,-1,-1,1,-1,1,-1};
+        for (int s = 0; s < 5000; s++) {
+            int pos = s % 48;
+            syms[s] = (pos < 16) ? probe16[pos] : (frand01() > 0.5f ? 1.0f : -1.0f);
+        }
+        double sps = AUD_FS / 2400.0;
+        for (int i = 0; i < N; i++) {
+            int si = (int)((double)i / sps);
+            float b = syms[si < 5000 ? si : 4999];
+            re[i] = b + 0.05f * grand();
+            im[i] = 0.05f * grand();
+        }
+        for (int off = 0; off < N; off += 512) {
+            int chunk = (N - off < 512) ? (N - off) : 512;
+            siglab_comint_push_bb(re + off, im + off, chunk, 1500.0f, 2400.0f,
+                                  0.0f, 0.0f, 2400.0f, 20.0f, SIGLAB_MOD_SERIAL_PSK, 14074000, 2);
+        }
+        siglab_comint_rep_t cr;
+        siglab_comint_run_sync(&cr);
+        bool ok = cr.s2_valid && abs(cr.s2_frame_lag - 48) <= 1 && cr.s2_frame_corr >= 0.22f;
+        printf("%-26s | %-25s | %-3s | lag=%d r=%.2f\n",
+               "Stage-2 MIL-110A (48-sym)", cr.s2_proto, ok ? "OK" : "MIS",
+               cr.s2_frame_lag, cr.s2_frame_corr);
+        pass += ok; total++;
+    }
+
+    /* 4. Energy-Gated Burst Buffer & Hold on 0.5 s burst + 0.6 s silence */
+    {
+        siglab_comint_reset();
+        float zre[512], zim[512];
+        /* 0.3 s noise floor warmup */
+        for (int b = 0; b < 6; b++) {
+            for (int i = 0; i < 512; i++) { zre[i] = 0.02f * grand(); zim[i] = 0.02f * grand(); }
+            siglab_comint_push_bb(zre, zim, 512, 1000.0f, 200.0f, 0, 0, 0, 0, SIGLAB_MOD_NOISE, 7074000, 2);
+        }
+        /* 0.55 s active burst */
+        for (int b = 0; b < 12; b++) {
+            for (int i = 0; i < 512; i++) { zre[i] = 1.0f + 0.02f * grand(); zim[i] = 0.02f * grand(); }
+            siglab_comint_push_bb(zre, zim, 512, 1000.0f, 200.0f, 0, 0, 0, 0, SIGLAB_MOD_CW, 7074000, 2);
+        }
+        /* 0.6 s silence -> must transition to burst_held! */
+        for (int b = 0; b < 13; b++) {
+            for (int i = 0; i < 512; i++) { zre[i] = 0.02f * grand(); zim[i] = 0.02f * grand(); }
+            siglab_comint_push_bb(zre, zim, 512, 1000.0f, 200.0f, 0, 0, 0, 0, SIGLAB_MOD_NOISE, 7074000, 2);
+        }
+        siglab_comint_rep_t cr;
+        siglab_comint_run_sync(&cr);
+        bool ok = (cr.burst_count >= 1 && cr.burst_held && cr.burst_dur_ms >= 350.0f);
+        printf("%-26s | %-25s | %-3s | held=%d dur=%.0fms cnt=%u\n",
+               "Energy-Gated Burst Hold", ok ? "BURST HELD" : "MISS", ok ? "OK" : "MIS",
+               cr.burst_held, cr.burst_dur_ms, (unsigned)cr.burst_count);
+        pass += ok; total++;
+    }
+
+    /* 5. On-Demand 2D Cyclostationary SCF (FAM) Deep Scan */
+    {
+        siglab_comint_reset();
+        const int N = 22050;
+        static float re[22050], im[22050];
+        /* 100 Bd BPSK with 100 Hz cyclic feature */
+        double sps = AUD_FS / 100.0;
+        for (int i = 0; i < N; i++) {
+            int si = (int)((double)i / sps);
+            float b = ((si * 17 + 3) & 1) ? 1.0f : -1.0f;
+            /* Raised-cosine pulse shaping so cyclic peak at alpha = 100 Hz is crisp */
+            float frac = (float)((double)i / sps - (double)si);
+            float p = 0.5f - 0.5f * cosf(2.0f * (float)M_PI * frac);
+            re[i] = b * p + 0.35f * grand();
+            im[i] = 0.35f * grand();
+        }
+        for (int off = 0; off < N; off += 512) {
+            int chunk = (N - off < 512) ? (N - off) : 512;
+            siglab_comint_push_bb(re + off, im + off, chunk, 1200.0f, 200.0f,
+                                  100.0f, 15.0f, 0.0f, 0.0f, SIGLAB_MOD_BPSK, 7074000, 2);
+        }
+        siglab_comint_rep_t cr;
+        siglab_comint_run_scf_sync(false, &cr);
+        bool ok = cr.scf_valid && cr.scf_peak_snr_db >= 6.0f && fabsf(cr.scf_peak_a_hz - 100.0f) <= 10.0f;
+        printf("%-26s | %-25s | %-3s | a=%.1fHz f=%+.0fHz +%.1fdB %.1fms\n",
+               "2D FAM SCF Deep Scan", ok ? "SCF LOCKED" : "MISS", ok ? "OK" : "MIS",
+               cr.scf_peak_a_hz, cr.scf_peak_f_hz, cr.scf_peak_snr_db, cr.scf_ms);
+        pass += ok; total++;
+    }
+
+    printf("COMINT v3 Suite: %d/%d (%.1f%%)\n", pass, total, 100.0f * (float)pass / (float)total);
+    return (pass == total) ? 0 : 1;
+}
+
 int main(void) {
     init_tables();
     const float snrs[] = {18.0f, 10.0f};
@@ -790,7 +974,7 @@ int main(void) {
         float snr = snrs[s];
         int pass = 0;
         double sum_ms = 0.0;
-        printf("\n==================== SIGLAB v2 BENCH @ SNR = %.0f dB ====================\n", snr);
+        printf("\n==================== SIGLAB v3 BENCH @ SNR = %.0f dB ====================\n", snr);
         printf("%-18s | %-25s | Conf | OK? | Key Features\n", "Ground Truth", "Predicted");
         printf("-------------------+---------------------------+------+-----+------------------------------------------\n");
         for (int tc = 0; tc < TC_COUNT; tc++) {
@@ -814,5 +998,7 @@ int main(void) {
     }
     printf("\nTOTAL: %d/%d (%.1f%%)\n", total_pass, total_runs, 100.0f * (float)total_pass / (float)total_runs);
     int torture_rc = run_torture_suite();
-    return (pass18 == TC_COUNT && torture_rc == 0) ? 0 : 1;
+    int comint_rc  = run_comint_v3_suite();
+    siglab_close();
+    return (pass18 == TC_COUNT && torture_rc == 0 && comint_rc == 0) ? 0 : 1;
 }
