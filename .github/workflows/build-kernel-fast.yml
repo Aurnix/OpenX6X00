@@ -50,9 +50,16 @@ jobs:
           EOF
           echo 'obj-$(CONFIG_DRM_PANEL_JINGLITAI_JLT4013A) += panel-jinglitai-jlt4013a.o' >> drivers/gpu/drm/panel/Makefile
 
-          # 3. Turbo patch: support DT fifo-size on DW APB UARTs without CPR/UCV (Allwinner A33/R16)
-          #    with maxburst=1 (supported by sun8i_a23_dma_cfg BIT(1)|BIT(8) with zero FIFO underflow).
+          # 3. Turbo patch:
+          #    (a) 8250_dw.c: honor DT fifo-size on DW APB UARTs without UCV/CPR (Allwinner A33/R16)
+          #        with maxburst=1 (valid in sun8i_a23_dma_cfg BIT(1)|BIT(8), zero FIFO underflow).
+          #    (b) sun6i-dma.c: start free/just-completed pchan synchronously in sun6i_dma_issue_pending()
+          #        instead of deferring to a softirq tasklet (fixes level-triggered UART_IIR_RDI re-entry
+          #        flushing/killing RX DMA before the tasklet can run!).
+          #    (c) 8250_dma.c: wait up to 15 us after starting RX DMA so initial FIFO bytes drain below
+          #        trigger level and clear UART_IIR_RDI before returning from hard-IRQ.
           python3 - << 'PY'
+          # (a) 8250_dw.c
           p = "drivers/tty/serial/8250/8250_dw.c"
           s = open(p).read()
           old = """\t/* If we have a valid fifosize, try hooking up DMA */
@@ -78,7 +85,71 @@ jobs:
           \t}"""
           assert old in s, "8250_dw.c DMA hook block not found!"
           open(p, "w").write(s.replace(old, new, 1))
-          print("Patched 8250_dw.c OK")
+
+          # (b) sun6i-dma.c: synchronous pchan start in sun6i_dma_issue_pending
+          p2 = "drivers/dma/sun6i-dma.c"
+          s2 = open(p2).read()
+          old2 = """\tif (vchan_issue_pending(&vchan->vc)) {
+          \t\tspin_lock(&sdev->lock);
+
+          \t\tif (!vchan->phy && list_empty(&vchan->node)) {
+          \t\t\tlist_add_tail(&vchan->node, &sdev->pending);
+          \t\t\ttasklet_schedule(&sdev->task);
+          \t\t\tdev_dbg(chan2dev(chan), "vchan %p: issued\\n",
+          \t\t\t\t&vchan->vc);
+          \t\t}
+
+          \t\tspin_unlock(&sdev->lock);"""
+          new2 = """\tif (vchan_issue_pending(&vchan->vc)) {
+          \t\tspin_lock(&sdev->lock);
+
+          \t\tif (vchan->phy && vchan->phy->done) {
+          \t\t\tsun6i_dma_start_desc(vchan);
+          \t\t} else if (!vchan->phy && list_empty(&vchan->node)) {
+          \t\t\tunsigned int idx;
+          \t\t\tstruct sun6i_pchan *pchan = NULL;
+
+          \t\t\tfor (idx = 0; idx < sdev->num_pchans; idx++) {
+          \t\t\t\tif (!sdev->pchans[idx].vchan) {
+          \t\t\t\t\tpchan = &sdev->pchans[idx];
+          \t\t\t\t\tbreak;
+          \t\t\t\t}
+          \t\t\t}
+          \t\t\tif (pchan) {
+          \t\t\t\tpchan->vchan = vchan;
+          \t\t\t\tvchan->phy = pchan;
+          \t\t\t\tsun6i_dma_start_desc(vchan);
+          \t\t\t} else {
+          \t\t\t\tlist_add_tail(&vchan->node, &sdev->pending);
+          \t\t\t\ttasklet_schedule(&sdev->task);
+          \t\t\t}
+          \t\t\tdev_dbg(chan2dev(chan), "vchan %p: issued\\n",
+          \t\t\t\t&vchan->vc);
+          \t\t}
+
+          \t\tspin_unlock(&sdev->lock);"""
+          assert old2 in s2, "sun6i-dma.c issue_pending block not found!"
+          open(p2, "w").write(s2.replace(old2, new2, 1))
+
+          # (c) 8250_dma.c: brief wait for synchronous DMA to drain initial FIFO below RDI trigger
+          p3 = "drivers/tty/serial/8250/8250_dma.c"
+          s3 = open(p3).read()
+          assert "#include <linux/dma-mapping.h>" in s3
+          s3 = s3.replace("#include <linux/dma-mapping.h>", "#include <linux/delay.h>\n#include <linux/dma-mapping.h>", 1)
+          old3 = """\tdma_async_issue_pending(dma->rxchan);
+
+          \treturn 0;"""
+          new3 = """\tdma_async_issue_pending(dma->rxchan);
+          \t{
+          \t\tint tries;
+          \t\tfor (tries = 0; tries < 20 && (serial_in(p, UART_LSR) & UART_LSR_DR); tries++)
+          \t\t\tudelay(1);
+          \t}
+
+          \treturn 0;"""
+          assert old3 in s3, "8250_dma.c issue_pending block not found!"
+          open(p3, "w").write(s3.replace(old3, new3, 1))
+          print("Patched 8250_dw.c + sun6i-dma.c + 8250_dma.c OK")
           PY
 
       - name: Configure and build zImage
