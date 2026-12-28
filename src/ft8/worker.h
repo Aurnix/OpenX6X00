@@ -38,6 +38,12 @@ void ftx_worker_set_filter(int32_t low_hz, int32_t high_hz);
 /// @brief Inform decoder of current slot parity (false=even, true=odd) for multi-slot LLR stacking
 void ftx_worker_set_slot_parity(bool odd);
 
+/// @brief Inform decoder of exact UTC slot index & raw audio start offset (s) for time-aligned multi-slot stacking
+void ftx_worker_set_slot_timing(int64_t slot_id, float start_offset_sec);
+
+/// @brief Clear multi-slot stacking history (e.g. after a system clock step)
+void ftx_worker_clear_history(void);
+
 /// @brief Generate audio samples for TX
 /// @param[in] text message to send
 /// @param[in] signal_freq base signal frequency

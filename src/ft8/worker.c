@@ -44,7 +44,7 @@
 #endif
 
 #define MAX_CANDIDATES 200
-#define MAX_DECODED_MESSAGES 50
+#define MAX_DECODED_MESSAGES 128
 #define LDPC_ITERATIONS 25
 #define TIME_OSR 4               // Time oversampling rate (symbol subdivision)
 #define FREQ_OSR 2               // Frequency oversampling rate (bin subdivision)
@@ -110,6 +110,8 @@ static ftx_worker_stats_t stats;
 #ifdef HAVE_TURBO_DEEP_FT8
 static td_engine_t *td_eng                = NULL;
 static bool         td_slot_odd           = false;
+static int64_t      td_slot_id            = TD_SLOT_ID_AUTO;
+static float        td_start_offset_sec   = 0.0f;
 static bool         td_deep_ran           = false;
 static int          td_deep_trigger_block = 0;
 static float        td_filter_low_hz      = 150.0f;
@@ -134,7 +136,22 @@ void ftx_worker_set_slot_parity(bool odd) {
 #else
     (void)odd;
 #endif
-}       /* ftx_worker_take_stats() */
+}
+
+void ftx_worker_set_slot_timing(int64_t slot_id, float start_offset_sec) {
+#ifdef HAVE_TURBO_DEEP_FT8
+    td_slot_id          = slot_id;
+    td_start_offset_sec = start_offset_sec;
+#else
+    (void)slot_id; (void)start_offset_sec;
+#endif
+}
+
+void ftx_worker_clear_history(void) {
+#ifdef HAVE_TURBO_DEEP_FT8
+    if (td_eng) td_clear_history(td_eng);
+#endif
+}
 
 static void decode_messages(const ftx_waterfall_t *wf, int *num_candidates, ftx_candidate_t *candidate_list,
                             ftx_message_t *decoded, ftx_message_t **decoded_hashtable, int ldpc_iterations,
@@ -198,7 +215,7 @@ void ftx_worker_init(int sample_rate, ftx_protocol_t protocol) {
     }
     int num_samples = slot_period * sample_rate;
 
-    hashtable_init(256);
+    hashtable_init(1024);
     remember_own_call();
 
     /* FT8 decoder */
@@ -264,19 +281,21 @@ void ftx_worker_init(int sample_rate, ftx_protocol_t protocol) {
     if (td_eng) {
         td_set_filter(td_eng, td_filter_low_hz, td_filter_high_hz);
         if ((int)protocol == (int)FTX_PROTOCOL_FT2) {
-            /* FT2: run on last pass only (after on_tick launched TX), tight 180 ms cap */
+            /* FT2: run on last pass only (after on_tick launched TX), strict 180 ms hard cap */
             td_deep_trigger_block = 0;
             td_set_budget_ms(td_eng, 180);
             td_set_max_passes(td_eng, 2);
         } else if ((int)protocol == (int)FTX_PROTOCOL_FT4) {
-            /* FT4: 105 sym = 5.04 s; trigger at block 130 (6.24 s), 1.26 s before slot end */
-            td_deep_trigger_block = 130;
+            /* FT4: 105 sym = 5.04 s; trigger at even block 134 (6.43 s, right after Pass-1 stride),
+             * strict 550 ms hard cap finishes ~0.52 s before slot end */
+            td_deep_trigger_block = 134;
             td_set_budget_ms(td_eng, 550);
             td_set_max_passes(td_eng, 3);
         } else {
-            /* FT8: 79 sym = 12.64 s; trigger at block 87 (13.92 s), 1.08 s before slot end */
-            td_deep_trigger_block = 87;
-            td_set_budget_ms(td_eng, 750);
+            /* FT8: 79 sym = 12.64 s; trigger at even block 88 (14.08 s, right after Pass-1 stride),
+             * strict 700 ms hard cap finishes ~0.22 s before slot end / TX start */
+            td_deep_trigger_block = 88;
+            td_set_budget_ms(td_eng, 700);
             td_set_max_passes(td_eng, 3);
         }
     }
@@ -340,7 +359,9 @@ void ftx_worker_reset() {
         decoded_hashtable[i] = NULL;
     }
 #ifdef HAVE_TURBO_DEEP_FT8
-    td_deep_ran = false;
+    td_deep_ran         = false;
+    td_slot_id          = TD_SLOT_ID_AUTO;
+    td_start_offset_sec = 0.0f;
     if (td_eng) td_slot_reset(td_eng);
 #endif
 }
@@ -440,16 +461,16 @@ void ftx_worker_put_rx_samples(float *samples, uint32_t n_samples) {
         LV_LOG_ERROR("FT8 wf is full");
         return;
     }
+
+    if (n_samples != (uint32_t)block_size) {
+        LV_LOG_ERROR("n_samples(%u) is not equal expected block size(%d)", n_samples, block_size);
+        return;
+    }
 #ifdef HAVE_TURBO_DEEP_FT8
     if (td_eng) {
         td_feed_samples(td_eng, samples, (int)n_samples);
     }
 #endif
-
-    if (n_samples != block_size) {
-        LV_LOG_ERROR("n_samples(%llu) is not equal expected block size(%llu)", n_samples, block_size);
-        return;
-    }
 
     float *frame_ptr;
     int    offset    = wf.num_blocks * wf.block_stride;
@@ -554,6 +575,7 @@ static void td_deliver_cb(const td_decoded_t *dec, void *ud) {
         }
     } while (!found_empty && !found_dup && probes < MAX_DECODED_MESSAGES);
 
+    stats.decoded++;
     if (found_dup) {
         stats.duplicates++;
         return;
@@ -565,7 +587,6 @@ static void td_deliver_cb(const td_decoded_t *dec, void *ud) {
 
     memcpy(&decoded[idx_hash], &message, sizeof(message));
     decoded_hashtable[idx_hash] = &decoded[idx_hash];
-    stats.decoded++;
     stats.delivered++;
 
     /* Add FTX_SYNC_DECODER_LAG so Auto Time Sync sees exact same DT reference as Pass-1 decodes */
@@ -602,6 +623,7 @@ void ftx_worker_decode(decoded_msg_cb msg_cb, bool last, void *user_data) {
     if (td_eng && !td_deep_ran && wf.num_blocks >= find_candidates_at &&
         (last || (td_deep_trigger_block > 0 && wf.num_blocks >= td_deep_trigger_block))) {
         td_deep_ran = true;
+        td_set_slot_timing(td_eng, td_slot_id, td_start_offset_sec);
         td_deliver_ctx_t dctx = { .msg_cb = msg_cb, .user_data = user_data };
         td_stats_t dst;
         int extra = td_run_deep(td_eng, td_slot_odd ? 1 : 0, &hash_if, td_deliver_cb, &dctx, &dst);

@@ -36,6 +36,7 @@
 
 #include <fftw3.h>
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -52,16 +53,13 @@
 
 #define TD_N_BB              4096   /* Complex baseband length (power of 2) */
 #define TD_MAX_DECODED       96     /* Max unique decoded messages per slot */
-#define TD_MAX_CANDS_PASS    48     /* Max Costas candidates evaluated per pass */
+#define TD_MAX_CANDS_SEARCH  128    /* Raw Costas heap size before sub-bin dedup */
+#define TD_MAX_CANDS_PASS    48     /* Max unique Costas candidates evaluated per pass */
 #define TD_MAX_SUBTRACT      64     /* Max signals subtracted per slot */
 #define TD_LEGENDRE_ORDER    4      /* P0..P3 QSB envelope basis */
 
 /* Multi-slot blind LLR stacking ring (per parity: even=0, odd=1) */
 #define TD_RING_SLOTS        4      /* Keep last 4 slots per parity (up to 4-slot = +6 dB) */
-#define TD_RING_TRACKS       40     /* Max un-decoded weak tracks stored per slot */
-
-/* OSD-2 parameters */
-#define TD_OSD2_LOW_BITS     46     /* Pairs among 46 least-reliable MRIPs = 1035 patterns */
 
 /* GFSK constant K = pi * sqrt(2 / ln(2)) */
 #define TD_GFSK_K            5.336446f
@@ -84,6 +82,8 @@ typedef struct {
 
 typedef struct {
     uint32_t       slot_seq;
+    int64_t        slot_id;          /* Exact UTC slot index (or synthetic sequential when AUTO) */
+    float          start_offset_sec; /* Offset of raw_buf[0] from UTC slot boundary (s) */
     int            wf_num_blocks;
     int            wf_num_bins;
     int            wf_block_stride;
@@ -105,6 +105,9 @@ struct td_engine_s {
     int            n_sym_tones;     /* 8 (FT8) or 4 (FT4/FT2) */
     int            bits_per_sym;    /* 3 (FT8) or 2 (FT4/FT2) */
     int            block_size;      /* round(sample_rate * symbol_period) */
+    double         exact_spsym;     /* Exact sample_rate * symbol_period (e.g. 529.2, 264.6) */
+    float          wf_df;           /* Exact spectrogram bin spacing = sample_rate / block_size */
+    float          wf_tukey_energy; /* sum(wf_tukey[i]^2) for exact in-band noise PSD calibration */
     int            max_samples;
 
     /* Configuration */
@@ -113,6 +116,8 @@ struct td_engine_s {
     uint32_t       flags;
     int            budget_ms;
     int            max_passes;
+    int64_t        cur_slot_id;
+    float          cur_start_offset_sec;
 
     /* Slot audio buffers */
     float         *raw_buf;         /* Original slot samples (untouched by QRN blanker) */
@@ -199,6 +204,9 @@ static inline float fast_pow_to_db(float p) {
 }
 
 static float quickselect_f(float *arr, int n, int k) {
+    if (n <= 0) return 0.0f;
+    if (k < 0) k = 0;
+    if (k >= n) k = n - 1;
     int left = 0, right = n - 1;
     while (left < right) {
         float pivot = arr[(left + right) >> 1];
@@ -231,8 +239,8 @@ uint32_t td_qrn_blank_buffer(const float *in, float *out, int n_samples, int blo
         int len = n_samples - base;
         if (len > block_len) len = block_len;
 
-        /* Subsample up to 256 |x| values for O(1) MAD scale estimate */
-        int step = (len > 256) ? (len / 256) : 1;
+        /* Subsample up to 256 |x| values spanning the whole block for O(1) MAD scale estimate */
+        int step = (len > 256) ? ((len + 255) / 256) : 1;
         int m = 0;
         for (int i = 0; i < len && m < 256; i += step) {
             scratch[m++] = fabsf(in[base + i]);
@@ -320,6 +328,65 @@ static void td_noop_save_hash(const char *callsign, uint32_t n22) {
     (void)n22;
 }
 
+static uint32_t td_get_bits(const uint8_t *p, int start, int len) {
+    uint32_t v = 0;
+    for (int i = start; i < start + len; i++) {
+        v = (v << 1) | ((p[i >> 3] >> (7 - (i & 7))) & 1u);
+    }
+    return v;
+}
+
+static void td_put_bits(uint8_t *p, int start, int len, uint32_t v) {
+    for (int i = start + len - 1; i >= start; i--, v >>= 1) {
+        if (v & 1u) p[i >> 3] |= (uint8_t)(0x80u >> (i & 7));
+    }
+}
+
+/* Unpack i3=0, n3=1 Fox/Hound DXpedition multi-stream message strictly via caller's hif
+ * (matches hound_unpack_dxpedition(), but honors read-only hif during speculative OSD probes). */
+static bool td_unpack_dxpedition(const ftx_message_t *msg,
+                                 ftx_callsign_hash_interface_t *hif,
+                                 char text_out[FTX_MAX_MESSAGE_LENGTH + 4]) {
+    if (ftx_message_get_type(msg) != FTX_MESSAGE_TYPE_DXPEDITION) return false;
+
+    uint32_t n28a = td_get_bits(msg->payload, 0, 28);
+    uint32_t n28b = td_get_bits(msg->payload, 28, 28);
+    uint32_t n10  = td_get_bits(msg->payload, 56, 10);
+    uint32_t n5   = td_get_bits(msg->payload, 66, 5);
+    if (n28a <= 2 || n28b <= 2) return false; /* DE, QRZ, CQ */
+
+    ftx_message_t std;
+    ftx_message_init(&std);
+    td_put_bits(std.payload, 0, 29, n28a << 1);
+    td_put_bits(std.payload, 29, 29, n28b << 1);
+    td_put_bits(std.payload, 59, 16, 32400 + 1); /* ir=0, igrid4=MAXGRID4+1: no grid */
+    td_put_bits(std.payload, 74, 3, 1);          /* i3=1 */
+
+    char c1[16] = {0}, c2[16] = {0}, extra[12] = {0}, fox[16] = {0};
+    if (ftx_message_decode_std(&std, hif, c1, c2, extra) != FTX_MESSAGE_RC_OK) return false;
+    if (!c1[0] || !c2[0]) return false;
+    if (!hif || !hif->lookup_hash || !hif->lookup_hash(FTX_CALLSIGN_HASH_10_BITS, n10, fox)) {
+        strcpy(fox, "...");
+    }
+    snprintf(text_out, FTX_MAX_MESSAGE_LENGTH, "%s RR73; %s <%s> %+03d",
+             c1, c2, fox, 2 * (int)n5 - 30);
+    text_out[FTX_MAX_MESSAGE_LENGTH - 1] = '\0';
+    return true;
+}
+
+/* Unified unpacker supporting all ft8_lib message types + DXpedition Fox/Hound (i3=0, n3=1). */
+static bool td_decode_message_text(const ftx_message_t *msg,
+                                   ftx_callsign_hash_interface_t *hif,
+                                   char text_out[FTX_MAX_MESSAGE_LENGTH + 4]) {
+    memset(text_out, 0, FTX_MAX_MESSAGE_LENGTH + 4);
+    ftx_message_rc_t rc = ftx_message_decode(msg, hif, text_out);
+    if (rc == FTX_MESSAGE_RC_OK && text_out[0] != '\0') return true;
+    if (rc == FTX_MESSAGE_RC_ERROR_TYPE && td_unpack_dxpedition(msg, hif, text_out)) {
+        return text_out[0] != '\0';
+    }
+    return false;
+}
+
 /* Pack 91 bits into a91[12], verify non-zero + CRC-14 + protocol un-XOR + message grammar (read-only). */
 static bool verify_payload_crc_grammar(const uint8_t cw[FTX_LDPC_N],
                                        ftx_protocol_t lib_proto,
@@ -371,9 +438,7 @@ static bool verify_payload_crc_grammar(const uint8_t cw[FTX_LDPC_N],
         .save_hash   = td_noop_save_hash,
     };
     char txt[FTX_MAX_MESSAGE_LENGTH + 4];
-    memset(txt, 0, sizeof(txt));
-    ftx_message_rc_t rc = ftx_message_decode(&msg, &ro_hif, txt);
-    if (rc != FTX_MESSAGE_RC_OK || txt[0] == '\0') return false;
+    if (!td_decode_message_text(&msg, &ro_hif, txt)) return false;
 
     /* Reject message type 0.7/unknown or control chars */
     for (int i = 0; txt[i] != '\0'; i++) {
@@ -759,37 +824,6 @@ static inline double extract_baseband(td_engine_t *e, float f0_hz, td_cpx_t bb_o
     return extract_baseband_from(e, e->slot_fft_out, f0_hz, bb_out);
 }
 
-/* Compute complex matched filter for ONE symbol k and tone m (m can be -1..n_sym_tones)
- * on frequency-shifted baseband bb_sh[] at starting sample t_start_bb. */
-static inline td_cpx_t sym_correlate(const td_cpx_t *bb_sh, int n_bb,
-                                     double t_start_bb, double spsym_bb,
-                                     int tone_m) {
-    int n0 = (int)ceil(t_start_bb);
-    int n1 = (int)floor(t_start_bb + spsym_bb);
-    if (n0 < 0) n0 = 0;
-    if (n1 >= n_bb) n1 = n_bb - 1;
-    if (n1 < n0) return (td_cpx_t){0.0f, 0.0f};
-
-    double dphi = -2.0 * M_PI * (double)tone_m / spsym_bb;
-    double phi0 = dphi * ((double)n0 - t_start_bb);
-    float  w_re = (float)cos(phi0);
-    float  w_im = (float)sin(phi0);
-    float  dw_re = (float)cos(dphi);
-    float  dw_im = (float)sin(dphi);
-
-    float acc_re = 0.0f, acc_im = 0.0f;
-    for (int n = n0; n <= n1; n++) {
-        float xr = bb_sh[n].re, xi = bb_sh[n].im;
-        acc_re += xr * w_re - xi * w_im;
-        acc_im += xr * w_im + xi * w_re;
-        float nr = w_re * dw_re - w_im * dw_im;
-        float ni = w_re * dw_im + w_im * dw_re;
-        w_re = nr; w_im = ni;
-    }
-    float inv = 1.0f / (float)spsym_bb;
-    return (td_cpx_t){ acc_re * inv, acc_im * inv };
-}
-
 /* Frequency-shift baseband `bb` by `-df_hz` over the active window [n_lo..n_hi] */
 static void shift_baseband(const td_cpx_t *bb, td_cpx_t *bb_sh, int n_lo, int n_hi,
                            double df_hz, double fs_bb) {
@@ -1008,28 +1042,37 @@ static void refine_costas(const td_engine_t *e, const td_cpx_t *bb, double f_bas
     if (sync_ratio_out) *sync_ratio_out = ratio;
 }
 
-/* Extract full symbol x tone matched-filter matrix Z[n_tones][10] (indices 0..n_sym_tones+1
- * map to tones -1 .. n_sym_tones so indices [1..n_sym_tones] are signal tones 0..M-1)
- * plus per-symbol noise variance inv_sig[n_tones] for QRN erasure weighting. */
+/* Extract full symbol x tone matched-filter matrix Z[n_tones][8] plus per-symbol
+ * noise-variance erasure weight sym_inv_sigma[n_tones] (0.0 on clipped out-of-bounds symbols). */
 static void extract_symbol_matrix(const td_engine_t *e, const td_cpx_t *bb, double f_base,
                                   float f_best, float t_best,
                                   td_cpx_t Z[FT4_NN][8],
                                   float sym_inv_sigma[FT4_NN],
                                   float *avg_noise_p_out) {
     td_cpx_t bb_sh[TD_N_BB];
-    int n_lo = (int)floor((t_best - e->symbol_period) * e->fs_bb);
-    int n_hi = (int)ceil((t_best + (e->n_tones + 1) * e->symbol_period) * e->fs_bb);
+    int n_lo = (int)floor(((double)t_best - (double)e->symbol_period) * e->fs_bb);
+    int n_hi = (int)ceil(((double)t_best + (double)(e->n_tones + 1) * (double)e->symbol_period) * e->fs_bb);
     if (n_lo < 0) n_lo = 0;
     if (n_hi > TD_N_BB) n_hi = TD_N_BB;
 
     shift_baseband(bb, bb_sh, n_lo, n_hi, (double)f_best - f_base, e->fs_bb);
 
     double t0_bb = (double)t_best * e->fs_bb;
-    int M = e->n_sym_tones;
-    float p_meds[FT4_NN];
-    float bin_p[10];
+    int    M = e->n_sym_tones;
+    float  slot_dur = (float)e->n_samples / (float)e->sample_rate;
+    float  p_meds[FT4_NN];
+    bool   sym_valid[FT4_NN];
+    float  bin_p[10];
+    float  valid_meds[FT4_NN];
+    int    n_valid = 0;
 
     for (int k = 0; k < e->n_tones; k++) {
+        float sym_t0 = t_best + (float)k * e->symbol_period;
+        float sym_t1 = sym_t0 + e->symbol_period;
+        float ov_lo = (sym_t0 > 0.0f) ? sym_t0 : 0.0f;
+        float ov_hi = (sym_t1 < slot_dur) ? sym_t1 : slot_dur;
+        sym_valid[k] = ((ov_hi - ov_lo) >= 0.5f * e->symbol_period);
+
         double ts = t0_bb + (double)k * e->spsym_bb;
         /* Signal tones 0..M-1 */
         for (int m = 0; m < M; m++) {
@@ -1042,24 +1085,35 @@ static void extract_symbol_matrix(const td_engine_t *e, const td_cpx_t *bb, doub
         bin_p[M]     = fl0.re * fl0.re + fl0.im * fl0.im;
         bin_p[M + 1] = fl1.re * fl1.re + fl1.im * fl1.im;
 
-        /* Robust off-tone noise power for symbol k = median of the M+2 bins */
+        /* Robust off-tone noise power for symbol k: (M+2)/2 order statistic stays sensitive to
+         * multi-bin QRM collisions in crowded pileups while rejecting the target signal tone. */
         float med_p = quickselect_f(bin_p, M + 2, (M + 2) / 2);
-        /* For exponential chi2(2) noise, median = ln(2) * mean => mean = med / 0.6931 */
-        p_meds[k] = med_p * 1.442695f;
+        /* Calibrated inverse mean of the (M+2)/2 Exp(1) order statistic (M=8: ~1.10, M=4: ~0.90) */
+        p_meds[k] = med_p * ((M >= 8) ? 1.10f : 0.90f);
+        if (sym_valid[k]) {
+            valid_meds[n_valid++] = p_meds[k];
+        }
     }
 
-    float tmp[FT4_NN];
-    memcpy(tmp, p_meds, (size_t)e->n_tones * sizeof(float));
-    float global_noise = quickselect_f(tmp, e->n_tones, e->n_tones / 2);
+    float global_noise;
+    if (n_valid > 0) {
+        global_noise = quickselect_f(valid_meds, n_valid, n_valid / 2);
+    } else {
+        float tmp[FT4_NN];
+        memcpy(tmp, p_meds, (size_t)e->n_tones * sizeof(float));
+        global_noise = quickselect_f(tmp, e->n_tones, e->n_tones / 2);
+    }
     if (global_noise < 1e-20f) global_noise = 1e-20f;
     if (avg_noise_p_out) *avg_noise_p_out = global_noise;
 
-    /* Per-symbol erasure weight: symbols hit by a local QRN burst have high p_meds[k]
-     * and get attenuated toward 0 so they don't corrupt LDPC. */
+    /* Per-symbol erasure weight: out-of-bounds symbols become true erasures (0.0), and symbols
+     * hit by a local QRN burst get attenuated toward 0 so they don't corrupt LDPC. */
     bool use_erasure = (e->flags & TD_FLAG_QRN_BLANK) != 0;
     float base_inv = 1.0f / sqrtf(global_noise);
     for (int k = 0; k < e->n_tones; k++) {
-        if (!use_erasure) {
+        if (!sym_valid[k]) {
+            sym_inv_sigma[k] = 0.0f;
+        } else if (!use_erasure) {
             sym_inv_sigma[k] = base_inv;
         } else {
             float ratio = p_meds[k] / global_noise;
@@ -1171,8 +1225,9 @@ static void llr_mode_2sym_coh(const td_engine_t *e, const td_cpx_t Z[FT4_NN][8],
             }
             s += 2;
         } else {
-            /* Trailing unpaired symbol (e.g. 29th symbol of each block in FT8/FT4) -> 1-sym */
-            float w = inv_s[k0];
+            /* Trailing unpaired symbol (e.g. 29th symbol of each block in FT8/FT4) -> 1-sym
+             * scaled by sqrt(2) to match noise SD of paired |Z0 + Z1| symbols */
+            float w = inv_s[k0] * 1.41421356f;
             for (int b = 0; b < bps; b++) {
                 int mask = 1 << (bps - 1 - b);
                 float max1 = -1e30f, max0 = -1e30f;
@@ -1265,10 +1320,129 @@ static void llr_mode_3sym_coh(const td_engine_t *e, const td_cpx_t Z[FT4_NN][8],
             }
             s += 2;
         } else {
+            /* Defensive 1-symbol fallback so no LLR bit is ever left uninitialized */
+            float w = inv_s[k0] * 1.7320508f;
+            for (int b = 0; b < bps; b++) {
+                int mask = 1 << (bps - 1 - b);
+                float max1 = -1e30f, max0 = -1e30f;
+                for (int m = 0; m < M; m++) {
+                    float xr = Z[k0][m].re * w, xi = Z[k0][m].im * w;
+                    float mag = sqrtf(xr * xr + xi * xi);
+                    if (e->tone_to_bits[m] & mask) { if (mag > max1) max1 = mag; }
+                    else                           { if (mag > max0) max0 = mag; }
+                }
+                llr[s * bps + b] = max1 - max0;
+            }
             s += 1;
         }
     }
     normalize_llr(llr, 2.83f);
+}
+
+/* Estimate inverse-variance-weighted unwrapped Costas phases across the 3 (FT8) or 4 (FT4/FT2)
+ * Costas sync groups, safely extrapolating/copying over any clipped or deep-faded Costas group. */
+static void estimate_costas_phases(const td_engine_t *e, const td_cpx_t Z[FT4_NN][8],
+                                   const float inv_s[FT4_NN],
+                                   float h_ang[4], float h_pos[4], int *n_grp_out) {
+    float h_mag[4] = {0, 0, 0, 0};
+    bool  valid[4] = {false, false, false, false};
+    int   n_grp;
+
+    if (e->lib_proto == FTX_PROTOCOL_FT8) {
+        n_grp = 3;
+        static const int gpos[3] = { 0, 36, 72 };
+        for (int g = 0; g < 3; g++) {
+            float sr = 0.0f, si = 0.0f, wsum = 0.0f;
+            for (int j = 0; j < 7; j++) {
+                int sym = gpos[g] + j;
+                int ct = kFT8_Costas_pattern[j];
+                float w2 = inv_s[sym] * inv_s[sym];
+                if (w2 <= 0.0f) continue;
+                sr   += Z[sym][ct].re * w2;
+                si   += Z[sym][ct].im * w2;
+                wsum += w2;
+            }
+            h_pos[g] = (float)gpos[g] + 3.0f;
+            if (wsum > 0.0f) {
+                h_ang[g] = atan2f(si, sr);
+                h_mag[g] = hypotf(sr, si) / wsum;
+            } else {
+                h_ang[g] = 0.0f;
+                h_mag[g] = 0.0f;
+            }
+        }
+    } else {
+        n_grp = 4;
+        static const int gpos[4] = { 1, 34, 67, 100 };
+        for (int g = 0; g < 4; g++) {
+            float sr = 0.0f, si = 0.0f, wsum = 0.0f;
+            for (int j = 0; j < 4; j++) {
+                int sym = gpos[g] + j;
+                int ct = kFT4_Costas_pattern[g][j];
+                float w2 = inv_s[sym] * inv_s[sym];
+                if (w2 <= 0.0f) continue;
+                sr   += Z[sym][ct].re * w2;
+                si   += Z[sym][ct].im * w2;
+                wsum += w2;
+            }
+            h_pos[g] = (float)gpos[g] + 1.5f;
+            if (wsum > 0.0f) {
+                h_ang[g] = atan2f(si, sr);
+                h_mag[g] = hypotf(sr, si) / wsum;
+            } else {
+                h_ang[g] = 0.0f;
+                h_mag[g] = 0.0f;
+            }
+        }
+    }
+
+    float max_mag = 0.0f;
+    for (int g = 0; g < n_grp; g++) {
+        if (h_mag[g] > max_mag) max_mag = h_mag[g];
+    }
+    int vidx[4];
+    int n_val = 0;
+    for (int g = 0; g < n_grp; g++) {
+        if (max_mag > 0.0f && h_mag[g] >= 0.25f * max_mag) {
+            valid[g] = true;
+            vidx[n_val++] = g;
+        }
+    }
+
+    /* Unwrap strictly across valid Costas groups */
+    for (int i = 1; i < n_val; i++) {
+        int g0 = vidx[i - 1], g1 = vidx[i];
+        float d = h_ang[g1] - h_ang[g0];
+        while (d >  (float)M_PI) d -= 2.0f * (float)M_PI;
+        while (d < -(float)M_PI) d += 2.0f * (float)M_PI;
+        h_ang[g1] = h_ang[g0] + d;
+    }
+
+    /* Replace any clipped/deep-faded group by linear extrapolation/interpolation from valid groups */
+    if (n_val == 1) {
+        for (int g = 0; g < n_grp; g++) h_ang[g] = h_ang[vidx[0]];
+    } else if (n_val >= 2) {
+        for (int g = 0; g < n_grp; g++) {
+            if (valid[g]) continue;
+            int a = vidx[0], b = vidx[1];
+            if (g > vidx[n_val - 1]) {
+                a = vidx[n_val - 2];
+                b = vidx[n_val - 1];
+            } else {
+                for (int i = 0; i + 1 < n_val; i++) {
+                    if (g > vidx[i] && g < vidx[i + 1]) {
+                        a = vidx[i];
+                        b = vidx[i + 1];
+                        break;
+                    }
+                }
+            }
+            float t = (h_pos[g] - h_pos[a]) / (h_pos[b] - h_pos[a]);
+            h_ang[g] = h_ang[a] + t * (h_ang[b] - h_ang[a]);
+        }
+    }
+
+    *n_grp_out = n_grp;
 }
 
 /* LLR Mode 3: Costas Phase-Unwrapped Fully Coherent Demodulation
@@ -1276,55 +1450,12 @@ static void llr_mode_3sym_coh(const td_engine_t *e, const td_cpx_t Z[FT4_NN][8],
  * data symbols, and projects Re(Z[k][m] * conj(h(k))) -> Shannon-optimal coherent 8-FSK! */
 static void llr_mode_costas_coh(const td_engine_t *e, const td_cpx_t Z[FT4_NN][8],
                                 const float inv_s[FT4_NN], float llr[FTX_LDPC_N]) {
-    int M = e->n_sym_tones;
-    int bps = e->bits_per_sym;
+    int   M = e->n_sym_tones;
+    int   bps = e->bits_per_sym;
+    float h_ang[4], h_pos[4];
+    int   n_grp = 0;
 
-    td_cpx_t h[4];
-    float    h_ang[4];
-    float    h_pos[4];
-    int      n_grp;
-
-    if (e->lib_proto == FTX_PROTOCOL_FT8) {
-        n_grp = 3;
-        static const int gpos[3] = { 0, 36, 72 };
-        for (int g = 0; g < 3; g++) {
-            float sr = 0.0f, si = 0.0f;
-            for (int j = 0; j < 7; j++) {
-                int sym = gpos[g] + j;
-                int ct = kFT8_Costas_pattern[j];
-                sr += Z[sym][ct].re;
-                si += Z[sym][ct].im;
-            }
-            h[g].re = sr / 7.0f;
-            h[g].im = si / 7.0f;
-            h_ang[g] = atan2f(h[g].im, h[g].re);
-            h_pos[g] = (float)gpos[g] + 3.0f;
-        }
-    } else {
-        n_grp = 4;
-        static const int gpos[4] = { 1, 34, 67, 100 };
-        for (int g = 0; g < 4; g++) {
-            float sr = 0.0f, si = 0.0f;
-            for (int j = 0; j < 4; j++) {
-                int sym = gpos[g] + j;
-                int ct = kFT4_Costas_pattern[g][j];
-                sr += Z[sym][ct].re;
-                si += Z[sym][ct].im;
-            }
-            h[g].re = sr / 4.0f;
-            h[g].im = si / 4.0f;
-            h_ang[g] = atan2f(h[g].im, h[g].re);
-            h_pos[g] = (float)gpos[g] + 1.5f;
-        }
-    }
-
-    /* Unwrap Costas phases */
-    for (int g = 1; g < n_grp; g++) {
-        float d = h_ang[g] - h_ang[g - 1];
-        while (d > (float)M_PI)  d -= 2.0f * (float)M_PI;
-        while (d < -(float)M_PI) d += 2.0f * (float)M_PI;
-        h_ang[g] = h_ang[g - 1] + d;
-    }
+    estimate_costas_phases(e, Z, inv_s, h_ang, h_pos, &n_grp);
 
     for (int s = 0; s < e->n_data; s++) {
         int k = data_sym_pos(e->lib_proto, s);
@@ -1371,11 +1502,12 @@ static void eval_decoded_tone_metrics(const td_engine_t *e, const td_cpx_t Z[FT4
     if (e->lib_proto == FTX_PROTOCOL_FT8) ft8_encode(payload, tones);
     else                                  ft4_encode(payload, tones);
 
-    int M = e->n_sym_tones;
+    int    M = e->n_sym_tones;
+    double m_var = (double)M / (double)(M - 1); /* Exact Var(p_on - off_mean) = (1 + 1/(M-1))*mu^2 */
     double sum_on = 0.0, sum_off = 0.0;
     double z_num = 0.0, z_var = 0.0;
-    int cnt_on = 0;
-    float slot_dur = (float)e->n_samples / (float)e->sample_rate;
+    int    cnt_on = 0;
+    float  slot_dur = (float)e->n_samples / (float)e->sample_rate;
 
     for (int s = 0; s < e->n_data; s++) {
         int k = data_sym_pos(e->lib_proto, s);
@@ -1393,12 +1525,12 @@ static void eval_decoded_tone_metrics(const td_engine_t *e, const td_cpx_t Z[FT4
         off_mean /= (float)(M - 1);
         /* Floor off_mean at 0.25*avg_noise_p so zeroed/quiet edge symbols never blow up z */
         float var_base = (off_mean > 0.25f * avg_noise_p) ? off_mean : (0.25f * avg_noise_p);
-        sum_on += p_on;
-        sum_off += off_mean;
+        sum_on  += (double)p_on;
+        sum_off += (double)off_mean;
         cnt_on++;
 
         z_num += (double)(p_on - off_mean);
-        z_var += (double)(var_base * var_base);
+        z_var += m_var * (double)var_base * (double)var_base;
     }
 
     float p_n = (cnt_on > 0) ? (float)(sum_off / cnt_on) : avg_noise_p;
@@ -1502,11 +1634,21 @@ static void precompute_gfsk_pulse(td_engine_t *e) {
     int n_sp = e->pulse_spsym;
     e->gfsk_pulse = (float *)malloc((size_t)(3 * n_sp) * sizeof(float));
     if (!e->gfsk_pulse) return;
+    double exact_sp = e->exact_spsym;
+    double sum_p = 0.0;
     for (int i = 0; i < 3 * n_sp; i++) {
-        float t = (float)i / (float)n_sp - 1.5f;
-        float a1 = TD_GFSK_K * e->symbol_bt * (t + 0.5f);
-        float a2 = TD_GFSK_K * e->symbol_bt * (t - 0.5f);
-        e->gfsk_pulse[i] = 0.5f * (erff(a1) - erff(a2));
+        double t = ((double)i - 1.5 * (double)n_sp) / exact_sp;
+        double a1 = (double)TD_GFSK_K * (double)e->symbol_bt * (t + 0.5);
+        double a2 = (double)TD_GFSK_K * (double)e->symbol_bt * (t - 0.5);
+        double p  = 0.5 * (erf(a1) - erf(a2));
+        e->gfsk_pulse[i] = (float)p;
+        sum_p += p;
+    }
+    /* Normalize integral to exact_spsym so peak_dphi * sum(pulse) == 2*pi identically
+     * (fixes +86 deg FT2 & -21 deg FT4 cumulative phase drift at 11025 Hz!) */
+    if (sum_p > 1e-9) {
+        float norm = (float)(exact_sp / sum_p);
+        for (int i = 0; i < 3 * n_sp; i++) e->gfsk_pulse[i] *= norm;
     }
 }
 
@@ -1515,7 +1657,7 @@ static void precompute_gfsk_pulse(td_engine_t *e) {
 static int synth_gfsk_unit(const td_engine_t *e, const uint8_t *tones,
                            float freq_hz, float t_start_sec,
                            int *out_n0, td_cpx_t *u_out, int u_cap) {
-    double exact_spsym = (double)e->sample_rate * (double)e->symbol_period;
+    double exact_spsym = e->exact_spsym;
     int    n_sp = e->pulse_spsym;
     int    n_sig = (int)llround((double)e->n_tones * exact_spsym);
     if (n_sig > u_cap) n_sig = u_cap;
@@ -1575,75 +1717,123 @@ static int synth_gfsk_unit(const td_engine_t *e, const uint8_t *tones,
     return n_sig;
 }
 
-/* Polish (freq_hz, time_sec) over ALL 79/105 known tones using baseband correlation
- * -> locks frequency to <0.01 Hz & time to <1 ms before Legendre subtraction! */
+/* Block-coherent correlation over known tones [k_start..k_end-1] in blocks of `blk_len` symbols:
+ * wide unimodal mainlobe (no full-slot sinc sidelobe traps!) & QSB-phase resilient. */
+static double eval_all_tone_block_coh(const td_engine_t *e, const td_cpx_t *bb_sh,
+                                      double t0_bb, const uint8_t *tones,
+                                      int k_start, int k_end, int blk_len) {
+    double total = 0.0;
+    for (int kb = k_start; kb < k_end; kb += blk_len) {
+        int lim = kb + blk_len;
+        if (lim > k_end) lim = k_end;
+        double sr = 0.0, si = 0.0;
+        for (int k = kb; k < lim; k++) {
+            td_cpx_t z = sym_correlate_fast(e, bb_sh, t0_bb + (double)k * e->spsym_bb, tones[k]);
+            sr += (double)z.re;
+            si += (double)z.im;
+        }
+        total += sr * sr + si * si;
+    }
+    return total;
+}
+
+/* Polish (freq_hz, time_sec) over ALL 79/103 known tones using multi-scale block-coherent
+ * baseband correlation -> locks frequency to <0.01 Hz & time to <1 ms without sinc sidelobe traps! */
 static void polish_all_tones(const td_engine_t *e, const td_cpx_t *bb, double f_base,
-                             const uint8_t *tones, float *freq_hz, float *time_sec) {
+                             const uint8_t *tones, bool run_coarse,
+                             float *freq_hz, float *time_sec) {
+    if (run_coarse) {
+        /* Pass-1 ft8_lib decodes arrive quantized to +-0.25*df_tone & +-30 ms: refine Costas first */
+        refine_costas(e, bb, f_base, *freq_hz, *time_sec, freq_hz, time_sec, NULL);
+    }
+
     td_cpx_t bb_sh[TD_N_BB];
     double df_c = (double)(*freq_hz) - f_base;
     double dt_c = (double)(*time_sec);
-    int n_lo = (int)floor((dt_c - e->symbol_period) * e->fs_bb);
-    int n_hi = (int)ceil((dt_c + (e->n_tones + 1) * e->symbol_period) * e->fs_bb);
+    int n_lo = (int)floor((dt_c - (double)e->symbol_period) * e->fs_bb);
+    int n_hi = (int)ceil((dt_c + (double)(e->n_tones + 1) * (double)e->symbol_period) * e->fs_bb);
     if (n_lo < 0) n_lo = 0;
     if (n_hi > TD_N_BB) n_hi = TD_N_BB;
 
-    /* 3-point parabolic polish in frequency (±0.15 Hz), then time (±8 ms) */
-    double f_step = 0.025 * (double)e->df_tone; /* ~0.156 Hz for FT8 */
-    double f_val[3];
-    for (int i = -1; i <= 1; i++) {
-        shift_baseband(bb, bb_sh, n_lo, n_hi, df_c + (double)i * f_step, e->fs_bb);
-        double t0_bb = dt_c * e->fs_bb;
-        double sr = 0.0, si = 0.0;
-        for (int k = 0; k < e->n_tones; k++) {
-            td_cpx_t z = sym_correlate(bb_sh, TD_N_BB, t0_bb + (double)k * e->spsym_bb,
-                                       e->spsym_bb, tones[k]);
-            sr += z.re; si += z.im;
-        }
-        f_val[i + 1] = sr * sr + si * si;
-    }
-    double denom = f_val[0] - 2.0 * f_val[1] + f_val[2];
-    if (denom < -1e-20) {
-        double delta = 0.5 * (f_val[0] - f_val[2]) / denom;
-        if (delta > -1.2 && delta < 1.2) df_c += delta * f_step;
-    }
+    /* Skip FT4/FT2 dedicated ramp symbols 0 and 104 */
+    int k_start = (e->lib_proto == FTX_PROTOCOL_FT8) ? 0 : 1;
+    int k_end   = (e->lib_proto == FTX_PROTOCOL_FT8) ? e->n_tones : (e->n_tones - 1);
 
-    shift_baseband(bb, bb_sh, n_lo, n_hi, df_c, e->fs_bb);
-    double t_step = 0.05 * (double)e->symbol_period; /* 8 ms for FT8 */
-    double t_val[3];
-    for (int i = -1; i <= 1; i++) {
-        double t0_bb = (dt_c + (double)i * t_step) * e->fs_bb;
-        double sr = 0.0, si = 0.0;
-        for (int k = 0; k < e->n_tones; k++) {
-            td_cpx_t z = sym_correlate(bb_sh, TD_N_BB, t0_bb + (double)k * e->spsym_bb,
-                                       e->spsym_bb, tones[k]);
-            sr += z.re; si += z.im;
+    /* Stage 1: Medium frequency search (16-sym blocks -> +-0.39 Hz FT8 mainlobe, covers +-0.15 Hz) */
+    double f_step1 = 0.012 * (double)e->df_tone; /* 0.075 Hz FT8, 0.25 Hz FT4, 0.50 Hz FT2 */
+    double best_df = df_c;
+    double best_v  = -1.0;
+    double t0_bb   = dt_c * e->fs_bb;
+    for (int i = -2; i <= 2; i++) {
+        double df = df_c + (double)i * f_step1;
+        shift_baseband(bb, bb_sh, n_lo, n_hi, df, e->fs_bb);
+        double v = eval_all_tone_block_coh(e, bb_sh, t0_bb, tones, k_start, k_end, 16);
+        if (v > best_v) { best_v = v; best_df = df; }
+    }
+    df_c = best_df;
+
+    /* Stage 2: Fine full-slot coherent frequency polish (0.019 Hz step well inside 0.079 Hz FT8 mainlobe!) */
+    double f_step2 = 0.003 * (double)e->df_tone; /* 0.01875 Hz FT8, 0.0625 Hz FT4, 0.125 Hz FT2 */
+    double f_val[5];
+    int    best_fi = 2;
+    for (int i = -2; i <= 2; i++) {
+        shift_baseband(bb, bb_sh, n_lo, n_hi, df_c + (double)i * f_step2, e->fs_bb);
+        f_val[i + 2] = eval_all_tone_block_coh(e, bb_sh, t0_bb, tones, k_start, k_end, 128);
+        if (f_val[i + 2] > f_val[best_fi]) best_fi = i + 2;
+    }
+    double f_off = (double)(best_fi - 2);
+    if (best_fi >= 1 && best_fi <= 3) {
+        double denom = f_val[best_fi - 1] - 2.0 * f_val[best_fi] + f_val[best_fi + 1];
+        if (denom < -1e-20) {
+            double delta = 0.5 * (f_val[best_fi - 1] - f_val[best_fi + 1]) / denom;
+            if (delta > -0.75 && delta < 0.75) f_off += delta;
         }
-        t_val[i + 1] = sr * sr + si * si;
     }
-    denom = t_val[0] - 2.0 * t_val[1] + t_val[2];
-    if (denom < -1e-20) {
-        double delta = 0.5 * (t_val[0] - t_val[2]) / denom;
-        if (delta > -1.2 && delta < 1.2) dt_c += delta * t_step;
+    df_c += f_off * f_step2;
+
+    /* Stage 3: Fine full-slot coherent time polish at locked frequency (step 0.035*T_sym = 5.6 ms FT8) */
+    shift_baseband(bb, bb_sh, n_lo, n_hi, df_c, e->fs_bb);
+    double t_step = 0.035 * (double)e->symbol_period;
+    double t_val[5];
+    int    best_ti = 2;
+    for (int i = -2; i <= 2; i++) {
+        double tb = (dt_c + (double)i * t_step) * e->fs_bb;
+        t_val[i + 2] = eval_all_tone_block_coh(e, bb_sh, tb, tones, k_start, k_end, 128);
+        if (t_val[i + 2] > t_val[best_ti]) best_ti = i + 2;
     }
+    double t_off = (double)(best_ti - 2);
+    if (best_ti >= 1 && best_ti <= 3) {
+        double denom = t_val[best_ti - 1] - 2.0 * t_val[best_ti] + t_val[best_ti + 1];
+        if (denom < -1e-20) {
+            double delta = 0.5 * (t_val[best_ti - 1] - t_val[best_ti + 1]) / denom;
+            if (delta > -0.75 && delta < 0.75) t_off += delta;
+        }
+    }
+    dt_c += t_off * t_step;
 
     *freq_hz = (float)(f_base + df_c);
     *time_sec = (float)dt_c;
 }
 
-/* Add (+1.0) or subtract (-1.0) a Legendre-weighted GFSK signal into res_buf */
+/* Add (+1.0) or subtract (-1.0) a Legendre-weighted GFSK signal into res_buf (and clean_buf
+ * when QRN-blanked fitting is active so consecutive subtractions / Gauss-Seidel stay in sync). */
 static void apply_legendre_signal(td_engine_t *e, const td_sub_sig_t *sig,
-                                  const td_cpx_t *u, int n0, int n_sig, float sign) {
+                                  const td_cpx_t *u, int n0, int n_sig, float sign,
+                                  bool also_clean) {
     int k0 = (n0 < 0) ? -n0 : 0;
     int k1 = n_sig;
     if (n0 + k1 > e->n_samples) k1 = e->n_samples - n0;
-    if (k1 <= k0) return;
+    int count = k1 - k0;
+    if (count < 2) return;
 
-    double inv_n = 2.0 / (double)(n_sig - 1);
+    /* Map tau strictly onto [-1, +1] over the in-bounds interval [k0, k1-1] so P0..P3
+     * stay 100% orthogonal even on early/late-DT clipped signals! */
+    double inv_c = 2.0 / (double)(count - 1);
     const double *cr = sig->c_re;
     const double *ci = sig->c_im;
 
     for (int k = k0; k < k1; k++) {
-        double tau = (double)k * inv_n - 1.0;
+        double tau = (double)(k - k0) * inv_c - 1.0;
         double p0 = 1.0;
         double p1 = tau;
         double p2 = 0.5 * (3.0 * tau * tau - 1.0);
@@ -1651,12 +1841,15 @@ static void apply_legendre_signal(td_engine_t *e, const td_sub_sig_t *sig,
         double hr = cr[0]*p0 + cr[1]*p1 + cr[2]*p2 + cr[3]*p3;
         double hi = ci[0]*p0 + ci[1]*p1 + ci[2]*p2 + ci[3]*p3;
         /* Re(h(t) * u(t)) = hr*ur - hi*ui */
-        float val = (float)(hr * (double)u[k].re - hi * (double)u[k].im);
-        e->res_buf[n0 + k] += sign * val;
+        float delta = sign * (float)(hr * (double)u[k].re - hi * (double)u[k].im);
+        e->res_buf[n0 + k] += delta;
+        if (also_clean) e->clean_buf[n0 + k] += delta;
     }
 }
 
-/* Fit P0..P3 Legendre complex QSB envelope to res_buf & subtract signal `sig` */
+/* Fit P0..P3 Legendre complex QSB envelope & subtract signal `sig`.
+ * Projects against QRN-blanked clean_buf when TD_FLAG_QRN_BLANK is set so lightning spikes
+ * never bias the envelope fit, while subtracting cleanly from both res_buf and clean_buf. */
 static void fit_and_subtract_one(td_engine_t *e, td_sub_sig_t *sig,
                                  td_cpx_t *u_scratch, int u_cap, bool is_refit) {
     int n0 = 0;
@@ -1664,35 +1857,38 @@ static void fit_and_subtract_one(td_engine_t *e, td_sub_sig_t *sig,
                                 &n0, u_scratch, u_cap);
     if (n_sig < 100) return;
 
-    /* If Gauss-Seidel refit, temporarily restore previous estimate into res_buf */
+    bool use_clean = (e->flags & TD_FLAG_QRN_BLANK) != 0;
+
+    /* If Gauss-Seidel refit, temporarily restore previous estimate into residual */
     if (is_refit && sig->subtracted) {
-        apply_legendre_signal(e, sig, u_scratch, n0, n_sig, +1.0f);
+        apply_legendre_signal(e, sig, u_scratch, n0, n_sig, +1.0f, use_clean);
     }
 
     int k0 = (n0 < 0) ? -n0 : 0;
     int k1 = n_sig;
     if (n0 + k1 > e->n_samples) k1 = e->n_samples - n0;
     int count = k1 - k0;
-    if (count < n_sig / 2) {
+    if (count < n_sig / 2 || count < 2) {
         if (is_refit && sig->subtracted) {
-            apply_legendre_signal(e, sig, u_scratch, n0, n_sig, -1.0f);
+            apply_legendre_signal(e, sig, u_scratch, n0, n_sig, -1.0f, use_clean);
         }
         return;
     }
 
-    double inv_n = 2.0 / (double)(n_sig - 1);
+    const float *fit_src = use_clean ? e->clean_buf : e->res_buf;
+    double inv_c = 2.0 / (double)(count - 1);
     double sum_re[TD_LEGENDRE_ORDER] = {0};
     double sum_im[TD_LEGENDRE_ORDER] = {0};
 
     for (int k = k0; k < k1; k++) {
-        double r = (double)e->res_buf[n0 + k];
+        double r = (double)fit_src[n0 + k];
         double ur = (double)u_scratch[k].re;
         double ui = (double)u_scratch[k].im;
         /* r * conj(u) = (r*ur, -r*ui) */
         double xr = r * ur;
         double xi = -r * ui;
 
-        double tau = (double)k * inv_n - 1.0;
+        double tau = (double)(k - k0) * inv_c - 1.0;
         double p1 = tau;
         double p2 = 0.5 * (3.0 * tau * tau - 1.0);
         double p3 = 0.5 * (5.0 * tau * tau * tau - 3.0 * tau);
@@ -1712,40 +1908,66 @@ static void fit_and_subtract_one(td_engine_t *e, td_sub_sig_t *sig,
         sig->c_im[m] = sum_im[m] * scale;
     }
 
-    apply_legendre_signal(e, sig, u_scratch, n0, n_sig, -1.0f);
+    apply_legendre_signal(e, sig, u_scratch, n0, n_sig, -1.0f, use_clean);
     sig->subtracted = true;
 }
 
 /* ---------- Fast Internal 1-Symbol Zero-Padded Spectrogram ------------ */
 
+/* Requires compute_slot_fft(e) to have been run on e->clean_buf first so in-band median
+ * noise PSD calibrates wf.mag=60 cleanly (immune to SSB stopband, +30 dB blowtorches & QRM). */
 static void rebuild_spectrogram(td_engine_t *e) {
-    int hop = e->block_size / e->wf_time_osr;
     int max_blk = e->wf.max_blocks;
-    int n_blocks = (e->n_samples - e->block_size) / hop / e->wf_time_osr;
+    int n_blocks = (int)floor(((double)(e->n_samples - e->block_size)) / e->exact_spsym) + 1;
     if (n_blocks < 0) n_blocks = 0;
     if (n_blocks > max_blk) n_blocks = max_blk;
 
-    /* Auto-reference dB offset from slot RMS so noise floor ALWAYS lands near wf.mag = 60
-     * (leaving 97.5 dB headroom above noise and 30 dB below — immune to ANY input gain!) */
-    double sum_sq = 0.0;
-    int stride = (e->n_samples > 4096) ? (e->n_samples / 4096) : 1;
-    int cnt = 0;
-    for (int i = 0; i < e->n_samples; i += stride) {
-        float x = e->clean_buf[i];
-        sum_sq += (double)x * (double)x;
-        cnt++;
+    /* Calibrate wf.mag = 60 from the median in-band bin power of slot_fft_out (robust against
+     * +30 dB local blowtorches, CW QRM, and band-limited SSB RX filter stopbands!) */
+    int n_half = e->n_slot_fft / 2;
+    int k_lo = (int)ceil((double)e->filter_low_hz / e->df_slot);
+    int k_hi = (int)floor((double)e->filter_high_hz / e->df_slot);
+    if (k_lo < 1) k_lo = 1;
+    if (k_hi > n_half) k_hi = n_half;
+
+    float psd_samp[256];
+    int   n_samp = 0;
+    if (k_hi > k_lo + 16) {
+        int span = k_hi - k_lo;
+        int step = (span > 256) ? (span / 256) : 1;
+        for (int k = k_lo; k < k_hi && n_samp < 256; k += step) {
+            float re = e->slot_fft_out[k][0];
+            float im = e->slot_fft_out[k][1];
+            psd_samp[n_samp++] = re * re + im * im;
+        }
     }
-    double var_x = (cnt > 0) ? (sum_sq / (double)cnt) : 1e-6;
-    if (var_x < 1e-18) var_x = 1e-18;
-    /* Expected unnormalized FFT bin power for white noise of variance var_x over block_size samples:
-     * E[|X[k]|^2] = block_size * var_x. Map that bin power to wf.mag = 60 => db_bias = 60 - 2*10*log10(E). */
-    float db_bias = 60.0f - 2.0f * fast_pow_to_db((float)(var_x * (double)e->block_size));
+
+    float wf_noise_p;
+    if (n_samp >= 16) {
+        float med_slot_p = quickselect_f(psd_samp, n_samp, n_samp >> 1) * 1.442695f;
+        /* Convert slot FFT bin noise power (E = n_samples * sigma^2) to windowed 1-sym wf FFT
+         * noise power (E = wf_tukey_energy * sigma^2). */
+        wf_noise_p = med_slot_p * (e->wf_tukey_energy / (float)e->n_samples);
+    } else {
+        double sum_sq = 0.0;
+        int stride = (e->n_samples > 4096) ? (e->n_samples / 4096) : 1;
+        int cnt = 0;
+        for (int i = 0; i < e->n_samples; i += stride) {
+            float x = e->clean_buf[i];
+            sum_sq += (double)x * (double)x;
+            cnt++;
+        }
+        double var_x = (cnt > 0) ? (sum_sq / (double)cnt) : 1e-6;
+        wf_noise_p = (float)(var_x * (double)e->wf_tukey_energy);
+    }
+    if (wf_noise_p < 1e-24f) wf_noise_p = 1e-24f;
+    float db_bias = 60.0f - 2.0f * fast_pow_to_db(wf_noise_p);
 
     e->wf.num_blocks = 0;
     int max_bins = e->block_size / 2;
     int freq_osr = e->wf_freq_osr;
-    int bin_lo = (int)floorf(e->filter_low_hz / e->df_tone);
-    int bin_hi = (int)ceilf((e->filter_high_hz + (float)e->n_sym_tones * e->df_tone) / e->df_tone);
+    int bin_lo = (int)floorf(e->filter_low_hz / e->wf_df);
+    int bin_hi = (int)ceilf((e->filter_high_hz + (float)e->n_sym_tones * e->df_tone) / e->wf_df);
     if (bin_lo < 0) bin_lo = 0;
     if (bin_hi > max_bins) bin_hi = max_bins;
     if (bin_hi < 32) bin_hi = max_bins;
@@ -1755,10 +1977,13 @@ static void rebuild_spectrogram(td_engine_t *e) {
     e->wf.block_stride = e->wf_time_osr * freq_osr * num_bins;
 
     for (int blk = 0; blk < n_blocks; blk++) {
+        /* Verify ALL time_osr sub-blocks fit inside n_samples so no tail sub-block stays stale */
+        int last_off = (int)llround(((double)blk + (double)(e->wf_time_osr - 1) / (double)e->wf_time_osr) * e->exact_spsym);
+        if (last_off + e->block_size > e->n_samples) break;
+
         uint8_t *dst_blk = e->wf.mag + blk * e->wf.block_stride;
         for (int ts = 0; ts < e->wf_time_osr; ts++) {
-            int offset = (blk * e->wf_time_osr + ts) * hop;
-            if (offset + e->block_size > e->n_samples) break;
+            int offset = (int)llround(((double)blk + (double)ts / (double)e->wf_time_osr) * e->exact_spsym);
 
             for (int i = 0; i < e->block_size; i++) {
                 e->wf_fft_in[i] = e->clean_buf[offset + i] * e->wf_tukey[i];
@@ -1769,8 +1994,9 @@ static void rebuild_spectrogram(td_engine_t *e) {
 
             for (int fs = 0; fs < freq_osr; fs++) {
                 uint8_t *dst = dst_blk + (ts * freq_osr + fs) * num_bins;
-                if (bin_lo > 0) memset(dst, 0, (size_t)bin_lo);
-                if (bin_hi < num_bins) memset(dst + bin_hi, 0, (size_t)(num_bins - bin_hi));
+                /* Fill below-passband bins with nominal noise floor 60 (no artificial 0->60 step cliff!) */
+                if (bin_lo > 0) memset(dst, 60, (size_t)bin_lo);
+                if (bin_hi < num_bins) memset(dst + bin_hi, 60, (size_t)(num_bins - bin_hi));
 
                 for (int b = bin_lo; b < bin_hi; b++) {
                     int k = b * freq_osr + fs;
@@ -1818,8 +2044,10 @@ static void record_decoded(td_engine_t *e, const ftx_message_t *msg,
 
 /* ---------- Layer 4: Blind Passband-Wide Stacked-Waterfall + Multi-Slot Coherent-Baseband ("Super-FT8") -- */
 
-/* Refine (f_hz, t_sec) jointly across K same-parity slots' basebands (+3..+6 dB Costas lock!) */
-static void refine_costas_multislot(const td_engine_t *e, td_cpx_t *const bbs[TD_RING_SLOTS], int K,
+/* Refine (f_hz, t_sec) jointly across K same-parity slots' basebands (+3..+6 dB Costas lock!),
+ * compensating each slot's exact raw-buffer start offset via dt_sec[s] = cur_off - slot_off. */
+static void refine_costas_multislot(const td_engine_t *e, td_cpx_t *const bbs[TD_RING_SLOTS],
+                                    const double dt_sec[TD_RING_SLOTS], int K,
                                     double f_base, float f_init, float t_init,
                                     float *f_best_out, float *t_best_out) {
     td_cpx_t bb_sh[TD_N_BB];
@@ -1836,9 +2064,10 @@ static void refine_costas_multislot(const td_engine_t *e, td_cpx_t *const bbs[TD
         double df = df_c + (double)fi * f_step1;
         float sc_t[5] = {0, 0, 0, 0, 0};
         for (int s = 0; s < K; s++) {
-            shift_costas_windows(e, bbs[s], bb_sh, dt_c, df);
+            double dt_s = dt_c + dt_sec[s];
+            shift_costas_windows(e, bbs[s], bb_sh, dt_s, df);
             for (int ti = -2; ti <= 2; ti++) {
-                sc_t[ti + 2] += eval_costas_score(e, bb_sh, dt_c + (double)ti * t_step1, NULL);
+                sc_t[ti + 2] += eval_costas_score(e, bb_sh, dt_s + (double)ti * t_step1, NULL);
             }
         }
         for (int ti = -2; ti <= 2; ti++) {
@@ -1858,9 +2087,10 @@ static void refine_costas_multislot(const td_engine_t *e, td_cpx_t *const bbs[TD
         double df = df2_c + (double)fi * f_step2;
         float sc_t[3] = {0, 0, 0};
         for (int s = 0; s < K; s++) {
-            shift_costas_windows(e, bbs[s], bb_sh, dt2_c, df);
+            double dt_s = dt2_c + dt_sec[s];
+            shift_costas_windows(e, bbs[s], bb_sh, dt_s, df);
             for (int ti = -1; ti <= 1; ti++) {
-                sc_t[ti + 1] += eval_costas_score(e, bb_sh, dt2_c + (double)ti * t_step2, NULL);
+                sc_t[ti + 1] += eval_costas_score(e, bb_sh, dt_s + (double)ti * t_step2, NULL);
             }
         }
         for (int ti = -1; ti <= 1; ti++) {
@@ -1876,24 +2106,30 @@ static void refine_costas_multislot(const td_engine_t *e, td_cpx_t *const bbs[TD
     *t_best_out = (float)best_dt;
 }
 
-/* Compute exact stacked-power z-score & single-slot SNR on K-slot summed normalized tone energy P_acc[k][m] */
-static void eval_stacked_tone_metrics(const td_engine_t *e, const float P_acc[FT4_NN][8], int K,
+/* Compute exact stacked-power z-score & single-slot SNR on K-slot summed normalized tone energy P_acc[k][m].
+ * sym_cnt[k] (optional; if NULL assumes K) gives how many slots had symbol k in-bounds. */
+static void eval_stacked_tone_metrics(const td_engine_t *e, const float P_acc[FT4_NN][8],
+                                      const uint8_t sym_cnt[FT4_NN], int K,
                                       float t_best, const uint8_t payload[10],
                                       int *snr_db_out, float *z_stack_out) {
     uint8_t tones[FT4_NN];
     if (e->lib_proto == FTX_PROTOCOL_FT8) ft8_encode(payload, tones);
     else                                  ft4_encode(payload, tones);
 
-    int M = e->n_sym_tones;
+    int    M = e->n_sym_tones;
+    double m_var = (double)M / (double)(M - 1); /* Exact Var(p_on - off_mean) factor */
     double sum_on = 0.0, sum_off = 0.0;
     double z_num = 0.0, z_var = 0.0;
-    int cnt = 0;
-    float slot_dur = (float)e->n_samples / (float)e->sample_rate;
+    int    cnt = 0;
+    float  slot_dur = (float)e->n_samples / (float)e->sample_rate;
 
     for (int s = 0; s < e->n_data; s++) {
         int k = data_sym_pos(e->lib_proto, s);
         float sym_t = t_best + (float)k * e->symbol_period;
         if (sym_t < 0.0f || sym_t + e->symbol_period > slot_dur) continue;
+
+        int k_eff = sym_cnt ? (int)sym_cnt[k] : K;
+        if (k_eff <= 0) continue;
 
         int t = tones[k];
         float p_on = P_acc[k][t];
@@ -1903,12 +2139,14 @@ static void eval_stacked_tone_metrics(const td_engine_t *e, const float P_acc[FT
             off_mean += P_acc[k][m];
         }
         off_mean /= (float)(M - 1);
-        sum_on += p_on;
-        sum_off += off_mean;
+        sum_on  += (double)p_on;
+        sum_off += (double)off_mean;
         cnt++;
 
-        /* Sum of K independent unit-scale Exp(1) noise bins has mean = off_mean, var = off_mean^2 / K! */
-        double var_k = ((double)off_mean * (double)off_mean) / (double)K;
+        /* Floor off_mean at 0.25*k_eff so quiet/zeroed edge bins never inflate z */
+        float var_base = (off_mean > 0.25f * (float)k_eff) ? off_mean : (0.25f * (float)k_eff);
+        /* Sum of k_eff independent unit-scale Exp(1) bins: Var(p_on - off_mean) = (M/(M-1))*mu^2/k_eff */
+        double var_k = m_var * ((double)var_base * (double)var_base) / (double)k_eff;
         if (var_k < 1e-12) var_k = 1e-12;
         z_num += (double)(p_on - off_mean);
         z_var += var_k;
@@ -1919,13 +2157,23 @@ static void eval_stacked_tone_metrics(const td_engine_t *e, const float P_acc[FT
     float p_s = (cnt > 0 ? (float)(sum_on / cnt) : p_n) - p_n;
     if (p_s < 0.02f * p_n) p_s = 0.02f * p_n;
 
-    /* Note: P_acc sums K slots, so single-slot SNR ratio is (p_s / p_n) identically! */
+    /* Note: P_acc sums k_eff slots, so single-slot SNR ratio is (p_s / p_n) identically! */
     float snr_2500 = 10.0f * log10f((p_s / p_n) * (e->df_tone / 2500.0f));
     if (snr_2500 < -32.0f) snr_2500 = -32.0f;
-    if (snr_2500 >  -5.0f) snr_2500 =  -5.0f;
+    if (snr_2500 >  30.0f) snr_2500 =  30.0f;
 
     if (snr_db_out) *snr_db_out = (int)llroundf(snr_2500);
     if (z_stack_out) *z_stack_out = (cnt >= e->n_data / 2 && z_var > 1e-20) ? (float)(z_num / sqrt(z_var)) : 0.0f;
+}
+
+static bool has_prior_ring_slot(const td_engine_t *e, int parity) {
+    parity &= 1;
+    for (int j = 0; j < TD_RING_SLOTS; j++) {
+        if (e->ring[parity][j].slot_seq != 0 && e->ring[parity][j].wf_mag && e->ring[parity][j].fft_out) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static void run_multislot_stacking(td_engine_t *e, int parity,
@@ -1934,7 +2182,14 @@ static void run_multislot_stacking(td_engine_t *e, int parity,
                                    td_stats_t *st, int *new_count,
                                    double deadline) {
     parity &= 1;
+
+    /* Refuse to cache or stack degenerate, un-stamped, or mid-slot truncated buffers */
+    if (e->wf.num_blocks < e->n_tones - 8) return;
+    if (e->cur_slot_id == TD_SLOT_ID_INVALID) return;
+    if (fabsf(e->cur_start_offset_sec) > 0.65f) return;
+
     uint32_t seq = ++e->slot_counter[parity];
+    int64_t  cur_id = (e->cur_slot_id >= 0) ? e->cur_slot_id : ((int64_t)seq * 2LL + (int64_t)parity);
 
     /* 1. Cache current slot's clean post-subtraction residual waterfall & R2C FFT */
     td_ring_slot_t *cur = &e->ring[parity][seq % TD_RING_SLOTS];
@@ -1953,21 +2208,32 @@ static void run_multislot_stacking(td_engine_t *e, int parity,
     }
     memcpy(cur->wf_mag, e->wf.mag, wf_bytes);
     memcpy(cur->fft_out, e->slot_fft_out, fft_bins * sizeof(fftwf_complex));
-    cur->slot_seq        = seq;
-    cur->wf_num_blocks   = e->wf.num_blocks;
-    cur->wf_num_bins     = e->wf.num_bins;
-    cur->wf_block_stride = e->wf.block_stride;
+    cur->slot_seq         = seq;
+    cur->slot_id          = cur_id;
+    cur->start_offset_sec = e->cur_start_offset_sec;
+    cur->wf_num_blocks    = e->wf.num_blocks;
+    cur->wf_num_bins      = e->wf.num_bins;
+    cur->wf_block_stride  = e->wf.block_stride;
 
-    /* 2. Gather consecutive same-parity slots available in ring (up to TD_RING_SLOTS = 4) */
+    if (now_ms() >= deadline) return;
+
+    /* 2. Gather strictly consecutive same-parity UTC slots in ring (rejects TX gaps & stale slots!) */
     td_ring_slot_t *slots[TD_RING_SLOTS];
-    int n_avail = 0;
-    for (int lag = 0; lag < TD_RING_SLOTS; lag++) {
-        if (seq <= (uint32_t)lag) break;
-        uint32_t want = seq - (uint32_t)lag;
-        td_ring_slot_t *rs = &e->ring[parity][want % TD_RING_SLOTS];
-        if (rs->slot_seq != want || !rs->wf_mag || !rs->fft_out) break;
-        if (rs->wf_num_bins != cur->wf_num_bins || rs->wf_block_stride != cur->wf_block_stride) break;
-        slots[n_avail++] = rs;
+    slots[0] = cur;
+    int n_avail = 1;
+    for (int lag = 1; lag < TD_RING_SLOTS; lag++) {
+        int64_t want_id = cur_id - 2LL * (int64_t)lag;
+        td_ring_slot_t *found_rs = NULL;
+        for (int j = 0; j < TD_RING_SLOTS; j++) {
+            td_ring_slot_t *rs = &e->ring[parity][j];
+            if (rs->slot_seq != 0 && rs->slot_id == want_id && rs->wf_mag && rs->fft_out &&
+                rs->wf_num_bins == cur->wf_num_bins && rs->wf_block_stride == cur->wf_block_stride) {
+                found_rs = rs;
+                break;
+            }
+        }
+        if (!found_rs) break;
+        slots[n_avail++] = found_rs;
     }
     if (n_avail < 2) return;
 
@@ -1976,16 +2242,28 @@ static void run_multislot_stacking(td_engine_t *e, int parity,
     for (int s = 1; s < n_avail; s++) {
         if (slots[s]->wf_num_blocks < min_blocks) min_blocks = slots[s]->wf_num_blocks;
     }
+    if (min_blocks < e->n_tones - 8) return;
+
     size_t stack_bytes = (size_t)min_blocks * (size_t)cur->wf_block_stride;
     uint8_t *stack_mag = (uint8_t *)malloc(stack_bytes);
     td_cpx_t *bbs[TD_RING_SLOTS] = {NULL, NULL, NULL, NULL};
+    bool alloc_ok = (stack_mag != NULL);
     for (int s = 0; s < n_avail; s++) {
         bbs[s] = (td_cpx_t *)malloc((size_t)TD_N_BB * sizeof(td_cpx_t));
+        if (!bbs[s]) alloc_ok = false;
     }
-    if (!stack_mag || !bbs[0] || !bbs[1]) {
+    if (!alloc_ok) {
         free(stack_mag);
         for (int s = 0; s < n_avail; s++) free(bbs[s]);
         return;
+    }
+
+    /* Per-slot exact time shift (seconds & half-symbol sub-blocks) relative to current slot */
+    double dt_sec[TD_RING_SLOTS] = {0, 0, 0, 0};
+    int    du_sub[TD_RING_SLOTS] = {0, 0, 0, 0};
+    for (int s = 0; s < n_avail; s++) {
+        dt_sec[s] = (double)cur->start_offset_sec - (double)slots[s]->start_offset_sec;
+        du_sub[s] = (int)llround(dt_sec[s] * (double)e->wf_time_osr / (double)e->symbol_period);
     }
 
     ftx_waterfall_t wf_stack = e->wf;
@@ -2002,12 +2280,15 @@ static void run_multislot_stacking(td_engine_t *e, int parity,
     float slot_dur = (float)e->n_samples / (float)e->sample_rate;
     float t_min_ok = -5.0f * e->symbol_period;
     float t_max_ok = slot_dur - (float)(e->n_tones - 6) * e->symbol_period;
+    int   time_osr = e->wf_time_osr;
+    size_t sub_stride = (size_t)e->wf_freq_osr * (size_t)cur->wf_num_bins;
+    int   n_sub_out = min_blocks * time_osr;
 
     for (int di = 0; di < n_depths; di++) {
         if (now_ms() >= deadline) break;
         int K = depths[di];
 
-        /* Neyman-Pearson optimal linear-power stacking across K same-parity residual slots */
+        /* Neyman-Pearson optimal time-aligned linear-power stacking across K same-parity residual slots */
         static float lin_lut[256];
         static bool  lut_ready = false;
         if (!lut_ready) {
@@ -2018,19 +2299,48 @@ static void run_multislot_stacking(td_engine_t *e, int parity,
         }
         float inv_k = 1.0f / (float)K;
         float gain  = sqrtf((float)K);
-        for (size_t idx = 0; idx < stack_bytes; idx++) {
-            float psum = 0.0f;
-            for (int s = 0; s < K; s++) psum += lin_lut[slots[s]->wf_mag[idx]];
-            float db_rel = fast_pow_to_db(psum * inv_k);
-            int sc = (int)(60.0f + 2.0f * gain * db_rel);
-            if (sc < 0) sc = 0;
-            else if (sc > 255) sc = 255;
-            stack_mag[idx] = (uint8_t)sc;
+
+        bool all_aligned = true;
+        for (int s = 1; s < K; s++) {
+            if (du_sub[s] != 0) { all_aligned = false; break; }
         }
 
-        /* Find top Costas peaks on the K-slot stacked waterfall */
-        ftx_candidate_t cands[36];
-        int nc = ftx_find_candidates(&wf_stack, (K == n_avail) ? 36 : 16, cands, 5);
+        if (all_aligned) {
+            for (size_t idx = 0; idx < stack_bytes; idx++) {
+                float psum = 0.0f;
+                for (int s = 0; s < K; s++) psum += lin_lut[slots[s]->wf_mag[idx]];
+                float db_rel = fast_pow_to_db(psum * inv_k);
+                int sc = (int)(60.0f + 2.0f * gain * db_rel);
+                if (sc < 0) sc = 0;
+                else if (sc > 255) sc = 255;
+                stack_mag[idx] = (uint8_t)sc;
+            }
+        } else {
+            for (int u0 = 0; u0 < n_sub_out; u0++) {
+                uint8_t *dst_u = stack_mag + (size_t)u0 * sub_stride;
+                const uint8_t *src_u[TD_RING_SLOTS];
+                for (int s = 0; s < K; s++) {
+                    int us = u0 + du_sub[s];
+                    int lim_u = slots[s]->wf_num_blocks * time_osr;
+                    src_u[s] = (us >= 0 && us < lim_u) ? (slots[s]->wf_mag + (size_t)us * sub_stride) : NULL;
+                }
+                for (size_t j = 0; j < sub_stride; j++) {
+                    float psum = 0.0f;
+                    for (int s = 0; s < K; s++) {
+                        psum += src_u[s] ? lin_lut[src_u[s][j]] : 1.0f;
+                    }
+                    float db_rel = fast_pow_to_db(psum * inv_k);
+                    int sc = (int)(60.0f + 2.0f * gain * db_rel);
+                    if (sc < 0) sc = 0;
+                    else if (sc > 255) sc = 255;
+                    dst_u[j] = (uint8_t)sc;
+                }
+            }
+        }
+
+        /* Find top Costas peaks on the K-slot stacked waterfall (oversized heap before sub-bin dedup) */
+        ftx_candidate_t cands[96];
+        int nc = ftx_find_candidates(&wf_stack, (K == n_avail) ? 96 : 48, cands, 5);
         if (nc <= 0) continue;
 
         for (int i = 1; i < nc; i++) {
@@ -2046,7 +2356,7 @@ static void run_multislot_stacking(td_engine_t *e, int parity,
 
         for (int ci = 0; ci < nc && n_tried < max_eval; ci++) {
             if (now_ms() >= deadline) break;
-            float f_init = ((float)cands[ci].freq_offset + (float)cands[ci].freq_sub / (float)e->wf.freq_osr) * e->df_tone;
+            float f_init = ((float)cands[ci].freq_offset + (float)cands[ci].freq_sub / (float)e->wf.freq_osr) * e->wf_df;
             float t_init = ((float)cands[ci].time_offset + (float)cands[ci].time_sub / (float)e->wf.time_osr) * e->symbol_period;
             if (f_init < e->filter_low_hz || f_init > e->filter_high_hz) continue;
             if (t_init < t_min_ok || t_init > t_max_ok) continue;
@@ -2067,66 +2377,42 @@ static void run_multislot_stacking(td_engine_t *e, int parity,
                 f_base = extract_baseband_from(e, slots[s]->fft_out, f_init, bbs[s]);
             }
 
-            /* Joint K-slot Costas refinement */
+            /* Joint time-aligned K-slot Costas refinement */
             float f_best = f_init, t_best = t_init;
-            refine_costas_multislot(e, bbs, K, f_base, f_init, t_init, &f_best, &t_best);
+            refine_costas_multislot(e, bbs, dt_sec, K, f_base, f_init, t_init, &f_best, &t_best);
 
             /* Accumulate THREE pre-max sufficient statistics across ALL K slots BEFORE taking bit max-log
              * (eliminates single-slot nonlinear max-thresholding loss -> +1.5..+2.5 dB extra gain!):
              *   1. P_acc[k][m]:   sum of |Z_s[k][m]|^2 / sigma_s^2 (noncoherent sufficient stat)
              *   2. R_acc[k][m]:   sum of Re(Z_s[k][m] * conj(h_s(k))) / sigma_s (phase-aligned coherent stat)
              *   3. E2_acc[p][64]: sum of |Z_s[k0][t0] + Z_s[k1][t1]|^2 / sigma_s^2 (2-sym coherent stat!) */
-            float P_acc[FT4_NN][8];
-            float R_acc[FT4_NN][8];
-            float E2_acc[44][64];
+            float   P_acc[FT4_NN][8];
+            float   P_cur[FT4_NN][8];
+            float   R_acc[FT4_NN][8];
+            float   E2_acc[44][64];
+            uint8_t sym_cnt[FT4_NN];
             memset(P_acc, 0, sizeof(P_acc));
+            memset(P_cur, 0, sizeof(P_cur));
             memset(R_acc, 0, sizeof(R_acc));
             memset(E2_acc, 0, sizeof(E2_acc));
+            memset(sym_cnt, 0, sizeof(sym_cnt));
 
             int M = e->n_sym_tones, bps = e->bits_per_sym;
 
             for (int s = 0; s < K; s++) {
                 td_cpx_t Z[FT4_NN][8];
                 float inv_s[FT4_NN], np = 1.0f;
-                extract_symbol_matrix(e, bbs[s], f_base, f_best, t_best, Z, inv_s, &np);
+                extract_symbol_matrix(e, bbs[s], f_base, f_best, t_best + (float)dt_sec[s], Z, inv_s, &np);
 
-                /* Per-slot Costas channel phasors for phase-aligned coherent accumulation R_acc */
+                /* Per-slot robust Costas channel phasors for phase-aligned coherent accumulation R_acc */
                 float h_ang[4], h_pos[4];
-                int n_grp;
-                if (e->lib_proto == FTX_PROTOCOL_FT8) {
-                    n_grp = 3;
-                    static const int gpos[3] = { 0, 36, 72 };
-                    for (int g = 0; g < 3; g++) {
-                        float sr = 0.0f, si = 0.0f;
-                        for (int j = 0; j < 7; j++) {
-                            int sym = gpos[g] + j, ct = kFT8_Costas_pattern[j];
-                            sr += Z[sym][ct].re; si += Z[sym][ct].im;
-                        }
-                        h_ang[g] = atan2f(si, sr);
-                        h_pos[g] = (float)gpos[g] + 3.0f;
-                    }
-                } else {
-                    n_grp = 4;
-                    static const int gpos[4] = { 1, 34, 67, 100 };
-                    for (int g = 0; g < 4; g++) {
-                        float sr = 0.0f, si = 0.0f;
-                        for (int j = 0; j < 4; j++) {
-                            int sym = gpos[g] + j, ct = kFT4_Costas_pattern[g][j];
-                            sr += Z[sym][ct].re; si += Z[sym][ct].im;
-                        }
-                        h_ang[g] = atan2f(si, sr);
-                        h_pos[g] = (float)gpos[g] + 1.5f;
-                    }
-                }
-                for (int g = 1; g < n_grp; g++) {
-                    float d = h_ang[g] - h_ang[g - 1];
-                    while (d > (float)M_PI)  d -= 2.0f * (float)M_PI;
-                    while (d < -(float)M_PI) d += 2.0f * (float)M_PI;
-                    h_ang[g] = h_ang[g - 1] + d;
-                }
+                int n_grp = 0;
+                estimate_costas_phases(e, Z, inv_s, h_ang, h_pos, &n_grp);
 
                 for (int k = 0; k < e->n_tones; k++) {
                     float w = inv_s[k], w2 = w * w;
+                    if (w <= 0.0f) continue;
+                    sym_cnt[k]++;
                     int g = 0;
                     while (g + 2 < n_grp && (float)k > h_pos[g + 1]) g++;
                     float a = ((float)k - h_pos[g]) / (h_pos[g + 1] - h_pos[g]);
@@ -2134,7 +2420,9 @@ static void run_multislot_stacking(td_engine_t *e, int parity,
                     float ang = h_ang[g] + a * (h_ang[g + 1] - h_ang[g]);
                     float hr = cosf(ang), hi = sinf(ang);
                     for (int m = 0; m < M; m++) {
-                        P_acc[k][m] += (Z[k][m].re * Z[k][m].re + Z[k][m].im * Z[k][m].im) * w2;
+                        float pk = (Z[k][m].re * Z[k][m].re + Z[k][m].im * Z[k][m].im) * w2;
+                        P_acc[k][m] += pk;
+                        if (s == 0) P_cur[k][m] = pk;
                         R_acc[k][m] += (Z[k][m].re * hr + Z[k][m].im * hi) * w;
                     }
                 }
@@ -2211,7 +2499,8 @@ static void run_multislot_stacking(td_engine_t *e, int parity,
                         for (int b = 0; b < 2 * bps; b++) llr_e2[ds * bps + b] = m1_max[b] - m0_max[b];
                         ds += 2; p_idx++;
                     } else {
-                        for (int b = 0; b < bps; b++) llr_e2[ds * bps + b] = llr_pwr[ds * bps + b];
+                        /* Scale unpaired 29th symbol by 2.0 to match E2_acc's 2x noise variance */
+                        for (int b = 0; b < bps; b++) llr_e2[ds * bps + b] = llr_pwr[ds * bps + b] * 2.0f;
                         ds += 1;
                     }
                 }
@@ -2229,13 +2518,17 @@ static void run_multislot_stacking(td_engine_t *e, int parity,
             td_decode_src_t src;
             int snr_db = -26;
 
-            /* Fast Min-Sum + Bitpacked OSD-2 across all 3 pre-max stacked sufficient statistics */
+            /* Fast Min-Sum + Bitpacked OSD-2 across all 3 pre-max stacked sufficient statistics.
+             * Also verify current-slot presence (z_cur >= 2.2) so a station that went QRT
+             * never emits a ghost decode from older ring slots! */
             for (int m = 0; m < 3 && !decoded; m++) {
+                if (now_ms() >= deadline) break;
                 if (solve_llr_ladder(e, stack_llrs[m], hif, (m == 0), true, 4.35f, cw, &msg, txt, &src)) {
-                    float z_stack = 0.0f;
-                    eval_stacked_tone_metrics(e, P_acc, K, t_best, msg.payload, &snr_db, &z_stack);
+                    float z_stack = 0.0f, z_cur = 0.0f;
+                    eval_stacked_tone_metrics(e, P_acc, sym_cnt, K, t_best, msg.payload, &snr_db, &z_stack);
+                    eval_stacked_tone_metrics(e, P_cur, NULL,    1, t_best, msg.payload, NULL,    &z_cur);
                     float min_z = (src == TD_SRC_OSD2) ? 4.8f : 3.6f;
-                    if (z_stack >= min_z) {
+                    if (z_stack >= min_z && z_cur >= 2.2f) {
                         decoded = true;
                     }
                 }
@@ -2243,7 +2536,7 @@ static void run_multislot_stacking(td_engine_t *e, int parity,
 
             if (decoded && !is_already_decoded(e, &msg)) {
                 /* Now that all verification gates passed, commit real callsigns to the live hash table */
-                ftx_message_decode(&msg, hif ? hif : &hash_if, txt);
+                td_decode_message_text(&msg, hif ? hif : &hash_if, txt);
                 record_decoded(e, &msg, f_best, t_best);
                 td_decoded_t out;
                 memset(&out, 0, sizeof(out));
@@ -2309,9 +2602,13 @@ td_engine_t *td_create(int sample_rate, int proto, int max_samples) {
     }
 
     e->df_tone     = 1.0f / e->symbol_period;
-    e->block_size  = (int)llround((double)sample_rate * (double)e->symbol_period);
+    e->exact_spsym = (double)sample_rate * (double)e->symbol_period;
+    e->block_size  = (int)llround(e->exact_spsym);
+    e->wf_df       = (float)sample_rate / (float)e->block_size;
     e->pulse_spsym = e->block_size;
     e->max_samples = max_samples;
+    e->cur_slot_id = TD_SLOT_ID_AUTO;
+    e->cur_start_offset_sec = 0.0f;
     if (e->n_slot_fft < max_samples) {
         /* Grow to smooth size >= max_samples */
         int s = 49152;
@@ -2381,6 +2678,10 @@ td_engine_t *td_create(int sample_rate, int proto, int max_samples) {
 
     e->slot_r2c_plan = fftwf_plan_dft_r2c_1d(e->n_slot_fft, e->slot_fft_in, e->slot_fft_out, FFTW_ESTIMATE);
     e->bb_ifft_plan  = fftwf_plan_dft_1d(TD_N_BB, e->bb_fft_in, e->bb_fft_out, FFTW_BACKWARD, FFTW_ESTIMATE);
+    if (!e->slot_r2c_plan || !e->bb_ifft_plan) {
+        td_destroy(e);
+        return NULL;
+    }
 
     e->fs_bb    = (double)sample_rate * (double)TD_N_BB / (double)e->n_slot_fft;
     e->spsym_bb = e->fs_bb * (double)e->symbol_period;
@@ -2418,20 +2719,29 @@ td_engine_t *td_create(int sample_rate, int proto, int max_samples) {
     }
 
     e->wf_r2c_plan = fftwf_plan_dft_r2c_1d(e->wf_nfft, e->wf_fft_in, e->wf_fft_out, FFTW_ESTIMATE);
+    if (!e->wf_r2c_plan) {
+        td_destroy(e);
+        return NULL;
+    }
 
     /* Tukey(alpha=0.12) window over 1 symbol: 99.6% matched-filter efficiency + crisp edges */
     int ramp = (int)(0.06f * (float)e->block_size);
     if (ramp < 1) ramp = 1;
+    double tuk_e = 0.0;
     for (int i = 0; i < e->block_size; i++) {
+        float w;
         if (i < ramp) {
-            e->wf_tukey[i] = 0.5f * (1.0f - cosf((float)M_PI * (float)i / (float)ramp));
+            w = 0.5f * (1.0f - cosf((float)M_PI * (float)i / (float)ramp));
         } else if (i >= e->block_size - ramp) {
             int r = e->block_size - 1 - i;
-            e->wf_tukey[i] = 0.5f * (1.0f - cosf((float)M_PI * (float)r / (float)ramp));
+            w = 0.5f * (1.0f - cosf((float)M_PI * (float)r / (float)ramp));
         } else {
-            e->wf_tukey[i] = 1.0f;
+            w = 1.0f;
         }
+        e->wf_tukey[i] = w;
+        tuk_e += (double)w * (double)w;
     }
+    e->wf_tukey_energy = (float)tuk_e;
 
     return e;
 }
@@ -2493,6 +2803,8 @@ void td_slot_reset(td_engine_t *e) {
     e->n_decoded  = 0;
     e->n_sub_sigs = 0;
     e->wf.num_blocks = 0;
+    e->cur_slot_id = TD_SLOT_ID_AUTO;
+    e->cur_start_offset_sec = 0.0f;
 }
 
 void td_clear_history(td_engine_t *e) {
@@ -2500,11 +2812,19 @@ void td_clear_history(td_engine_t *e) {
     for (int p = 0; p < 2; p++) {
         for (int s = 0; s < TD_RING_SLOTS; s++) {
             e->ring[p][s].slot_seq = 0;
+            e->ring[p][s].slot_id  = TD_SLOT_ID_INVALID;
+            e->ring[p][s].start_offset_sec = 0.0f;
             e->ring[p][s].wf_num_blocks = 0;
         }
     }
     e->slot_counter[0] = 0;
     e->slot_counter[1] = 0;
+}
+
+void td_set_slot_timing(td_engine_t *e, int64_t slot_id, float start_offset_sec) {
+    if (!e) return;
+    e->cur_slot_id          = slot_id;
+    e->cur_start_offset_sec = start_offset_sec;
 }
 
 void td_feed_samples(td_engine_t *e, const float *samples, int n_samples) {
@@ -2523,6 +2843,29 @@ void td_register_existing(td_engine_t *e, const ftx_message_t *msg,
     record_decoded(e, msg, freq_hz, time_sec);
 }
 
+/* Gauss-Seidel refit over overlapping subtracted clusters (bandwidth scales with protocol:
+ * ~62.5 Hz FT8, ~125 Hz FT4, ~250 Hz FT2). */
+static void gauss_seidel_refit_clusters(td_engine_t *e, td_cpx_t *u_scratch, int u_cap,
+                                        double deadline) {
+    if (!(e->flags & TD_FLAG_GAUSS_SEIDEL) || e->n_sub_sigs < 2) return;
+    float cluster_bw = (float)(e->n_sym_tones + 2) * e->df_tone;
+    for (int i = 0; i < e->n_sub_sigs; i++) {
+        if (now_ms() >= deadline) break;
+        if (!e->sub_sigs[i].subtracted) continue;
+        bool has_neighbor = false;
+        for (int j = 0; j < e->n_sub_sigs; j++) {
+            if (i != j && e->sub_sigs[j].subtracted &&
+                fabsf(e->sub_sigs[i].freq_hz - e->sub_sigs[j].freq_hz) < cluster_bw) {
+                has_neighbor = true;
+                break;
+            }
+        }
+        if (has_neighbor) {
+            fit_and_subtract_one(e, &e->sub_sigs[i], u_scratch, u_cap, true);
+        }
+    }
+}
+
 /* ---------- Main Multi-Pass Turbo Deep Pipeline ----------------------- */
 
 int td_run_deep(td_engine_t *e, int slot_parity,
@@ -2536,15 +2879,26 @@ int td_run_deep(td_engine_t *e, int slot_parity,
         return 0;
     }
 
-    double t_start = now_ms();
+    double t_start  = now_ms();
     double deadline = (e->budget_ms > 0) ? (t_start + (double)e->budget_ms) : 1e30;
-    int    new_total = 0;
+    /* Reserve a bounded slice INSIDE deadline for Layer 4 multi-slot stacking when prior slots exist
+     * so total wall_ms NEVER overruns budget_ms! */
+    double pass_deadline = deadline;
+    if (e->budget_ms > 0 && (e->flags & TD_FLAG_MULTI_SLOT) && has_prior_ring_slot(e, slot_parity)) {
+        double ms_reserve = (double)e->budget_ms * 0.25;
+        if (ms_reserve < 45.0)  ms_reserve = 45.0;
+        if (ms_reserve > 175.0) ms_reserve = 175.0;
+        if (ms_reserve < (double)e->budget_ms * 0.5) {
+            pass_deadline = deadline - ms_reserve;
+        }
+    }
+    int new_total = 0;
 
     /* Working residual starts from raw audio */
     memcpy(e->res_buf, e->raw_buf, (size_t)e->n_samples * sizeof(float));
 
     /* Reusable scratch buffer for GFSK waveform synthesis during subtraction */
-    int u_cap = (int)ceil((double)(e->n_tones + 2) * (double)e->sample_rate * (double)e->symbol_period);
+    int u_cap = (int)ceil((double)(e->n_tones + 2) * e->exact_spsym);
     td_cpx_t *u_scratch = (td_cpx_t *)malloc((size_t)u_cap * sizeof(td_cpx_t));
     td_cpx_t *bb = (td_cpx_t *)malloc((size_t)TD_N_BB * sizeof(td_cpx_t));
     if (!u_scratch || !bb) {
@@ -2554,50 +2908,58 @@ int td_run_deep(td_engine_t *e, int slot_parity,
         return 0;
     }
 
+    bool qrn_counted = false;
+
     /* If Pass-1 messages were already registered by ft8_lib incremental pass,
-     * subtract them right away so Pass 1 of Turbo Deep starts on a clean residual! */
+     * refine & subtract them right away (+ Gauss-Seidel on overlapping Pass-1 clusters)
+     * so Pass 1 of Turbo Deep starts on a clean residual! */
     if ((e->flags & TD_FLAG_SUBTRACT) && e->n_sub_sigs > 0) {
         if (e->flags & TD_FLAG_QRN_BLANK) {
-            st.qrn_blanked_samples += td_qrn_blank_buffer(e->res_buf, e->clean_buf, e->n_samples, e->block_size);
+            st.qrn_blanked_samples = td_qrn_blank_buffer(e->res_buf, e->clean_buf, e->n_samples, e->block_size);
+            qrn_counted = true;
         } else {
             memcpy(e->clean_buf, e->res_buf, (size_t)e->n_samples * sizeof(float));
         }
         compute_slot_fft(e);
         for (int i = 0; i < e->n_sub_sigs; i++) {
+            if (now_ms() >= pass_deadline) break;
             if (!e->sub_sigs[i].subtracted) {
                 double fb = extract_baseband(e, e->sub_sigs[i].freq_hz, bb);
-                polish_all_tones(e, bb, fb, e->sub_sigs[i].tones,
+                /* run_coarse=true: Pass-1 ft8_lib freq/time are quantized to +-0.25*df_tone & +-30 ms */
+                polish_all_tones(e, bb, fb, e->sub_sigs[i].tones, true,
                                  &e->sub_sigs[i].freq_hz, &e->sub_sigs[i].time_sec);
                 fit_and_subtract_one(e, &e->sub_sigs[i], u_scratch, u_cap, false);
                 st.subtracted++;
             }
         }
+        gauss_seidel_refit_clusters(e, u_scratch, u_cap, pass_deadline);
     }
 
     int max_passes = (e->flags & TD_FLAG_SUBTRACT) ? e->max_passes : 1;
-    ftx_candidate_t cands[TD_MAX_CANDS_PASS];
+    ftx_candidate_t cands[TD_MAX_CANDS_SEARCH];
     bool residual_dirty = false;
 
     for (int pass = 1; pass <= max_passes; pass++) {
-        if (pass > 1 && now_ms() >= deadline) break;
+        if (pass > 1 && now_ms() >= pass_deadline) break;
 
         /* Layer 0: QRN blanking on current residual */
         if (e->flags & TD_FLAG_QRN_BLANK) {
-            st.qrn_blanked_samples += td_qrn_blank_buffer(e->res_buf, e->clean_buf, e->n_samples, e->block_size);
+            uint32_t nb = td_qrn_blank_buffer(e->res_buf, e->clean_buf, e->n_samples, e->block_size);
+            if (!qrn_counted) { st.qrn_blanked_samples = nb; qrn_counted = true; }
         } else {
             memcpy(e->clean_buf, e->res_buf, (size_t)e->n_samples * sizeof(float));
         }
 
-        /* Rebuild 1-symbol spectrogram + 1-shot slot R2C FFT */
-        rebuild_spectrogram(e);
+        /* 1-shot slot R2C FFT FIRST (calibrates in-band median noise PSD for rebuild_spectrogram!) */
         compute_slot_fft(e);
+        rebuild_spectrogram(e);
         residual_dirty = false;
 
-        /* Candidate search: progressively lower Costas score floor on Passes 2-3 */
+        /* Candidate search: oversized raw heap so strong-signal sub-bin duplicates don't evict weak DX */
         int min_score = (pass == 1) ? 7 : (pass == 2 ? 5 : 4);
-        int max_cands = (pass == 1) ? TD_MAX_CANDS_PASS : (pass == 2 ? 40 : 34);
-        if (max_cands > TD_MAX_CANDS_PASS) max_cands = TD_MAX_CANDS_PASS;
-        int n_cand = ftx_find_candidates(&e->wf, max_cands, cands, min_score);
+        int max_eval  = (pass == 1) ? TD_MAX_CANDS_PASS : (pass == 2 ? 40 : 34);
+        if (max_eval > TD_MAX_CANDS_PASS) max_eval = TD_MAX_CANDS_PASS;
+        int n_cand = ftx_find_candidates(&e->wf, TD_MAX_CANDS_SEARCH, cands, min_score);
         if (n_cand <= 0) break;
 
         /* Evaluate strongest candidates first (ftx_find_candidates returns a min-heap ->
@@ -2619,19 +2981,19 @@ int td_run_deep(td_engine_t *e, int slot_parity,
         float tried_f[TD_MAX_CANDS_PASS];
         float tried_t[TD_MAX_CANDS_PASS];
         int   n_tried = 0;
+        float slot_dur = (float)e->n_samples / (float)e->sample_rate;
+        float t_min_ok = -5.0f * e->symbol_period;
+        float t_max_ok = slot_dur - (float)(e->n_tones - 6) * e->symbol_period;
 
-        for (int ci = 0; ci < n_cand; ci++) {
-            if ((ci & 7) == 0 && now_ms() >= deadline) break;
+        for (int ci = 0; ci < n_cand && n_tried < max_eval; ci++) {
+            if (now_ms() >= pass_deadline) break;
 
             const ftx_candidate_t *c = &cands[ci];
-            float f_init = ((float)c->freq_offset + (float)c->freq_sub / (float)e->wf.freq_osr) * e->df_tone;
+            float f_init = ((float)c->freq_offset + (float)c->freq_sub / (float)e->wf.freq_osr) * e->wf_df;
             float t_init = ((float)c->time_offset + (float)c->time_sub / (float)e->wf.time_osr) * e->symbol_period;
 
             if (f_init < e->filter_low_hz || f_init > e->filter_high_hz) continue;
             /* Reject wild out-of-slot time offsets where >6 symbols fall outside recorded audio */
-            float slot_dur = (float)e->n_samples / (float)e->sample_rate;
-            float t_min_ok = -5.0f * e->symbol_period;
-            float t_max_ok = slot_dur - (float)(e->n_tones - 6) * e->symbol_period;
             if (t_init < t_min_ok || t_init > t_max_ok) continue;
 
             /* Skip near-duplicate candidates in the same pass */
@@ -2661,7 +3023,12 @@ int td_run_deep(td_engine_t *e, int slot_parity,
                 /* Fallback path (ablation mode): plain ft8_lib waterfall decode */
                 ftx_decode_status_t ds;
                 if (ftx_decode_candidate(&e->wf, c, 35, &msg, &ds)) {
-                    if (ftx_message_decode(&msg, hif ? hif : &hash_if, txt) == FTX_MESSAGE_RC_OK) {
+                    ftx_callsign_hash_interface_t *base_hif = hif ? hif : &hash_if;
+                    ftx_callsign_hash_interface_t  ro_hif   = {
+                        .lookup_hash = base_hif->lookup_hash,
+                        .save_hash   = td_noop_save_hash,
+                    };
+                    if (td_decode_message_text(&msg, &ro_hif, txt)) {
                         uint8_t tones[FT4_NN];
                         if (e->lib_proto == FTX_PROTOCOL_FT8) ft8_encode(msg.payload, tones);
                         else                                  ft4_encode(msg.payload, tones);
@@ -2713,7 +3080,7 @@ int td_run_deep(td_engine_t *e, int slot_parity,
                 }
 
                 /* Phase B: 3-symbol coherent LLR ONLY on genuine sync candidates */
-                if (!decoded && sync_ratio >= 1.75f && now_ms() < deadline) {
+                if (!decoded && sync_ratio >= 1.75f && now_ms() < pass_deadline) {
                     llr_mode_3sym_coh(e, Z, inv_s, llr_3s);
                     n_modes = 4;
                     if (solve_llr_ladder(e, llr_3s, hif, false, false, 0.0f, cw, &msg, txt, &src)) {
@@ -2729,7 +3096,7 @@ int td_run_deep(td_engine_t *e, int slot_parity,
                 }
 
                 /* Phase C: Fast Bitpacked OSD-2 rescue (~1.17 ms! Linear CRC-14 XOR + out-of-sample Z_non_MRIP >= 4.2 + data_z >= 4.2) */
-                if (!decoded && (e->flags & TD_FLAG_OSD2) && sync_ratio >= 1.45f && now_ms() < deadline) {
+                if (!decoded && (e->flags & TD_FLAG_OSD2) && sync_ratio >= 1.45f && now_ms() < pass_deadline) {
                     const float *osd_llrs[2] = { llr_coh, llr_2s };
                     int n_osd = (sync_ratio >= 1.75f) ? 2 : 1;
                     for (int m = 0; m < n_osd && !decoded; m++) {
@@ -2746,18 +3113,18 @@ int td_run_deep(td_engine_t *e, int slot_parity,
                     }
                 }
 
-                if (decoded) {
-                    /* Fine all-tone polish for ultra-clean subtraction */
+                if (decoded && !is_already_decoded(e, &msg)) {
+                    /* Fine all-tone block-coherent polish for ultra-clean subtraction */
                     uint8_t tones[FT4_NN];
                     if (e->lib_proto == FTX_PROTOCOL_FT8) ft8_encode(msg.payload, tones);
                     else                                  ft4_encode(msg.payload, tones);
-                    polish_all_tones(e, bb, f_base, tones, &f_best, &t_best);
+                    polish_all_tones(e, bb, f_base, tones, false, &f_best, &t_best);
                 }
             }
 
             if (decoded && !is_already_decoded(e, &msg)) {
                 /* Now that all verification gates passed, commit real callsigns to the live hash table */
-                ftx_message_decode(&msg, hif ? hif : &hash_if, txt);
+                td_decode_message_text(&msg, hif ? hif : &hash_if, txt);
                 record_decoded(e, &msg, f_best, t_best);
                 if (pass == 1) st.pass1_decodes++;
                 else if (pass == 2) st.pass2_decodes++;
@@ -2784,25 +3151,15 @@ int td_run_deep(td_engine_t *e, int slot_parity,
         if ((e->flags & TD_FLAG_SUBTRACT) && e->n_sub_sigs > sub_start_idx &&
             (pass < max_passes || (e->flags & TD_FLAG_MULTI_SLOT))) {
             for (int i = sub_start_idx; i < e->n_sub_sigs; i++) {
+                if (now_ms() >= pass_deadline) break;
                 fit_and_subtract_one(e, &e->sub_sigs[i], u_scratch, u_cap, false);
                 st.subtracted++;
+                residual_dirty = true;
             }
-            residual_dirty = true;
 
-            /* Gauss-Seidel multi-user refinement on overlapping clusters (|df| < 65 Hz) */
-            if ((e->flags & TD_FLAG_GAUSS_SEIDEL) && e->n_sub_sigs >= 2 && now_ms() < deadline) {
-                for (int i = 0; i < e->n_sub_sigs; i++) {
-                    bool has_neighbor = false;
-                    for (int j = 0; j < e->n_sub_sigs; j++) {
-                        if (i != j && fabsf(e->sub_sigs[i].freq_hz - e->sub_sigs[j].freq_hz) < 65.0f) {
-                            has_neighbor = true;
-                            break;
-                        }
-                    }
-                    if (has_neighbor) {
-                        fit_and_subtract_one(e, &e->sub_sigs[i], u_scratch, u_cap, true);
-                    }
-                }
+            /* Gauss-Seidel multi-user refinement on overlapping clusters */
+            if (residual_dirty) {
+                gauss_seidel_refit_clusters(e, u_scratch, u_cap, pass_deadline);
             }
         }
 
@@ -2810,19 +3167,23 @@ int td_run_deep(td_engine_t *e, int slot_parity,
         if (pass_new == 0) break;
     }
 
-    /* Layer 4: Blind passband-wide stacked-waterfall + multi-slot coherent baseband ("Super-FT8") */
-    if ((e->flags & TD_FLAG_MULTI_SLOT) && now_ms() < deadline + 180.0) {
-        if (residual_dirty) {
+    /* Layer 4: Blind passband-wide stacked-waterfall + multi-slot coherent baseband ("Super-FT8").
+     * Runs strictly within `deadline` (no unbudgeted overrun); even when budget is tight, caches
+     * an already-clean residual (<0.5 ms) so the next slot maintains multi-slot continuity. */
+    if (e->flags & TD_FLAG_MULTI_SLOT) {
+        if (residual_dirty && now_ms() < deadline) {
             if (e->flags & TD_FLAG_QRN_BLANK) {
                 td_qrn_blank_buffer(e->res_buf, e->clean_buf, e->n_samples, e->block_size);
             } else {
                 memcpy(e->clean_buf, e->res_buf, (size_t)e->n_samples * sizeof(float));
             }
-            rebuild_spectrogram(e);
             compute_slot_fft(e);
+            rebuild_spectrogram(e);
+            residual_dirty = false;
         }
-        run_multislot_stacking(e, slot_parity, hif, cb, user_data, &st, &new_total,
-                               deadline + 180.0);
+        if (!residual_dirty) {
+            run_multislot_stacking(e, slot_parity, hif, cb, user_data, &st, &new_total, deadline);
+        }
     }
 
     free(u_scratch);

@@ -25,6 +25,7 @@
 #include <fftw3.h>
 
 #include "ft8/turbo_deep.h"
+#include "ft8/ft2.h"
 #include "ft8/gfsk.h"
 
 #ifndef M_PI
@@ -113,6 +114,110 @@ static void add_ft8_signal(float *buf, int n_buf, const char *text,
         buf[idx] += s;
     }
     free(pcm);
+}
+
+/* Exact-rate GFSK synthesizer for arbitrary protocol (FT8/FT4/FT2) using exact fractional spsym
+ * (matches real 12 kHz WSJT-X signals resampled to 11025 Hz: 529.2 for FT4, 264.6 for FT2!). */
+static void add_ftx_tones(float *buf, int n_buf, const uint8_t *tones, int n_sym,
+                          float symbol_period, float symbol_bt,
+                          float freq_hz, float dt_sec, float snr_2500_db,
+                          float qsb_depth, float qsb_hz) {
+    double exact_sp = (double)BENCH_FS * (double)symbol_period;
+    int    n_sp = (int)llround(exact_sp);
+    int    n_sig = (int)llround((double)n_sym * exact_sp);
+    int    dphi_len = n_sig + 2 * n_sp;
+    float *pulse = (float *)malloc((size_t)(3 * n_sp) * sizeof(float));
+    float *dphi  = (float *)malloc((size_t)dphi_len * sizeof(float));
+    if (!pulse || !dphi) { free(pulse); free(dphi); return; }
+
+    double sum_p = 0.0;
+    for (int i = 0; i < 3 * n_sp; i++) {
+        double t  = ((double)i - 1.5 * (double)n_sp) / exact_sp;
+        double a1 = 5.336446 * (double)symbol_bt * (t + 0.5);
+        double a2 = 5.336446 * (double)symbol_bt * (t - 0.5);
+        double p  = 0.5 * (erf(a1) - erf(a2));
+        pulse[i]  = (float)p;
+        sum_p    += p;
+    }
+    float pnorm = (float)(exact_sp / sum_p);
+    for (int i = 0; i < 3 * n_sp; i++) pulse[i] *= pnorm;
+
+    float base_dphi = (float)(2.0 * M_PI * (double)freq_hz / (double)BENCH_FS);
+    float peak_dphi = (float)(2.0 * M_PI / exact_sp);
+    for (int k = 0; k < dphi_len; k++) dphi[k] = base_dphi;
+    for (int sym = 0; sym < n_sym; sym++) {
+        int ib = (int)llround((double)sym * exact_sp);
+        float ts = peak_dphi * (float)tones[sym];
+        if (ts == 0.0f) continue;
+        int lim = 3 * n_sp;
+        if (ib + lim > dphi_len) lim = dphi_len - ib;
+        for (int j = 0; j < lim; j++) dphi[ib + j] += ts * pulse[j];
+    }
+    float s0 = peak_dphi * (float)tones[0];
+    float sN = peak_dphi * (float)tones[n_sym - 1];
+    for (int j = 0; j < 2 * n_sp; j++) {
+        dphi[j] += s0 * pulse[j + n_sp];
+        if (n_sig + j < dphi_len) dphi[n_sig + j] += sN * pulse[j];
+    }
+
+    float A = sqrtf((10000.0f / (float)BENCH_FS) * powf(10.0f, snr_2500_db / 10.0f));
+    float ph_qsb = rng_uniform() * 2.0f * (float)M_PI;
+    int   n0 = (int)llroundf(dt_sec * (float)BENCH_FS);
+    double phi = rng_uniform() * 2.0 * M_PI;
+    const double two_pi = 2.0 * M_PI;
+    int   n_ramp = n_sp / 8;
+
+    for (int k = 0; k < n_sig; k++) {
+        int idx = n0 + k;
+        if (idx >= 0 && idx < n_buf) {
+            float env = 1.0f;
+            if (k < n_ramp) env = 0.5f * (1.0f - cosf((float)M_PI * (float)k / (float)n_ramp));
+            else if (k >= n_sig - n_ramp) env = 0.5f * (1.0f - cosf((float)M_PI * (float)(n_sig - 1 - k) / (float)n_ramp));
+            if (qsb_depth > 0.0f) {
+                float t = (float)k / (float)BENCH_FS;
+                env *= 1.0f - 0.5f * qsb_depth * (1.0f - cosf(2.0f * (float)M_PI * qsb_hz * t + ph_qsb));
+            }
+            buf[idx] += A * env * (float)sin(phi);
+        }
+        phi += (double)dphi[k + n_sp];
+        if (phi >= two_pi) phi -= two_pi;
+    }
+    free(pulse);
+    free(dphi);
+}
+
+static void add_ftx_signal(float *buf, int n_buf, int proto, const char *text,
+                           float freq_hz, float dt_sec, float snr_2500_db,
+                           float qsb_depth, float qsb_hz) {
+    ftx_message_t msg;
+    ftx_message_init(&msg);
+    if (ftx_message_encode(&msg, &hash_if, text) != FTX_MESSAGE_RC_OK) {
+        fprintf(stderr, "encode failed: %s\n", text);
+        return;
+    }
+    uint8_t tones[FT4_NN];
+    if (proto == (int)FTX_PROTOCOL_FT8) {
+        ft8_encode(msg.payload, tones);
+        add_ftx_tones(buf, n_buf, tones, FT8_NN, FT8_SYMBOL_PERIOD, 2.0f, freq_hz, dt_sec, snr_2500_db, qsb_depth, qsb_hz);
+    } else if (proto == (int)FTX_PROTOCOL_FT4) {
+        ft4_encode(msg.payload, tones);
+        add_ftx_tones(buf, n_buf, tones, FT4_NN, FT4_SYMBOL_PERIOD, 1.0f, freq_hz, dt_sec, snr_2500_db, qsb_depth, qsb_hz);
+    } else {
+        ft4_encode(msg.payload, tones);
+        add_ftx_tones(buf, n_buf, tones, FT4_NN, FT2_SYMBOL_PERIOD, 1.0f, freq_hz, dt_sec, snr_2500_db, qsb_depth, qsb_hz);
+    }
+}
+
+static void bench_put_bits(uint8_t *p, int start, int len, uint32_t v) {
+    for (int i = start + len - 1; i >= start; i--, v >>= 1) {
+        if (v & 1u) p[i >> 3] |= (uint8_t)(0x80u >> (i & 7));
+    }
+}
+
+static uint32_t bench_get_bits(const uint8_t *p, int start, int len) {
+    uint32_t v = 0;
+    for (int i = start; i < start + len; i++) v = (v << 1) | ((p[i >> 3] >> (7 - (i & 7))) & 1u);
+    return v;
 }
 
 static void fill_awgn(float *buf, int n) {
@@ -471,12 +576,276 @@ int main(int argc, char **argv) {
             false_hits += cc.count;
         }
     }
-    printf("  False decodes over 40 pure-noise/QRN slots: %d  (avg %.1f ms/slot)\n",
+    printf("  False decodes over 40 FT8 pure-noise/QRN slots: %d  (avg %.1f ms/slot)\n",
            false_hits, noise_ms / 40.0);
+
+    /* Also verify zero false decodes on FT4 (M=4) pure noise with multi-slot stacking */
+    int n_ft4 = (int)(BENCH_FS * FT4_SLOT_TIME);
+    td_engine_t *eng4 = td_create(BENCH_FS, (int)FTX_PROTOCOL_FT4, n_ft4);
+    td_set_budget_ms(eng4, 0);
+    td_set_flags(eng4, TD_FLAGS_ALL);
+    td_set_max_passes(eng4, 3);
+    int ft4_false = 0;
+    for (int sl = 0; sl < 20; sl++) {
+        fill_awgn(buf, n_ft4);
+        td_slot_reset(eng4);
+        td_feed_samples(eng4, buf, n_ft4);
+        collect_ctx_t cc = {0, 32, texts, {0}};
+        td_stats_t st;
+        td_run_deep(eng4, sl & 1, &hash_if, collect_cb, &cc, &st);
+        ft4_false += cc.count;
+    }
+    td_destroy(eng4);
+    false_hits += ft4_false;
+    printf("  False decodes over 20 FT4 pure-noise slots:     %d\n", ft4_false);
+    }
+
+    int reg_fails = 0;
+    if (only_test == 0 || only_test == 6) {
+    /* ---------------- TEST 6: Bug-Fix Regression Suite ---------------- */
+    printf("\n[TEST 6] Deep Decoder Bug-Fix Regression Suite\n");
+
+    /* 6a. Live-radio slot-start jitter (+20..+150 ms) multi-slot stacking + QRT ghost rejection */
+    {
+        td_clear_history(eng);
+        td_set_flags(eng, TD_FLAGS_ALL);
+        td_set_max_passes(eng, 2);
+        td_set_budget_ms(eng, 0);
+        static const float jitters[6] = { 0.030f, 0.145f, 0.055f, 0.130f, 0.040f, 0.120f };
+        int jitter_hits = 0, ghost_hits = 0;
+        for (int tr = 0; tr < 4; tr++) {
+            td_clear_history(eng);
+            float f_dx = 1520.3f + 41.0f * (float)tr;
+            bool got = false;
+            for (int sl = 0; sl < 6; sl++) {
+                fill_awgn(buf, BENCH_NSAMP);
+                float off_s = jitters[sl];
+                /* Real station transmits at UTC t = 0.55 s on slots 0..3, then goes QRT on slots 4..5! */
+                if (sl < 4) {
+                    add_ftx_signal(buf, BENCH_NSAMP, (int)FTX_PROTOCOL_FT8, "CQ JA1ABC PM95",
+                                   f_dx, 0.55f - off_s, -24.5f, 0.0f, 0.0f);
+                }
+                td_slot_reset(eng);
+                td_set_slot_timing(eng, 1000LL + 2LL * sl, off_s);
+                td_feed_samples(eng, buf, BENCH_NSAMP);
+                collect_ctx_t cc = {0, 32, texts, {0}};
+                td_stats_t st;
+                td_run_deep(eng, 0, &hash_if, collect_cb, &cc, &st);
+                if (sl < 4 && !got && has_text(texts, cc.count, "CQ JA1ABC PM95")) {
+                    got = true; jitter_hits++;
+                }
+                if (sl >= 4 && has_text(texts, cc.count, "CQ JA1ABC PM95")) {
+                    ghost_hits++;
+                }
+            }
+        }
+        bool ok = (jitter_hits >= 3 && ghost_hits == 0);
+        if (!ok) reg_fails++;
+        printf("  [6a] Live-jitter Super-FT8 (-24.5 dB, 115ms jitter) & QRT ghost: %d/4 decoded, %d/8 ghosts  [%s]\n",
+               jitter_hits, ghost_hits, ok ? "PASS" : "FAIL");
+    }
+
+    /* 6b. Pass-1 quantized td_register_existing() subtraction (+1.1 Hz / +30 ms error) */
+    {
+        td_clear_history(eng);
+        td_set_flags(eng, TD_FLAGS_ALL & ~TD_FLAG_MULTI_SLOT);
+        td_set_max_passes(eng, 3);
+        td_set_budget_ms(eng, 0);
+        int hits = 0;
+        for (int tr = 0; tr < 4; tr++) {
+            fill_awgn(buf, BENCH_NSAMP);
+            add_ftx_signal(buf, BENCH_NSAMP, (int)FTX_PROTOCOL_FT8, "CQ W1AW FN31",
+                           1200.0f, 0.50f, +6.0f, 0.35f, 0.09f);
+            add_ftx_signal(buf, BENCH_NSAMP, (int)FTX_PROTOCOL_FT8, "K2DEF W1AW -18",
+                           1211.0f, 0.56f, -18.0f, 0.0f, 0.0f);
+            ftx_message_t p1;
+            ftx_message_init(&p1);
+            ftx_message_encode(&p1, &hash_if, "CQ W1AW FN31");
+            td_slot_reset(eng);
+            td_feed_samples(eng, buf, BENCH_NSAMP);
+            /* Deliberately register Pass-1 decode with realistic +1.1 Hz & +32 ms quantization error! */
+            td_register_existing(eng, &p1, 1201.1f, 0.532f);
+            collect_ctx_t cc = {0, 32, texts, {0}};
+            td_stats_t st;
+            td_run_deep(eng, 0, &hash_if, collect_cb, &cc, &st);
+            if (has_text(texts, cc.count, "K2DEF W1AW -18")) hits++;
+        }
+        bool ok = (hits >= 3);
+        if (!ok) reg_fails++;
+        printf("  [6b] Pass-1 quantized (+1.1Hz/+32ms) subtraction -> buried -18 dB: %d/4  [%s]\n",
+               hits, ok ? "PASS" : "FAIL");
+    }
+
+    /* 6c. DXpedition Fox/Hound multi-stream message (i3=0, n3=1) at -20 dB */
+    {
+        /* Prime Fox callsign KH1/KH7Z into hash table as if heard on previous slot */
+        ftx_message_t fox_cq;
+        ftx_message_init(&fox_cq);
+        ftx_message_encode(&fox_cq, &hash_if, "CQ KH1/KH7Z");
+        /* Build exact i3=0, n3=1 payload: "K1ABC RR73; W9XYZ <KH1/KH7Z> -12" */
+        ftx_message_t m1, m2;
+        ftx_message_init(&m1); ftx_message_init(&m2);
+        ftx_message_encode(&m1, &hash_if, "K1ABC W9XYZ -12");
+        uint32_t n28a = bench_get_bits(m1.payload, 0, 28);
+        uint32_t n28b = bench_get_bits(m1.payload, 29, 28);
+        /* Get Fox 10-bit hash via standard nonstd message */
+        ftx_message_encode(&m2, &hash_if, "K1ABC KH1/KH7Z");
+        (void)m2;
+        uint8_t dxp[10];
+        memset(dxp, 0, sizeof(dxp));
+        bench_put_bits(dxp, 0, 28, n28a);
+        bench_put_bits(dxp, 28, 28, n28b);
+        bench_put_bits(dxp, 56, 10, 0);    /* 10-bit hash (renders <...> or call) */
+        bench_put_bits(dxp, 66, 5, 9);     /* 2*9 - 30 = -12 dB */
+        bench_put_bits(dxp, 71, 3, 1);     /* n3 = 1 */
+        bench_put_bits(dxp, 74, 3, 0);     /* i3 = 0 */
+        uint8_t tones[FT8_NN];
+        ft8_encode(dxp, tones);
+
+        td_set_flags(eng, TD_FLAG_QRN_BLANK | TD_FLAG_BASEBAND_COH | TD_FLAG_DAMPED_BP | TD_FLAG_OSD2);
+        td_set_max_passes(eng, 1);
+        td_set_budget_ms(eng, 0);
+        int hits = 0;
+        for (int tr = 0; tr < 4; tr++) {
+            fill_awgn(buf, BENCH_NSAMP);
+            add_ftx_tones(buf, BENCH_NSAMP, tones, FT8_NN, FT8_SYMBOL_PERIOD, 2.0f,
+                          1100.0f + 50.0f * (float)tr, 0.50f, -20.0f, 0.0f, 0.0f);
+            td_slot_reset(eng);
+            td_feed_samples(eng, buf, BENCH_NSAMP);
+            collect_ctx_t cc = {0, 16, texts, {0}};
+            td_stats_t st;
+            td_run_deep(eng, 0, &hash_if, collect_cb, &cc, &st);
+            for (int k = 0; k < cc.count; k++) {
+                if (strstr(texts[k], "K1ABC RR73; W9XYZ") && strstr(texts[k], "-12")) { hits++; break; }
+            }
+        }
+        bool ok = (hits >= 3);
+        if (!ok) reg_fails++;
+        printf("  [6c] DXpedition Fox/Hound (i3=0, n3=1) weak decode @ -20 dB: %d/4  [%s]\n",
+               hits, ok ? "PASS" : "FAIL");
+    }
+
+    /* 6d. FT4 & FT2 exact-rate AWGN + overlapping pileup subtraction (tests 86-deg FT2 phase fix!) */
+    {
+        int n_ft4 = (int)(BENCH_FS * FT4_SLOT_TIME);
+        td_engine_t *e4 = td_create(BENCH_FS, (int)FTX_PROTOCOL_FT4, n_ft4);
+        td_set_budget_ms(e4, 0);
+        td_set_flags(e4, TD_FLAGS_ALL & ~TD_FLAG_MULTI_SLOT);
+        td_set_max_passes(e4, 3);
+        int h4 = 0;
+        for (int tr = 0; tr < 4; tr++) {
+            fill_awgn(buf, n_ft4);
+            add_ftx_signal(buf, n_ft4, (int)FTX_PROTOCOL_FT4, "CQ W1AW FN31",    1000.0f, 0.50f,  +5.0f, 0.30f, 0.15f);
+            add_ftx_signal(buf, n_ft4, (int)FTX_PROTOCOL_FT4, "K2DEF W1AW -16",  1028.0f, 0.56f, -15.0f, 0.00f, 0.00f);
+            td_slot_reset(e4);
+            td_feed_samples(e4, buf, n_ft4);
+            collect_ctx_t cc = {0, 16, texts, {0}};
+            td_stats_t st;
+            td_run_deep(e4, 0, &hash_if, collect_cb, &cc, &st);
+            if (has_text(texts, cc.count, "CQ W1AW FN31") && has_text(texts, cc.count, "K2DEF W1AW -16")) h4++;
+        }
+        td_destroy(e4);
+
+        int n_ft2 = (int)(BENCH_FS * FT2_SLOT_TIME);
+        td_engine_t *e2 = td_create(BENCH_FS, (int)FTX_PROTOCOL_FT2, n_ft2);
+        td_set_budget_ms(e2, 0);
+        td_set_flags(e2, TD_FLAGS_ALL & ~TD_FLAG_MULTI_SLOT);
+        td_set_max_passes(e2, 3);
+        int h2 = 0;
+        for (int tr = 0; tr < 4; tr++) {
+            fill_awgn(buf, n_ft2);
+            add_ftx_signal(buf, n_ft2, (int)FTX_PROTOCOL_FT2, "CQ W1AW FN31",    1200.0f, 0.45f,  +5.0f, 0.25f, 0.20f);
+            add_ftx_signal(buf, n_ft2, (int)FTX_PROTOCOL_FT2, "K2DEF W1AW -12",  1255.0f, 0.50f, -12.0f, 0.00f, 0.00f);
+            td_slot_reset(e2);
+            td_feed_samples(e2, buf, n_ft2);
+            collect_ctx_t cc = {0, 16, texts, {0}};
+            td_stats_t st;
+            td_run_deep(e2, 0, &hash_if, collect_cb, &cc, &st);
+            if (has_text(texts, cc.count, "CQ W1AW FN31") && has_text(texts, cc.count, "K2DEF W1AW -12")) h2++;
+        }
+        td_destroy(e2);
+        bool ok = (h4 >= 3 && h2 >= 3);
+        if (!ok) reg_fails++;
+        printf("  [6d] Exact-rate FT4 & FT2 colliding-pair subtraction: FT4 %d/4, FT2 %d/4  [%s]\n",
+               h4, h2, ok ? "PASS" : "FAIL");
+    }
+
+    /* 6e. Clipped Early-DT (-0.65 s) & Late-DT (+2.65 s) + +28 dB Blowtorch Neighbor + QRN Pileup */
+    {
+        td_clear_history(eng);
+        td_set_flags(eng, TD_FLAGS_ALL & ~TD_FLAG_MULTI_SLOT);
+        td_set_max_passes(eng, 3);
+        td_set_budget_ms(eng, 0);
+
+        /* Clipped early + late DT */
+        int h_clip = 0;
+        for (int tr = 0; tr < 3; tr++) {
+            fill_awgn(buf, BENCH_NSAMP);
+            add_ftx_signal(buf, BENCH_NSAMP, (int)FTX_PROTOCOL_FT8, "CQ K1ERL FN42", 900.0f,  -0.64f, -18.0f, 0.0f, 0.0f);
+            add_ftx_signal(buf, BENCH_NSAMP, (int)FTX_PROTOCOL_FT8, "CQ K2LAT EM73", 1400.0f,  2.85f, -18.0f, 0.0f, 0.0f);
+            td_slot_reset(eng);
+            td_feed_samples(eng, buf, BENCH_NSAMP);
+            collect_ctx_t cc = {0, 16, texts, {0}};
+            td_stats_t st;
+            td_run_deep(eng, 0, &hash_if, collect_cb, &cc, &st);
+            if (has_text(texts, cc.count, "CQ K1ERL FN42")) h_clip++;
+            if (has_text(texts, cc.count, "CQ K2LAT EM73")) h_clip++;
+        }
+
+        /* +28 dB Blowtorch + weak -20 dB DX + QRN colliding subtraction */
+        int h_blow = 0, h_qrnsub = 0;
+        for (int tr = 0; tr < 3; tr++) {
+            fill_awgn(buf, BENCH_NSAMP);
+            add_ftx_signal(buf, BENCH_NSAMP, (int)FTX_PROTOCOL_FT8, "CQ W1BIG FN31",   800.0f, 0.50f, +28.0f, 0.0f, 0.0f);
+            add_ftx_signal(buf, BENCH_NSAMP, (int)FTX_PROTOCOL_FT8, "CQ JA1DX PM95",  1800.0f, 0.52f, -20.0f, 0.0f, 0.0f);
+            td_slot_reset(eng);
+            td_feed_samples(eng, buf, BENCH_NSAMP);
+            collect_ctx_t cc = {0, 16, texts, {0}};
+            td_stats_t st;
+            td_run_deep(eng, 0, &hash_if, collect_cb, &cc, &st);
+            if (has_text(texts, cc.count, "CQ JA1DX PM95")) h_blow++;
+
+            fill_awgn(buf, BENCH_NSAMP);
+            add_ftx_signal(buf, BENCH_NSAMP, (int)FTX_PROTOCOL_FT8, "CQ W1AW FN31",   1100.0f, 0.50f,  +5.0f, 0.25f, 0.08f);
+            add_ftx_signal(buf, BENCH_NSAMP, (int)FTX_PROTOCOL_FT8, "K2DEF W1AW -17", 1112.0f, 0.56f, -17.0f, 0.00f, 0.00f);
+            add_qrn_impulses(buf, BENCH_NSAMP, 0.004f, 22.0f);
+            td_slot_reset(eng);
+            td_feed_samples(eng, buf, BENCH_NSAMP);
+            memset(&cc, 0, sizeof(cc)); cc.max_out = 16; cc.texts = texts;
+            td_run_deep(eng, 0, &hash_if, collect_cb, &cc, &st);
+            if (has_text(texts, cc.count, "K2DEF W1AW -17")) h_qrnsub++;
+        }
+
+        /* Strict wall-time budget compliance under heavy pileup + multi-slot */
+        td_clear_history(eng);
+        td_set_flags(eng, TD_FLAGS_ALL);
+        td_set_max_passes(eng, 3);
+        td_set_budget_ms(eng, 350);
+        double max_wall = 0.0;
+        for (int sl = 0; sl < 3; sl++) {
+            fill_awgn(buf, BENCH_NSAMP);
+            for (int k = 0; k < 10; k++) {
+                add_ftx_signal(buf, BENCH_NSAMP, (int)FTX_PROTOCOL_FT8, "CQ K1ABC FN42",
+                               700.0f + 120.0f * (float)k, 0.50f, -19.0f, 0.0f, 0.0f);
+            }
+            td_slot_reset(eng);
+            td_feed_samples(eng, buf, BENCH_NSAMP);
+            collect_ctx_t cc = {0, 32, texts, {0}};
+            td_stats_t st;
+            td_run_deep(eng, 0, &hash_if, collect_cb, &cc, &st);
+            if (st.wall_ms > max_wall) max_wall = st.wall_ms;
+        }
+        td_set_budget_ms(eng, 0);
+
+        bool ok = (h_clip >= 5 && h_blow >= 2 && h_qrnsub >= 2 && max_wall < 430.0);
+        if (!ok) reg_fails++;
+        printf("  [6e] Clipped DT: %d/6 | +28dB blowtorch+-20dB DX: %d/3 | QRN+pileup sub: %d/3 | Budget(350ms) max: %.0f ms  [%s]\n",
+               h_clip, h_blow, h_qrnsub, max_wall, ok ? "PASS" : "FAIL");
+    }
     }
 
     td_destroy(eng);
     free(buf);
     hashtable_delete();
-    return false_hits ? 1 : 0;
+    return (false_hits || reg_fails) ? 1 : 0;
 }

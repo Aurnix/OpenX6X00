@@ -96,11 +96,20 @@ void td_set_flags(td_engine_t *e, uint32_t flags);
 void td_set_budget_ms(td_engine_t *e, int budget_ms);
 void td_set_max_passes(td_engine_t *e, int max_passes); /* 1..3, default 3 */
 
+/* Special slot_id values for td_set_slot_timing() */
+#define TD_SLOT_ID_AUTO     (-1LL)   /* Offline/sequential caller: auto-increment slot_id, 0 offset */
+#define TD_SLOT_ID_INVALID  (-2LL)   /* Unknown/corrupted timing: skip multi-slot ring cache/stack */
+
 /* Reset per-slot audio accumulator (preserves multi-slot LLR track history across slots). */
 void td_slot_reset(td_engine_t *e);
 
-/* Clear multi-slot history too (e.g. on band/frequency QSY or mode change). */
+/* Clear multi-slot history too (e.g. on band/frequency QSY, clock step, or mode change). */
 void td_clear_history(td_engine_t *e);
+
+/* Provide exact UTC slot index and raw_buf[0] offset (seconds from UTC slot boundary)
+ * for live time-aligned multi-slot stacking and gap/TX-slot rejection.
+ * Reset to TD_SLOT_ID_AUTO on td_slot_reset(). */
+void td_set_slot_timing(td_engine_t *e, int64_t slot_id, float start_offset_sec);
 
 /* Append raw RX audio samples for the current slot. */
 void td_feed_samples(td_engine_t *e, const float *samples, int n_samples);

@@ -78,6 +78,8 @@ struct audio_worker_s {
     /* The decoder's audio (worker thread): when its first sample came, 0 not known; the blocks put into it since;
      * wf_first: the next block read is its first */
     int64_t         wf_ns, wf_mono_ns;
+    int64_t         last_clock_off_ns;
+    bool            have_clock_off;
     uint32_t        wf_blocks;
     bool            wf_first;
 
@@ -203,10 +205,42 @@ static diag_mark_t diag_mark(void) {
     return (diag_mark_t){clock_ns(CLOCK_MONOTONIC), clock_ns(CLOCK_THREAD_CPUTIME_ID)};
 }
 
+/* Offset of CLOCK_REALTIME timestamp t (ns) from nearest UTC slot start: -slot/2 .. +slot/2 */
+static int64_t slot_offset_ns(int64_t t, float slot) {
+    int64_t slot_ns = llround(slot * 1e9);
+    int64_t sec     = t / 1000000000LL;
+    int64_t nsec    = t % 1000000000LL;
+    int64_t in_min  = ((sec % 60) + 60) % 60 * 1000000000LL + nsec;
+    return (in_min + slot_ns / 2) % slot_ns - slot_ns / 2;
+}
+
 /* A pass of the decoder; with the record on, its time, and for a last pass its CPU and its callbacks' time */
 static void decode_pass(audio_worker_t *w, decode_ctx_t *dc, bool last) {
     if (dc && dc->info) {
         ftx_worker_set_slot_parity(dc->info->odd);
+    }
+    /* Forward exact UTC slot_id & raw-buffer start offset for time-aligned multi-slot stacking,
+     * and clear stale multi-slot history if CLOCK_REALTIME was stepped (Auto Time Sync / NTP). */
+    if (w->wf_ns > 0 && w->wf_mono_ns > 0) {
+        int64_t now_off = clock_ns(CLOCK_REALTIME) - clock_ns(CLOCK_MONOTONIC);
+        int64_t wf_off  = w->wf_ns - w->wf_mono_ns;
+        if (w->have_clock_off && llabs(now_off - w->last_clock_off_ns) > 10000000LL) {
+            ftx_worker_clear_history();
+        }
+        w->last_clock_off_ns = now_off;
+        w->have_clock_off    = true;
+        if (llabs(now_off - wf_off) > 10000000LL) {
+            ftx_worker_clear_history();
+            ftx_worker_set_slot_timing(-2LL, 0.0f);
+        } else {
+            float   slot_s  = ftx_slot_time(w->proto);
+            int64_t slot_ns = llround(slot_s * 1e9);
+            int64_t off_ns  = slot_offset_ns(w->wf_ns, slot_s);
+            int64_t slot_id = (w->wf_ns - off_ns) / slot_ns;
+            ftx_worker_set_slot_timing(slot_id, (float)off_ns * 1e-9f);
+        }
+    } else {
+        ftx_worker_set_slot_timing(-2LL, 0.0f);
     }
     if (!w->diag) {
         ftx_worker_decode(decode_cb, last, (void *)dc);
