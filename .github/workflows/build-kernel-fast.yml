@@ -2,6 +2,10 @@ name: Build X6100 Turbo Kernel (fast)
 
 on:
   workflow_dispatch:
+  push:
+    branches: [turbo]
+    paths:
+      - '.github/workflows/build-kernel-fast.yml'
 
 jobs:
   kernel:
