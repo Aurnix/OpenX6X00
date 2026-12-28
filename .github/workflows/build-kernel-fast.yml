@@ -1,0 +1,113 @@
+name: Build X6100 Turbo Kernel (fast)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  kernel:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Install cross-compile dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            gcc-arm-linux-gnueabihf \
+            bc bison flex libssl-dev libelf-dev \
+            device-tree-compiler u-boot-tools xz-utils curl python3
+
+      - name: Checkout AetherX6100Buildroot (pinned exact match)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: Guru-RF/AetherX6100Buildroot
+          ref: 273083c94bbfd23325b6cbd2c296746202caf533
+          path: br
+
+      - name: Download Linux 6.1.82
+        run: |
+          curl -sSL https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.1.82.tar.xz -o linux-6.1.82.tar.xz
+          tar -xf linux-6.1.82.tar.xz
+
+      - name: Apply X6100 board patches, JLT4013A panel & Turbo hardware patches
+        working-directory: linux-6.1.82
+        run: |
+          # 1. Exact upstream X6100 patches (musb ISO IN + btusb poll_sync)
+          patch -p1 < ../br/br2_external/board/X6100/patches/linux/9001-usb-musb-host-tolerate-empty-ISO-IN-polls.patch
+          patch -p1 < ../br/br2_external/board/X6100/patches/linux/9002-Bluetooth-btusb-keep-events-ahead-of-ACL-data.patch
+
+          # 2. Jinglitai JLT4013A LCD panel driver (exact same integration as linux-ext-jlt4013a.mk)
+          cp ../br/br2_external/board/X6100/drivers/panel-jinglitai-jlt4013a.c drivers/gpu/drm/panel/
+          cat >> drivers/gpu/drm/panel/Kconfig << 'EOF'
+
+          config DRM_PANEL_JINGLITAI_JLT4013A
+          	tristate "Jinglitai JLT4013A electronic panel"
+          	depends on OF && DRM_PANEL
+          	help
+          	  Say Y here if you want to enable support for Jinglitai JLT4013A panel.
+          EOF
+          echo 'obj-$(CONFIG_DRM_PANEL_JINGLITAI_JLT4013A) += panel-jinglitai-jlt4013a.o' >> drivers/gpu/drm/panel/Makefile
+
+          # 3. Turbo patch: support DT fifo-size on DW APB UARTs without CPR/UCV (Allwinner A33/R16)
+          #    with maxburst=1 (supported by sun8i_a23_dma_cfg BIT(1)|BIT(8) with zero FIFO underflow).
+          python3 - << 'PY'
+          p = "drivers/tty/serial/8250/8250_dw.c"
+          s = open(p).read()
+          old = """\t/* If we have a valid fifosize, try hooking up DMA */
+          \tif (p->fifosize) {
+          \t\tdata->data.dma.rxconf.src_maxburst = p->fifosize / 4;
+          \t\tdata->data.dma.txconf.dst_maxburst = p->fifosize / 4;
+          \t\tup->dma = &data->data.dma;
+          \t}"""
+          new = """\t/* Fallback for DW APB UARTs synthesized without UCV/CPR (e.g. Allwinner A33/R16):
+          \t * honor explicit DT fifo-size to enable DMA with safe maxburst=1 for sun6i-dma. */
+          \tif (!p->fifosize && !device_property_read_u32(dev, "fifo-size", &val) && val >= 16) {
+          \t\tp->type = PORT_16550A;
+          \t\tp->flags |= UPF_FIXED_TYPE;
+          \t\tp->fifosize = val;
+          \t\tup->capabilities |= UART_CAP_FIFO | UART_CAP_NOTEMT;
+          \t\tdata->data.dma.rxconf.src_maxburst = 1;
+          \t\tdata->data.dma.txconf.dst_maxburst = 1;
+          \t\tup->dma = &data->data.dma;
+          \t} else if (p->fifosize) {
+          \t\tdata->data.dma.rxconf.src_maxburst = p->fifosize / 4;
+          \t\tdata->data.dma.txconf.dst_maxburst = p->fifosize / 4;
+          \t\tup->dma = &data->data.dma;
+          \t}"""
+          assert old in s, "8250_dw.c DMA hook block not found!"
+          open(p, "w").write(s.replace(old, new, 1))
+          print("Patched 8250_dw.c OK")
+          PY
+
+      - name: Configure and build zImage
+        working-directory: linux-6.1.82
+        run: |
+          export ARCH=arm
+          export CROSS_COMPILE=arm-linux-gnueabihf-
+          cp ../br/br2_external/board/X6100/linux/sun8i-r16-x6100_defconfig .config
+
+          # Enable Turbo hardware optimizations (built-in =y, zero module ABI change):
+          # 1. ARMv7 vDSO: zero-syscall clock_gettime() via Cortex-A7 arch_timer CNTPCT
+          ./scripts/config --enable VDSO
+          # 2. Allwinner A33 THS die thermal sensor (1c25000.ths -> thermal_zone0 + iio-hwmon)
+          ./scripts/config --enable SUN4I_GPADC
+          ./scripts/config --enable SENSORS_IIO_HWMON
+          # 3. Preserve exact vermagic "6.1.82 SMP preempt mod_unload ARMv7 p2v8" so stock 8723bu.ko loads cleanly
+          ./scripts/config --disable LOCALVERSION_AUTO
+          ./scripts/config --set-str LOCALVERSION ""
+
+          make olddefconfig
+          grep -E "CONFIG_VDSO|CONFIG_SUN4I_GPADC|CONFIG_SENSORS_IIO_HWMON|CONFIG_SERIAL_8250_DMA|CONFIG_DRM_PANEL_JINGLITAI|CONFIG_LOCALVERSION" .config
+
+          make -j$(nproc) zImage
+          # Verify exact kernelrelease & vermagic match stock modules
+          make kernelrelease
+          strings include/generated/utsrelease.h include/generated/compile.h
+          ls -lh arch/arm/boot/zImage
+
+      - name: Upload zImage artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: x6100-turbo-kernel-6.1.82
+          path: |
+            linux-6.1.82/arch/arm/boot/zImage
+            linux-6.1.82/.config
+          retention-days: 14

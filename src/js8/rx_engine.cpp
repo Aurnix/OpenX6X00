@@ -16,6 +16,10 @@
 #include <numeric>
 #include <span>
 #include <variant>
+#ifndef HOST_BUILD
+#include <pthread.h>
+#include <sched.h>
+#endif
 
 namespace x6100 {
 namespace js8 {
@@ -157,6 +161,14 @@ void Receiver::feed(const float *samples, std::size_t count) {
 }
 
 void Receiver::run() {
+#ifndef HOST_BUILD
+    /* Pin JS8 RX worker to Cores 2-3, off Core 0 (radio/DSP) and Core 1 (GUI) */
+    cpu_set_t cpus;
+    CPU_ZERO(&cpus);
+    CPU_SET(2, &cpus);
+    CPU_SET(3, &cpus);
+    sched_setaffinity(0, sizeof(cpus), &cpus);
+#endif
     std::vector<float> batch;
     std::vector<float> resampled;
 
@@ -194,10 +206,11 @@ void Receiver::to_engine(const std::vector<float> &audio) {
 
     track_clock(audio.size());
 
-    std::vector<std::int16_t> pcm;
-    pcm.reserve(audio.size());
-    for (float x : audio) pcm.push_back((std::int16_t)std::lrintf(32767.0f * std::clamp(x, -1.0f, 1.0f)));
-    send(pcm.data(), pcm.size());
+    pcm_scratch_.clear();
+    if (pcm_scratch_.capacity() < audio.size())
+        pcm_scratch_.reserve(audio.size());
+    for (float x : audio) pcm_scratch_.push_back((std::int16_t)std::lrintf(32767.0f * std::clamp(x, -1.0f, 1.0f)));
+    send(pcm_scratch_.data(), pcm_scratch_.size());
 }
 
 void Receiver::send(const std::int16_t *samples, std::size_t count) {

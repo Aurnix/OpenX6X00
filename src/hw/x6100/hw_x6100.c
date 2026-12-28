@@ -199,7 +199,7 @@ static void turbo_uart_close(void) {
 static bool turbo_uart_open(void) {
     if (turbo_uart_fd >= 0)
         return true;
-    int ufd = open("/dev/ttyS1", O_RDWR | O_NONBLOCK | O_NOCTTY);
+    int ufd = open("/dev/ttyS1", O_RDWR | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
     if (ufd < 0)
         return false;
     struct termios attr;

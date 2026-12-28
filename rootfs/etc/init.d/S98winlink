@@ -8,6 +8,11 @@
 case "$1" in
   start)
     printf "Winlink: "
+    # Fast-path when disabled: skip launching Python 3.11 (~1.9 s saved on cold boot)
+    if ! grep -q '^enabled=1' /mnt/winlink.conf 2>/dev/null; then
+      echo "off"
+      exit 0
+    fi
     /usr/sbin/x6100-winlink && echo "OK"
     ;;
   stop)

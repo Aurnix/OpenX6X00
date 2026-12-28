@@ -142,6 +142,7 @@ static int             eco_applied = -1;
 static uint64_t        eco_idle_since = 0;
 static uint64_t        eco_boost_until = 0;
 
+#ifdef BOARD_X6200
 static void run_iw_power_save(bool on) {
     char *const argv[] = {
         (char *)"iw", (char *)"dev", (char *)"wlan0",
@@ -159,21 +160,26 @@ static void run_iw_power_save(bool on) {
     }
     posix_spawn_file_actions_destroy(&fa);
 }
+#endif
 
 static void apply_hardware_mode(bool eco) {
     if (eco) {
-        /* Pin statically at 648 MHz (1.04 V) under performance governor: zero governor sampling
-         * jitter, and keep all 4 cores online in WFI idle (avoids kernel stop_machine RT stalls
-         * that can trip PulseAudio's RT watchdog on repeated hotplug transitions). */
+        /* Pin statically at 648 MHz (0.98V tuned / 1.04V stock) under performance governor: zero
+         * governor sampling jitter, and keep all 4 cores online in WFI idle (avoids kernel
+         * stop_machine RT stalls that can trip PulseAudio's RT watchdog on hotplug transitions). */
         write_line(ECO_POLICY_DIR, "scaling_governor", CPU_FULL_GOV);
         write_line(ECO_POLICY_DIR, "scaling_max_freq", ECO_FREQ_KHZ);
+#ifdef BOARD_X6200
         run_iw_power_save(true);
-        fprintf(stderr, "eco_turbo: -> ECO (648 MHz @ 1.04V, wlan0 ps=on)\n");
+#endif
+        fprintf(stderr, "eco_turbo: -> ECO (648 MHz)\n");
     } else {
         write_line(ECO_POLICY_DIR, "scaling_governor", CPU_FULL_GOV);
         write_line(ECO_POLICY_DIR, "scaling_max_freq", TURBO_FREQ_KHZ);
+#ifdef BOARD_X6200
         run_iw_power_save(false);
-        fprintf(stderr, "eco_turbo: -> TURBO (1008 MHz @ 1.24V, wlan0 ps=off)\n");
+#endif
+        fprintf(stderr, "eco_turbo: -> TURBO (1008 MHz)\n");
     }
 }
 
@@ -250,7 +256,9 @@ static void cpu_power_shutdown(void) {
     write_line(ECO_POLICY_DIR, "scaling_max_freq", TURBO_FREQ_KHZ);
     write_path("/sys/devices/system/cpu/cpu2/online", "1");
     write_path("/sys/devices/system/cpu/cpu3/online", "1");
+#ifdef BOARD_X6200
     run_iw_power_save(false);
+#endif
 }
 
 void cpu_power_boost(uint32_t hold_ms) {
@@ -300,9 +308,48 @@ void cpu_power_status_str(char *buf, size_t size) {
     }
 }
 
+/* Pin key hardware IRQs to match our dedicated thread-to-core topology:
+ *   ttyS1 (baseband IQ UART) -> Core 0 (radio_thread)
+ *   lcd-controller (60 Hz vblank) -> Core 1 (LVGL/DRM main thread)
+ *   musb-hdrc / ehci_hcd (Wi-Fi USB) -> Core 2 (keeps Wi-Fi interrupts off audio/UI) */
+static void pin_hardware_irqs(void) {
+    FILE *f = fopen("/proc/interrupts", "r");
+    if (!f) return;
+    char line[256];
+    int  pinned = 0;
+    while (fgets(line, sizeof(line), f)) {
+        char *colon = strchr(line, ':');
+        if (!colon) continue;
+        *colon = '\0';
+        char *endp = NULL;
+        long irq = strtol(line, &endp, 10);
+        if (irq <= 0 || !endp || *endp != '\0') continue;
+        const char *rest = colon + 1;
+        const char *mask = NULL;
+        if (strstr(rest, "ttyS1")) {
+            mask = "1"; /* CPU 0 */
+        } else if (strstr(rest, "lcd-controller")) {
+            mask = "2"; /* CPU 1 */
+        } else if (strstr(rest, "musb-hdrc") || strstr(rest, "ehci_hcd")) {
+            mask = "4"; /* CPU 2 */
+        }
+        if (mask) {
+            char path[64];
+            snprintf(path, sizeof(path), "/proc/irq/%ld/smp_affinity", irq);
+            if (write_path(path, mask)) pinned++;
+        }
+    }
+    fclose(f);
+    if (pinned) {
+        fprintf(stderr, "eco_turbo: pinned %d hardware IRQs (ttyS1->C0, lcd->C1, usb->C2)\n", pinned);
+    }
+}
+
 void cpu_power_start(void) {
     cpu_power_restore(CPUFREQ_DIR);
     if (eco_started) return;
+
+    pin_hardware_irqs();
 
     /* Ensure clean full-power baseline at boot before timer takes over */
     write_line(ECO_POLICY_DIR, "scaling_governor", CPU_FULL_GOV);

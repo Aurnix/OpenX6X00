@@ -144,6 +144,21 @@ static void read_callback(pa_stream *s, size_t nbytes, void *udata) {
     pa_stream_drop(s);
 }
 
+static void on_stream_state(pa_stream *s, void *userdata) {
+    (void)s; (void)userdata;
+    pa_threaded_mainloop_signal(mloop, 0);
+}
+
+static void on_stream_write(pa_stream *s, size_t nbytes, void *userdata) {
+    (void)s; (void)nbytes; (void)userdata;
+    pa_threaded_mainloop_signal(mloop, 0);
+}
+
+static void on_stream_success(pa_stream *s, int success, void *userdata) {
+    (void)s; (void)success; (void)userdata;
+    pa_threaded_mainloop_signal(mloop, 0);
+}
+
 void audio_init() {
     audio_set_rec_vol(0.0f);
     audio_set_play_vol(0.0f);
@@ -175,6 +190,8 @@ void audio_init() {
     play_stm = pa_stream_new(ctx, "X6100 GUI Play", &spec, NULL);
 
     pa_threaded_mainloop_lock(mloop);
+    pa_stream_set_state_callback(play_stm, on_stream_state, NULL);
+    pa_stream_set_write_callback(play_stm, on_stream_write, NULL);
     /* DONT_MOVE: a Bluetooth device that connects must not take the radio audio. */
     res = pa_stream_connect_playback(play_stm, play_device, &attr, PA_STREAM_ADJUST_LATENCY | PA_STREAM_DONT_MOVE, NULL, NULL);
     if (res < 0) {
@@ -293,23 +310,26 @@ static pa_stream *cur_stm(void) {
 
 int audio_play(int16_t *samples_buf, size_t samples) {
     pa_stream *stm = cur_stm();
+    size_t     bytes = samples * 2;
 
-    while (true) {
-        size_t size;
-
-        pa_threaded_mainloop_lock(mloop);
-        size = pa_stream_writable_size(stm);
-        pa_threaded_mainloop_unlock(mloop);
-
-        if (size >= (samples * 2)) {
-            break;
-        }
-
-        usleep(1000);
+    if (!stm || !bytes) {
+        return -1;
     }
 
     pa_threaded_mainloop_lock(mloop);
-    int res = pa_stream_write(stm, samples_buf, samples * 2, NULL, 0, PA_SEEK_RELATIVE);
+    while (true) {
+        pa_stream_state_t st = pa_stream_get_state(stm);
+        if (st != PA_STREAM_READY && st != PA_STREAM_CREATING) {
+            pa_threaded_mainloop_unlock(mloop);
+            return -1;
+        }
+        if (st == PA_STREAM_READY && pa_stream_writable_size(stm) >= bytes) {
+            break;
+        }
+        pa_threaded_mainloop_wait(mloop);
+    }
+
+    int res = pa_stream_write(stm, samples_buf, bytes, NULL, 0, PA_SEEK_RELATIVE);
     pa_threaded_mainloop_unlock(mloop);
 
     if (res < 0) {
@@ -332,34 +352,68 @@ void audio_play_flush() {
 }
 
 void audio_play_wait() {
+    pa_stream    *stm = cur_stm();
     pa_operation *op;
-    int r;
+
+    if (!stm) {
+        return;
+    }
 
     pa_threaded_mainloop_lock(mloop);
-    op = pa_stream_drain(cur_stm(), NULL, NULL);
-    pa_threaded_mainloop_unlock(mloop);
-
+    op = pa_stream_drain(stm, on_stream_success, NULL);
     if (!op) {
+        pa_threaded_mainloop_unlock(mloop);
         return;     /* stream gone (headphones disconnected while playing) */
     }
 
-    while (true) {
-        pa_threaded_mainloop_lock(mloop);
-        r = pa_operation_get_state(op);
-        pa_threaded_mainloop_unlock(mloop);
-
-        if (r == PA_OPERATION_DONE || r == PA_OPERATION_CANCELLED) {
+    while (pa_operation_get_state(op) == PA_OPERATION_RUNNING) {
+        pa_stream_state_t st = pa_stream_get_state(stm);
+        if (st != PA_STREAM_READY && st != PA_STREAM_CREATING) {
             break;
         }
-
-        usleep(1000);
+        pa_threaded_mainloop_wait(mloop);
     }
 
     pa_operation_unref(op);
+    pa_threaded_mainloop_unlock(mloop);
 }
 
-static void on_stream_state(pa_stream *s, void *userdata) {
-    pa_threaded_mainloop_signal(mloop, 0);
+typedef struct {
+    int  count;
+    bool done;
+} bt_sink_query_t;
+
+static void bt_sink_list_cb(pa_context *c, const pa_sink_info *i, int eol, void *userdata) {
+    (void)c;
+    bt_sink_query_t *q = (bt_sink_query_t *)userdata;
+    if (eol) {
+        q->done = true;
+        pa_threaded_mainloop_signal(mloop, 0);
+        return;
+    }
+    if (i && i->name && strncmp(i->name, "bluez_sink", 10) == 0) {
+        q->count++;
+    }
+}
+
+int audio_bt_sink_count(void) {
+    if (!mloop || !ctx) {
+        return 0;
+    }
+    bt_sink_query_t q = { .count = 0, .done = false };
+    pa_threaded_mainloop_lock(mloop);
+    if (pa_context_get_state(ctx) == PA_CONTEXT_READY) {
+        pa_operation *op = pa_context_get_sink_info_list(ctx, bt_sink_list_cb, &q);
+        if (op) {
+            while (!q.done && pa_operation_get_state(op) == PA_OPERATION_RUNNING &&
+                   pa_context_get_state(ctx) == PA_CONTEXT_READY) {
+                pa_threaded_mainloop_wait(mloop);
+            }
+            pa_operation_unref(op);
+        }
+    }
+    pa_threaded_mainloop_unlock(mloop);
+    return q.count;
 }
 
 /* Local playback (voice message preview, recordings, alerts) into the
@@ -437,15 +491,18 @@ static pa_stream *stream_open(const char *name, const char *sink, const pa_buffe
     if (limit) {
         mlapi->time_free(limit);
     }
-    pa_stream_set_state_callback(s, NULL, NULL);
     if (late) {
         LV_LOG_ERROR("Play on %s: not ready in %d s", sink, (int)(STREAM_OPEN_LIMIT_US / PA_USEC_PER_SEC));
     }
     if (st != PA_STREAM_READY) {
         LV_LOG_ERROR("Play on %s failed", sink);
+        pa_stream_set_state_callback(s, NULL, NULL);
         pa_stream_disconnect(s);
         pa_stream_unref(s);
         s = NULL;
+    } else {
+        /* Keep state + write callbacks active so event-driven audio_play() wakes on buffer room or disconnect */
+        pa_stream_set_write_callback(s, on_stream_write, NULL);
     }
     return s;
 }

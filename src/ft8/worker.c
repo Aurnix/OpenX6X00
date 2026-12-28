@@ -35,6 +35,9 @@
 #include <string.h>
 #include <errno.h>
 #include <ctype.h>
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+#endif
 
 #define MAX_CANDIDATES 200
 #define MAX_DECODED_MESSAGES 50
@@ -305,6 +308,63 @@ bool ftx_worker_generate_tx_samples(const char *text, const uint16_t signal_freq
     return true;
 }
 
+/* Fast log10f-free power-to-dB (same degree-5 Chebyshev fit as dsp_math.h, <8e-5 dB error) */
+static inline float ft8_pow_to_db(float p) {
+    if (p < 1.1754944e-38f) p = 1.1754944e-38f;
+    int32_t bits;
+    memcpy(&bits, &p, 4);
+    int32_t e = (bits >> 23) - 127;
+    int32_t m = (bits & 0x7fffff) | 0x3f800000;
+    float f;
+    memcpy(&f, &m, 4);
+    if (f > 1.41421356f) {
+        f *= 0.5f;
+        e++;
+    }
+    f -= 1.0f;
+    float l = 0.24327277823433333f;
+    l = l * f - 0.3936896830253101f;
+    l = l * f + 0.48822569555232936f;
+    l = l * f - 0.7202141342183704f;
+    l = l * f + 1.442517608220981f;
+    l = l * f - 6.308052795937077e-06f;
+    return 3.0102999566398120f * ((float)e + l);
+}
+
+#ifdef __ARM_NEON
+static inline float32x4_t ft8_pow_to_db_neon4(float32x4_t p) {
+    p = vmaxq_f32(p, vdupq_n_f32(1.1754944e-38f));
+    int32x4_t   bits = vreinterpretq_s32_f32(p);
+    int32x4_t   e    = vsubq_s32(vshrq_n_s32(bits, 23), vdupq_n_s32(127));
+    int32x4_t   m    = vorrq_s32(vandq_s32(bits, vdupq_n_s32(0x7fffff)), vdupq_n_s32(0x3f800000));
+    float32x4_t f    = vreinterpretq_f32_s32(m);
+
+    uint32x4_t gt = vcgtq_f32(f, vdupq_n_f32(1.41421356f));
+    f = vbslq_f32(gt, vmulq_f32(f, vdupq_n_f32(0.5f)), f);
+    e = vsubq_s32(e, vreinterpretq_s32_u32(gt));
+    f = vsubq_f32(f, vdupq_n_f32(1.0f));
+
+    float32x4_t l = vdupq_n_f32(0.24327277823433333f);
+    l = vmlaq_f32(vdupq_n_f32(-0.3936896830253101f),    l, f);
+    l = vmlaq_f32(vdupq_n_f32( 0.48822569555232936f),   l, f);
+    l = vmlaq_f32(vdupq_n_f32(-0.7202141342183704f),    l, f);
+    l = vmlaq_f32(vdupq_n_f32( 1.442517608220981f),     l, f);
+    l = vmlaq_f32(vdupq_n_f32(-6.308052795937077e-06f), l, f);
+    return vmulq_f32(vdupq_n_f32(3.0102999566398120f), vaddq_f32(vcvtq_f32_s32(e), l));
+}
+
+static inline void ft8_store_db_u8_neon4(uint8_t *dst, float32x4_t db) {
+    float32x4_t sc = vmlaq_f32(vdupq_n_f32(240.0f), db, vdupq_n_f32(2.0f));
+    sc = vmaxq_f32(sc, vdupq_n_f32(0.0f));
+    sc = vminq_f32(sc, vdupq_n_f32(255.0f));
+    uint32x4_t u32 = vcvtq_u32_f32(sc);
+    dst[0] = (uint8_t)vgetq_lane_u32(u32, 0);
+    dst[1] = (uint8_t)vgetq_lane_u32(u32, 1);
+    dst[2] = (uint8_t)vgetq_lane_u32(u32, 2);
+    dst[3] = (uint8_t)vgetq_lane_u32(u32, 3);
+}
+#endif
+
 void ftx_worker_put_rx_samples(float *samples, uint32_t n_samples) {
     if (wf.num_blocks >= wf.max_blocks) {
         LV_LOG_ERROR("FT8 wf is full");
@@ -326,29 +386,68 @@ void ftx_worker_put_rx_samples(float *samples, uint32_t n_samples) {
 
         windowf_read(frame_window, &frame_ptr);
 
-        for (size_t i = 0; i < nfft; i++) {
+        size_t i = 0;
+#ifdef __ARM_NEON
+        float32x4_t vzero = vdupq_n_f32(0.0f);
+        float *tb = (float *)time_buf;
+        for (; i + 4 <= (size_t)nfft; i += 4) {
+            float32x4x2_t cplx;
+            cplx.val[0] = vmulq_f32(vld1q_f32(rx_window + i), vld1q_f32(frame_ptr + i));
+            cplx.val[1] = vzero;
+            vst2q_f32(tb + i * 2, cplx);
+        }
+#endif
+        for (; i < (size_t)nfft; i++) {
             time_buf[i] = rx_window[i] * frame_ptr[i];
         }
 
         fft_execute(fft);
 
-        for (int freq_sub = 0; freq_sub < wf.freq_osr; freq_sub++)
-            for (int bin = 0; bin < wf.num_bins; bin++) {
-                int           src_bin = (bin * wf.freq_osr) + freq_sub;
-                complex float freq = freq_buf[src_bin];
-                float         mag2 = crealf(freq * conjf(freq));
-                float         db = 10.0f * log10f(mag2);
-                int           scaled = (int16_t)(db * 2.0f + 240.0f);
-
-                if (scaled < 0) {
-                    scaled = 0;
-                } else if (scaled > 255) {
-                    scaled = 255;
-                }
-
-                wf.mag[offset] = scaled;
-                offset++;
+#ifdef __ARM_NEON
+        if (wf.freq_osr == 2) {
+            uint8_t *dst0 = &wf.mag[offset];
+            uint8_t *dst1 = &wf.mag[offset + wf.num_bins];
+            const float *fb = (const float *)freq_buf;
+            int bin = 0;
+            for (; bin + 4 <= wf.num_bins; bin += 4) {
+                float32x4x4_t v = vld4q_f32(fb + bin * 4);
+                float32x4_t mag2_0 = vmlaq_f32(vmulq_f32(v.val[0], v.val[0]), v.val[1], v.val[1]);
+                float32x4_t mag2_1 = vmlaq_f32(vmulq_f32(v.val[2], v.val[2]), v.val[3], v.val[3]);
+                ft8_store_db_u8_neon4(dst0 + bin, ft8_pow_to_db_neon4(mag2_0));
+                ft8_store_db_u8_neon4(dst1 + bin, ft8_pow_to_db_neon4(mag2_1));
             }
+            for (; bin < wf.num_bins; bin++) {
+                for (int fs = 0; fs < 2; fs++) {
+                    complex float f = freq_buf[bin * 2 + fs];
+                    float re = crealf(f), im = cimagf(f);
+                    int scaled = (int)(ft8_pow_to_db(re * re + im * im) * 2.0f + 240.0f);
+                    if (scaled < 0) scaled = 0;
+                    else if (scaled > 255) scaled = 255;
+                    wf.mag[offset + fs * wf.num_bins + bin] = (uint8_t)scaled;
+                }
+            }
+            offset += wf.num_bins * 2;
+        } else
+#endif
+        {
+            for (int freq_sub = 0; freq_sub < wf.freq_osr; freq_sub++)
+                for (int bin = 0; bin < wf.num_bins; bin++) {
+                    int           src_bin = (bin * wf.freq_osr) + freq_sub;
+                    complex float freq = freq_buf[src_bin];
+                    float         re = crealf(freq), im = cimagf(freq);
+                    float         db = ft8_pow_to_db(re * re + im * im);
+                    int           scaled = (int16_t)(db * 2.0f + 240.0f);
+
+                    if (scaled < 0) {
+                        scaled = 0;
+                    } else if (scaled > 255) {
+                        scaled = 255;
+                    }
+
+                    wf.mag[offset] = scaled;
+                    offset++;
+                }
+        }
     }
     wf.num_blocks++;
 }
@@ -415,16 +514,47 @@ static void turbo_ft8_run_slice(turbo_ft8_pool_t *pool) {
     }
 }
 
-static void *turbo_ft8_helper(void *arg) {
+/* Persistent Core-3 LDPC helper thread: avoids pthread_create/join overhead on every decode stride */
+static pthread_mutex_t   ft8_help_mux  = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t    ft8_help_cv   = PTHREAD_COND_INITIALIZER;
+static pthread_cond_t    ft8_done_cv   = PTHREAD_COND_INITIALIZER;
+static bool              ft8_help_up   = false;
+static turbo_ft8_pool_t *ft8_help_job  = NULL;
+static bool              ft8_help_busy = false;
+
+static void *turbo_ft8_helper_loop(void *arg) {
+    (void)arg;
 #ifndef HOST_BUILD
     cpu_set_t cpus;
     CPU_ZERO(&cpus);
-    CPU_SET(2, &cpus);
     CPU_SET(3, &cpus);
     sched_setaffinity(0, sizeof(cpus), &cpus);
 #endif
-    turbo_ft8_run_slice((turbo_ft8_pool_t *)arg);
+    pthread_mutex_lock(&ft8_help_mux);
+    for (;;) {
+        while (!ft8_help_job) {
+            pthread_cond_wait(&ft8_help_cv, &ft8_help_mux);
+        }
+        turbo_ft8_pool_t *job = ft8_help_job;
+        ft8_help_job = NULL;
+        pthread_mutex_unlock(&ft8_help_mux);
+
+        turbo_ft8_run_slice(job);
+
+        pthread_mutex_lock(&ft8_help_mux);
+        ft8_help_busy = false;
+        pthread_cond_signal(&ft8_done_cv);
+    }
     return NULL;
+}
+
+static void turbo_ft8_ensure_helper(void) {
+    if (ft8_help_up) return;
+    pthread_t th;
+    if (pthread_create(&th, NULL, turbo_ft8_helper_loop, NULL) == 0) {
+        pthread_detach(th);
+        ft8_help_up = true;
+    }
 }
 
 static void decode_messages(const ftx_waterfall_t *wf, int *num_candidates, ftx_candidate_t *candidate_list,
@@ -463,14 +593,25 @@ static void decode_messages(const ftx_waterfall_t *wf, int *num_candidates, ftx_
     };
     atomic_init(&pool.next, 0);
 
-    pthread_t helper;
-    bool      spawned = false;
+    bool dispatched = false;
     if (to_delete_size >= 4) {
-        spawned = (pthread_create(&helper, NULL, turbo_ft8_helper, &pool) == 0);
+        pthread_mutex_lock(&ft8_help_mux);
+        turbo_ft8_ensure_helper();
+        if (ft8_help_up && !ft8_help_busy) {
+            ft8_help_busy = true;
+            ft8_help_job  = &pool;
+            dispatched    = true;
+            pthread_cond_signal(&ft8_help_cv);
+        }
+        pthread_mutex_unlock(&ft8_help_mux);
     }
     turbo_ft8_run_slice(&pool);
-    if (spawned) {
-        pthread_join(helper, NULL);
+    if (dispatched) {
+        pthread_mutex_lock(&ft8_help_mux);
+        while (ft8_help_busy) {
+            pthread_cond_wait(&ft8_done_cv, &ft8_help_mux);
+        }
+        pthread_mutex_unlock(&ft8_help_mux);
     }
 
     /* Serial hash-table dedup and callback delivery in exact deterministic candidate order */

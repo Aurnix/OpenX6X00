@@ -33,8 +33,11 @@ apply() {
         /usr/sbin/avahi-daemon -k 2>/dev/null
         /usr/sbin/avahi-daemon -D 2>/dev/null
     fi
-    # Tailscale, when it runs, takes the new name too (its name on the tailnet)
-    [ -x /usr/sbin/x6100-tailscale ] && /usr/sbin/x6100-tailscale hostname >/dev/null 2>&1
+    # Tailscale, when it runs, takes the new name too (its name on the tailnet).
+    # Skip spawning Python at boot (~1.55 s) unless Tailscale is actually enabled or running.
+    if [ -x /usr/sbin/x6100-tailscale ] && { [ -f /run/tailscale/lock ] || grep -q '^enabled=1' /mnt/tailscale.conf 2>/dev/null; }; then
+        /usr/sbin/x6100-tailscale hostname >/dev/null 2>&1
+    fi
 }
 
 case "$1" in

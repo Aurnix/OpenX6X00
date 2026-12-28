@@ -107,6 +107,7 @@ class Receiver final {
     std::mutex              queue_lock_;
     std::condition_variable queue_cv_;
     std::vector<float>      queue_;
+    std::vector<std::int16_t> pcm_scratch_;
     bool                    quit_ = false;
     std::thread             thread_;
 

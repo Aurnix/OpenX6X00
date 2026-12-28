@@ -11,6 +11,7 @@
 #endif
 #include "info_bar.h"
 
+#include "audio.h"
 #include "cfg/cfg_api.h"
 #include "gui_styles.h"
 #include "radio.h"
@@ -592,14 +593,9 @@ static void poll_bluetooth(info_status_t *st) {
 
     bt_adapter_sys(hci, sizeof(hci), NULL);
     if (poll_bt_hci_fast(hci, &up, &con)) {
-        /* Only query PulseAudio when an ACL Bluetooth device is actually connected */
+        /* Only query PulseAudio when an ACL Bluetooth device is actually connected (direct PA C API, zero fork) */
         if (up && con > 0) {
-            FILE *pf = popen("pactl list sinks short 2>/dev/null | grep -c bluez_sink", "r");
-            if (pf) {
-                if (fscanf(pf, "%d", &a2dp) != 1)
-                    a2dp = 0;
-                pclose(pf);
-            }
+            a2dp = audio_bt_sink_count();
         }
     } else {
         char cmd[320];
