@@ -167,7 +167,7 @@ target_link_libraries(${PROJECT_NAME} PRIVATE
     FT8 QTH CLUSTER FIELD WSPR CW_DECODER JS8 cfg mbe
     Threads::Threads
     lvgl lvgl::drivers
-    ${HW_LIBS} liquid ft8
+    ${HW_LIBS} liquid ft8 ${FFTW3F_LIBS}
 )
 
 # RADE (FreeDV): freedv/rade_c and the Opus fork with FARGAN, built outside by tools/rade/build.sh

@@ -32,6 +32,12 @@ void ftx_worker_reset();
 /// -05") decodes. Set before ftx_worker_init()
 void ftx_worker_set_own_call(const char *call);
 
+/// @brief Configure active audio passband filter bounds (Hz) for Turbo Deep FT8 candidate/FFT trimming
+void ftx_worker_set_filter(int32_t low_hz, int32_t high_hz);
+
+/// @brief Inform decoder of current slot parity (false=even, true=odd) for multi-slot LLR stacking
+void ftx_worker_set_slot_parity(bool odd);
+
 /// @brief Generate audio samples for TX
 /// @param[in] text message to send
 /// @param[in] signal_freq base signal frequency

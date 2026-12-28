@@ -205,6 +205,9 @@ static diag_mark_t diag_mark(void) {
 
 /* A pass of the decoder; with the record on, its time, and for a last pass its CPU and its callbacks' time */
 static void decode_pass(audio_worker_t *w, decode_ctx_t *dc, bool last) {
+    if (dc && dc->info) {
+        ftx_worker_set_slot_parity(dc->info->odd);
+    }
     if (!w->diag) {
         ftx_worker_decode(decode_cb, last, (void *)dc);
         return;
@@ -450,6 +453,7 @@ audio_worker_t *audio_worker_create(int audio_sample_rate,
     if (!w->psd) goto fail;
 
     ftx_worker_init(w->sample_rate, proto);
+    ftx_worker_set_filter(filter_low_hz, filter_high_hz);
     w->block_size          = ftx_worker_get_block_size();
     if (w->block_size <= 0) goto fail;
 
