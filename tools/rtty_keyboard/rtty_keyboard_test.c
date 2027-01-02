@@ -71,6 +71,10 @@ uint16_t radio_change_vol(int16_t df) {
     return 0;
 }
 
+radio_qso_t radio_qso(int32_t tx_hz) {  /* not on QO-100 (#394) */
+    return (radio_qso_t){.tx_hz = tx_hz, .sat = ""};
+}
+
 uint32_t theme_hex(theme_color_t c) {
     (void)c;
     return 0xffffff;
@@ -112,6 +116,8 @@ static int  sent, stops;
 static char sent_text[256];
 static bool on_air;
 
+uint32_t rtty_log_freq(void) { return 14088000; }
+
 bool rtty_tx_send(const char *text) {
     sent++;
     snprintf(sent_text, sizeof(sent_text), "%s", text);
@@ -135,7 +141,18 @@ void rtty_preset_set(int preset) {
     (void)preset;
 }
 
+bool rtty_mark_dial(void) {
+    return false;
+}
+
+void rtty_mark_dial_set(bool on) {
+    (void)on;
+}
+
 /* The log */
+float log_power(float watts) { return watts; }
+float tx_player_power(void) { return 2.5f; }
+
 ComputedParamInt *cfg_fg_freq;
 
 int32_t cparam_i_get(const ComputedParamInt *p) {
@@ -709,12 +726,12 @@ static void qso(void) {
     check(!strcmp(digi_qso_dx(), "9A7B") && box_up() && !*textarea_window_get(),
           "decoded while the line is open: DX call %s, the line as it was", digi_qso_dx());
 
-    /* Log QSO on page 6: not with a box up, at once when it is closed */
+    /* Log QSO on page 7: not with a box up, at once when it is closed */
     knob(LV_SYMBOL_KEYBOARD, SHORT_MS);
-    hold(KEYPAD_F1);        /* page 2 back to 1, 1 back to 6 */
+    hold(KEYPAD_F1);        /* page 2 back to 1, 1 back to 7 */
     hold(KEYPAD_F1);
     tap(KEYPAD_F5);
-    check(logged == 1 && !strcmp(logged_line, "9A7B 599 599"), "the line closed, Log QSO (page 6): logged %s",
+    check(logged == 1 && !strcmp(logged_line, "9A7B 599 599"), "the line closed, Log QSO (page 7): logged %s",
           logged_line);
 }
 

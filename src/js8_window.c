@@ -1,12 +1,13 @@
 /*
  *  SPDX-License-Identifier: GPL-3.0-only
+ *  Copyright (c) 2026 Randal Warren VE7NHW
  *
  *  Xiegu X6100 LVGL GUI - JS8 app
  *
  *  Same screen plan as the FT8 app: waterfall on top, decoded messages
  *  below it. The protocol work is in src/js8, which knows nothing of LVGL;
- *  it calls back from its own threads, and every such call is handed to
- *  the UI thread through scheduler_put() before it touches a widget.
+ *  callbacks from its threads reach the UI through the receive queue
+ *  or scheduler_put() before touching a widget.
  */
 
 #define _GNU_SOURCE     /* pthread_setname_np */
@@ -26,6 +27,7 @@
 #include "js8/js8_transmit.h"
 #include "js8/js8_logic.h"
 #include "js8/js8_submode.h"
+#include "js8/js8_tcp.h"
 #include "qth/qth.h"
 #include "station.h"
 #include "qso_log.h"
@@ -38,6 +40,7 @@
 #include "cfg/digital_modes.h"
 #include "dialog.h"
 #include "dialog_field.h"
+#include "log_power.h"
 #include "dsp.h"
 #include "events.h"
 #include "keyboard.h"
@@ -73,6 +76,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <sys/file.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -85,11 +90,14 @@
 #define LANE_SHOW_MS     (3 * 60 * 1000)           /* a call stays in the lane this long after its last decode */
 #define TX_BAR_H         30                        /* the TX line above the list */
 /* The small texts of the board and the chat, one font size up from v0.3.13's 14, 16 and 18 (#345). Not in VISION,
- * whose type is a quarter larger already: there they fill their rows as they are */
-#define SMALL_UP(a, b)   (theme_shape.vision ? &(a) : &(b))
-#define SMALL_NOTE       SMALL_UP(sony_14, sony_16) /* a chat row's last words and time, the bubbles' times, the way back */
-#define SMALL_INFO       SMALL_UP(sony_16, sony_18) /* a card's country and distance, the chat's line on its station */
-#define SMALL_STATUS     SMALL_UP(sony_18, sony_20) /* the line over the waterfall, the last HB at the TX line's right */
+ * whose type is a quarter larger already: there they fill their rows as they are. Settings..., Small text: Larger
+ * (params.js8_text_large) takes each one size further, in VISION too (but for SMALL_TAG) */
+#define SMALL_UP(a, b, c) (params.js8_text_large.x ? (theme_shape.vision ? &(b) : &(c)) : (theme_shape.vision ? &(a) : &(b)))
+#define SMALL_NOTE       SMALL_UP(sony_14, sony_16, sony_18) /* a chat row's last words and time, the bubbles' times, the way back */
+#define SMALL_INFO       SMALL_UP(sony_16, sony_18, sony_20) /* a card's country and distance, the chat's line on its station */
+#define SMALL_STATUS     SMALL_UP(sony_18, sony_20, sony_22) /* the line over the waterfall, the last HB at the TX line's right */
+/* a card's tag, the calls over the waterfall: VISION's fill their place as they are */
+#define SMALL_TAG        (params.js8_text_large.x && !theme_shape.vision ? &sony_18 : &sony_16)
 
 /* Audio and waterfall */
 #define SAMPLE_RATE      (AUDIO_CAPTURE_RATE / AUDIO_DECIM) /* what audio_cb gets */
@@ -201,7 +209,7 @@ static void key_cb(lv_event_t *ev), rotary_cb(int32_t steps);
 static const char *cq_label_getter(void), *show_label_getter(void), *hold_label_getter(void),
     *stations_label_getter(void), *inbox_label_getter(void), *auto_label_getter(void), *hb_label_getter(void),
     *hb_ack_label_getter(void), *act_label_getter(void), *prompt_label_getter(void), *speed_label_getter(void),
-    *decode_label_getter(void), *freq_label_getter(void);
+    *decode_label_getter(void), *freq_label_getter(void), *small_text_label_getter(void);
 
 /* The buttons' press and hold actions, page by page */
 static void js8_next_page_cb(button_data_t *btn);
@@ -291,9 +299,11 @@ static void spot_close(void);
 
 /* Saved texts and macros */
 static void load_texts(void);
-static void save_texts(void);
+static void refresh_texts(void);
+static bool save_texts(int field, const char *value);
+static void data_file_notice(const char *notice);
 static void load_saved(void);
-static void save_saved(void);
+static bool save_saved(void);
 static void saved_open(int focus);
 static void macros_fill(const char *text, bool prune, char *out, size_t out_len);
 
@@ -499,6 +509,7 @@ static char    spot_note[32];
 
 /* Widgets */
 static lv_obj_t *waterfall, *finder, *table, *status;
+static lv_timer_t *restore_view_timer;               /* board or list after turning the main knob */
 
 /* Filters: ours while the app is open, the user's put back on close */
 static int32_t filter_low, filter_high;              /* in use, Hz */
@@ -618,6 +629,8 @@ static button_data_t btn_speed  = {.type = BTN_TEXT_FN, .label_fn = speed_label_
                                    .press = speed_cb, .hold = speed_hold_cb};
 static button_data_t btn_decode = {.type = BTN_TEXT_FN, .label_fn = decode_label_getter, .press = decode_cb};
 static button_data_t btn_freq   = {.type = BTN_TEXT_FN, .label_fn = freq_label_getter, .press = freq_cb};
+static void          small_text_cb(button_data_t *btn);
+static button_data_t btn_small  = {.type = BTN_TEXT_FN, .label_fn = small_text_label_getter, .press = small_text_cb};
 
 static dialog_t dialog = {.run           = false,
                           .construct_cb  = construct_cb,
@@ -895,9 +908,7 @@ static void heard_from(js8_rx_msg_t *msg, bool first_time, int64_t now)
 static void process_message(js8_rx_msg_t *msg)
 {
     int64_t       now        = now_wall_ms();
-    bool          first_time = false;
-    js8_station_t before;
-    if (!msg->tx && msg->from[0]) first_time = !find_station(msg->from, &before);
+    bool first_time = !msg->tx && msg->from[0] && !js8_stations_heard_before(stations, msg->from);
     js8_stations_add(stations, msg, params.callsign.x, now);
     if (!msg->tx) heard_from(msg, first_time, now);
 }
@@ -1295,7 +1306,7 @@ static void rebuild_station_rows(void)
     if (!selected_station(keep, sizeof(keep), &unused_hz, &unused_db)) keep[0] = '\0';
 
     st_count = js8_stations_list(stations, now_wall_ms(), st_rows, MAX_ROWS);
-    int band = qso_log_freq_to_band(cparam_i_get(cfg_fg_freq));
+    int band = qso_log_freq_to_band(radio_qso(cparam_i_get(cfg_fg_freq)).tx_hz);
     int at   = 0;
 
     table_empty();
@@ -1513,18 +1524,69 @@ static void table_select_cb(lv_event_t *ev)
 
 /* ---- From the receiver (its threads, then the UI thread) --------------- */
 
-static void ui_add_message(void *arg)
-{
-    if (!table || !dialog.run) return;
-    const js8_rx_msg_t *m = arg;
-    add_message(m);
-    remote_msg(m); /* the browser's JS8 page */
+/* A busy decode can arrive while the shared scheduler's 64 slots are full.
+ * Keep received messages and cycle boundaries in order on a separate queue.
+ * Only the UI thread drains it, in small batches on the existing timer. */
+#define RX_EVENTS 128
+typedef struct {
+    bool cycle;
+    union {
+        js8_rx_msg_t msg;
+        unsigned decodes;
+    };
+} rx_event_t;
+
+static pthread_mutex_t rx_event_lock = PTHREAD_MUTEX_INITIALIZER;
+static rx_event_t rx_events[RX_EVENTS];
+static unsigned rx_head, rx_count;
+
+static void rx_push(const rx_event_t *event) {
+    pthread_mutex_lock(&rx_event_lock);
+    if (!event->cycle && event->msg.msg_id) {
+        for (unsigned i = rx_count; i-- > 0;) {
+            rx_event_t *prev = &rx_events[(rx_head + i) % RX_EVENTS];
+            if (prev->cycle) break;
+            if (prev->msg.partial && prev->msg.msg_id == event->msg.msg_id) {
+                *prev = *event;
+                pthread_mutex_unlock(&rx_event_lock);
+                return;
+            }
+        }
+    }
+    if (rx_count == RX_EVENTS) {
+        pthread_mutex_unlock(&rx_event_lock);
+        fprintf(stderr, "JS8: receive queue full, dropped an event\n");
+        return;
+    }
+    rx_events[(rx_head + rx_count++) % RX_EVENTS] = *event;
+    pthread_mutex_unlock(&rx_event_lock);
 }
 
-static void on_message(const js8_rx_msg_t *msg, void *unused)
-{
+static void on_message(const js8_rx_msg_t *msg, void *unused) {
     LV_UNUSED(unused);
-    scheduler_put(ui_add_message, (void *)msg, sizeof(js8_rx_msg_t));
+    rx_push(&(rx_event_t){.msg = *msg});
+}
+
+static void on_cycle_done(unsigned decodes, void *unused) {
+    LV_UNUSED(unused);
+    rx_push(&(rx_event_t){.cycle = true, .decodes = decodes});
+}
+
+/* A retune or close abandons the current receiver's unfinished messages.
+ * Keep the text for display without acting on it as a complete command. */
+static bool rx_discard(void) {
+    pthread_mutex_lock(&rx_event_lock);
+    rx_head = rx_count = 0;
+    pthread_mutex_unlock(&rx_event_lock);
+    bool changed = false;
+    for (int i = 0; i < hist_count; ++i) {
+        js8_rx_msg_t *m = &history[(hist_head - 1 - i + HISTORY) % HISTORY];
+        if (!m->tx && m->partial) {
+            m->partial = false;
+            changed = true;
+        }
+    }
+    return changed;
 }
 
 /* The heartbeat part of the status line; returns its length. */
@@ -1572,18 +1634,26 @@ static void update_status(void)
                           utc.tm_min, utc.tm_sec, drift, hist_count);
 }
 
-static void ui_cycle_done(void *arg)
-{
-    if (!status || !dialog.run) return;
-    cycle_decodes = *(const unsigned *)arg;
-    ++cycles;
-    update_status(); /* the clock and the decode total */
-}
-
-static void on_cycle_done(unsigned decodes, void *unused)
-{
-    LV_UNUSED(unused);
-    scheduler_put(ui_cycle_done, &decodes, sizeof(unsigned));
+static void rx_drain(void) {
+    for (int i = 0; i < 16 && table && dialog.run; ++i) {
+        pthread_mutex_lock(&rx_event_lock);
+        if (!rx_count) {
+            pthread_mutex_unlock(&rx_event_lock);
+            return;
+        }
+        rx_event_t event = rx_events[rx_head];
+        rx_head = (rx_head + 1) % RX_EVENTS;
+        --rx_count;
+        pthread_mutex_unlock(&rx_event_lock);
+        if (event.cycle) {
+            cycle_decodes = event.decodes;
+            ++cycles;
+            update_status();
+        } else {
+            add_message(&event.msg);
+            remote_msg(&event.msg);
+        }
+    }
 }
 
 /* A waterfall row on its way to the UI thread. */
@@ -1637,6 +1707,7 @@ static int64_t now_mono_ms(void)
 static void wf_timer_cb(lv_timer_t *timer)
 {
     LV_UNUSED(timer);
+    rx_drain();
     if (wf_q_count == 0) return;
 
     int64_t step = 1000000 / WF_ROWS_PER_SEC;
@@ -1778,6 +1849,7 @@ static void rx_stop(void)
      * the spectrum once it returns. */
     js8_rx_t *dec = rx;
     js8_rx_destroy(dec);
+    rx_discard();
     rx = NULL; /* audio_cb and the rest see it closed */
     if (sg != NULL) spgramf_destroy(sg);
     sg = NULL;
@@ -2004,6 +2076,10 @@ static void every_second(void)
     hb_main_follow();
 }
 
+static void tcp_poll(void) {
+    js8_tcp_poll(params.callsign.x, js8_speed_submode(cur_speed()), now_mono_ms(), now_wall_ms());
+}
+
 /* Every 250 ms while the app is open. */
 static void tx_timer_cb(lv_timer_t *timer)
 {
@@ -2012,6 +2088,7 @@ static void tx_timer_cb(lv_timer_t *timer)
     swr_guard_tick();
     update_tx_bar(); /* the countdown */
     rstat_update(); /* the browser's JS8 page */
+    tcp_poll();
     n++;
     if (n % 4 == 0) every_second();
     if (n % 20 == 0 && view_stations) rebuild_station_rows(); /* the ages move on */
@@ -2170,6 +2247,27 @@ static void hb_interval_turn(int32_t steps)
     update_status(); /* and the next HB time */
 }
 
+static void restore_view_cb(lv_timer_t *timer)
+{
+    LV_UNUSED(timer);
+    restore_view_timer = NULL;
+    lv_obj_clear_flag(board_on ? board : table, LV_OBJ_FLAG_HIDDEN);
+}
+
+/* Leave the TX line in place and uncover the band until a second after the last turn. */
+static void show_tx_band(void)
+{
+    if (composing || conv_root || any_popup()) return;
+    if (restore_view_timer) {
+        lv_timer_reset(restore_view_timer);
+        return;
+    }
+    restore_view_timer = lv_timer_create(restore_view_cb, 1000, NULL);
+    if (!restore_view_timer) return;
+    lv_timer_set_repeat_count(restore_view_timer, 1);
+    lv_obj_add_flag(board_on ? board : table, LV_OBJ_FLAG_HIDDEN);
+}
+
 /* Main knob. Normally it moves our TX offset, as in the FT8 app (the dial
  * frequency doesn't move); it zooms the map when that is open and sets an
  * interval while one is being set. */
@@ -2188,6 +2286,7 @@ static void rotary_cb(int32_t steps)
         if (pace >= 6) steps *= 10;
         else if (pace >= 4) steps *= 5;
         set_tx_offset((int32_t)params.js8_tx_freq.x + steps);
+        if (steps) show_tx_band();
     }
 }
 
@@ -2450,14 +2549,12 @@ static bool compose_ok_cb(void)
     }
     case EDIT_INFO:
     case EDIT_STATUS:
-        snprintf(edit_target == EDIT_INFO ? info_text : status_text, TEXT_MAX + 1, "%s", typed);
-        save_texts(); /* JS8_TEXTS_PATH */
+        if (!save_texts(edit_target, typed)) return false;
         msg_update_text_fmt("%s saved", edit_target == EDIT_INFO ? "INFO" : "STATUS");
         edit_finish();
         return true;
     case EDIT_GROUPS:
-        js8_groups_normalise(typed, groups_text, sizeof(groups_text));
-        save_texts(); /* JS8_TEXTS_PATH too */
+        if (!save_texts(EDIT_GROUPS, typed)) return false;
         msg_update_text_fmt(groups_text[0] ? "Groups: %s" : "No groups", groups_text);
         edit_finish();
         return true;
@@ -2467,7 +2564,7 @@ static bool compose_ok_cb(void)
         for (char *end = saved_msgs[saved_edit] + strlen(saved_msgs[saved_edit]);
              end > saved_msgs[saved_edit] && end[-1] == ' ';)
             *--end = '\0';
-        save_saved();
+        if (!save_saved()) return false;
         edit_finish();
         saved_open(saved_edit); /* back to the list, on that one */
         msg_update_text_fmt(saved_msgs[saved_edit][0] ? "Saved message %d saved" : "Saved message %d cleared",
@@ -2559,7 +2656,9 @@ static const char *edit_hint(int what)
 static void compose_open(const char *prefill)
 {
     if (composing) return; /* already open */
-    if (params.callsign.x[0] == '\0') {
+    if (!params.callsign.x[0] && (edit_target == 0 || edit_target >= EDIT_BEACON_GRID)) {
+        edit_target = 0;
+        deliver_pending.id = 0;
         msg_update_text_fmt("Set your callsign first: Settings > General");
         return;
     }
@@ -2576,9 +2675,10 @@ static void compose_open(const char *prefill)
     lv_obj_t *focused     = lv_group_get_focused(keyboard_group);
     bind_mfk_stop(box);
     if (focused && focused != box) bind_mfk_stop(focused); /* on-screen keyboard */
-    lv_textarea_set_accepted_chars(box, digits_only ? "0123456789."
-                                                    : "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
-                                                      "0123456789 .-+?!\"/@:<>{}_#&'(),=;*");
+    static char printable[96];
+    if (!printable[0])
+        for (int c = ' '; c <= '~'; ++c) printable[c - ' '] = (char)c;
+    lv_textarea_set_accepted_chars(box, digits_only ? "0123456789." : printable);
     lv_textarea_set_max_length(box, edit_max_len(edit_target));
     lv_obj_add_event_cb(box, compose_insert_cb, LV_EVENT_INSERT, NULL);
     /* Frames are only counted for a message; the APRS beacon has its own counter. */
@@ -2606,9 +2706,9 @@ static bool compose_again(void)
 /* ---- Band and frequency ------------------------------------------------ */
 
 /* Hz as kHz with only the decimals it needs: 7107500 -> "7107.5". */
-static void format_khz(int32_t hz, char *out, size_t out_size)
+static void format_khz(int64_t hz, char *out, size_t out_size)
 {
-    snprintf(out, out_size, "%d.%03d", (int)hz / 1000, (int)hz % 1000);
+    snprintf(out, out_size, "%lld.%03d", (long long)(hz / 1000), (int)(hz % 1000));
     size_t len = strlen(out);
     while (len > 0 && out[len - 1] == '0') len--;
     if (len > 0 && out[len - 1] == '.') len--;
@@ -2622,7 +2722,7 @@ static const char *where_label(void)
     bool        custom = params.js8_custom_on.x;
     if (custom) {
         char kilo[16];
-        format_khz(params.js8_custom_hz.x, kilo, sizeof(kilo));
+        format_khz(radio_shown_hz(params.js8_custom_hz.x), kilo, sizeof(kilo));
         snprintf(name, sizeof(name), "JS8 %s kHz", kilo);
         return name;
     }
@@ -2650,14 +2750,22 @@ static bool load_band(int8_t dir)
     return found;
 }
 
-/* The band's JS8 frequency, or the custom one */
+/* A dial frequency for JS8: one of the radio's bands, or on QO-100 (#394) whatever its converter's IF is */
+static bool custom_ok(int32_t hz)
+{
+    return (hz >= CUSTOM_MIN_HZ && hz <= CUSTOM_MAX_HZ) || radio_shown_hz(hz) != hz;
+}
+
+/* The band's JS8 frequency, or the custom one. With the dial on QO-100 JS8 opens there: only a custom frequency on the
+ * satellite counts then */
 static void load_base(void)
 {
-    load_band(0); /* also sets the mode */
+    bool    sat = radio_sat(NULL);
     int32_t hz = params.js8_custom_hz.x;
-    bool    in_range = hz >= CUSTOM_MIN_HZ && hz <= CUSTOM_MAX_HZ;
-    if (params.js8_custom_on.x && in_range) cparam_i_set(cfg_fg_freq, hz);
-    else if (params.js8_custom_on.x) params_bool_set(&params.js8_custom_on, false); /* out of range: back to the preset */
+    bool    usable = custom_ok(hz) && (!sat || radio_shown_hz(hz) != hz);
+    load_band(0); /* also sets the mode */
+    if (params.js8_custom_on.x && usable) cparam_i_set(cfg_fg_freq, hz);
+    else if (params.js8_custom_on.x) params_bool_set(&params.js8_custom_on, false); /* back to the preset, or QO-100 */
     js8_usb_dig(); /* a custom frequency on another band loaded that band's mode */
 }
 
@@ -2697,7 +2805,7 @@ static void retuned(void)
     wf_queue_clear();                     /* and rows not drawn yet */
     clear_selection();                    /* the station is not here */
     conv_close();                         /* nor the conversations */
-    if (view_stations) rebuild_rows();    /* another list */
+    if (rx_discard() || view_stations) rebuild_rows();
     add_info_row("%s", where_label());    /* where we are now */
     if (btn_freq.disp_btn) buttons_refresh(&btn_freq); /* its label names the frequency */
     update_status();                      /* the name at the top */
@@ -2858,7 +2966,7 @@ static void lane_draw_cb(lv_event_t *ev)
 
     lv_draw_label_dsc_t ld;
     lv_draw_label_dsc_init(&ld);
-    ld.font = &sony_16;
+    ld.font = SMALL_TAG;
 
     /* TX first: the calls give way to it on its line */
     for (int k = -1; k < lane_n; k++) {
@@ -2950,6 +3058,12 @@ static void build_waterfall(void) {
     lv_obj_align(s, LV_ALIGN_TOP_RIGHT, -4, 4);
 }
 
+/* The last HB and who heard it, in the middle of the TX line's height, whose top is at y */
+static void hb_info_place(lv_coord_t y)
+{
+    lv_obj_align(hb_info, LV_ALIGN_TOP_RIGHT, -20, y + (TX_BAR_H - lv_font_get_line_height(SMALL_STATUS)) / 2);
+}
+
 /* The line between waterfall and messages that says what's being sent */
 static void build_tx_bar(void) {
     lv_obj_t *bar = tx_bar = lv_label_create(dialog.obj);
@@ -2966,13 +3080,14 @@ static void build_tx_bar(void) {
     hb_info = lv_label_create(dialog.obj);
     lv_obj_set_style_text_font(hb_info, SMALL_STATUS, LV_PART_MAIN);
     lv_obj_set_style_text_color(hb_info, TC(text_dim), LV_PART_MAIN);
-    lv_obj_align(hb_info, LV_ALIGN_TOP_RIGHT, -20, WF_VISIBLE + 13 + (TX_BAR_H - lv_font_get_line_height(SMALL_STATUS)) / 2);
+    hb_info_place(WF_VISIBLE + 13);
     lv_label_set_text(hb_info, "");
 }
 
 
 /* ---- The board: the stations of the band as cards, the main view. Those that heard us come first (a HB
- * answered, a call), then the others, newest first. A card: flag, call, signal, country and distance, and a
+ * answered, a call), then the others, newest first. A card: flag, call and a tag on its top line, country,
+ * distance and signal on its bottom line (#345: the tag was at the bottom right and took the country's room). The
  * tag: messages for us not read yet, "heard you" with their report, else what they sent last (CQ, HB,
  * X6100). The MFK goes from card to card (the station selected for Reply, Query >...), its press opens the
  * conversations on that one. A card is red for a minute after its station's message to us, or until the MFK
@@ -2983,6 +3098,8 @@ static void build_tx_bar(void) {
 #define BOARD_ROWS  3
 #define BOARD_N     (BOARD_COLS * BOARD_ROWS)
 #define BARS        5
+#define BARS_W      (BARS * 6 - 2)   /* 4 px each, 2 px between */
+#define CARD_CALL_X 40
 
 typedef struct {
     lv_obj_t *box, *flag, *call, *info, *tag, *bar[BARS];
@@ -3143,12 +3260,36 @@ static void card_show(card_t *c, const js8_station_t *st, bool sel)
     lv_obj_set_style_text_color(c->tag, col, LV_PART_MAIN);
     lv_obj_set_style_bg_opa(c->tag, tag[0] ? LV_OPA_60 : LV_OPA_TRANSP, LV_PART_MAIN);
 
-    /* The country and the distance (#345): on a red card in the callsign's colour, the dim one is hard to read on
-     * it in every theme; and all the room up to the tag, which a short one ("HB", "1 new") leaves wider than the
-     * 110 px kept for the longest ("heard you -12") */
+    /* The tag beside the callsign and the bars at the bottom right (#345), so the country and the distance have
+     * the bottom line up to the bars. Where the callsign leaves its tag no room beside it ("MM0VIK/P" with "heard
+     * you -12", and VISION's larger type), the card is as it was: the bars at the top right, the tag at the bottom
+     * right and the country up to it */
+    lv_coord_t cw = lv_obj_get_width(c->box), ch = lv_obj_get_height(c->box);
+    lv_coord_t tag_w   = text_w(tag, SMALL_TAG) + 12;
+    bool       beside  = CARD_CALL_X + text_w(st->call, &sony_22) + 8 + tag_w + 6 <= cw;
+    lv_coord_t info_to = beside ? cw - 8 - BARS_W : tag[0] ? cw - 4 - tag_w : cw;
+
+    for (int b = 0; b < BARS; b++) {
+        if (beside) lv_obj_set_pos(c->bar[b], cw - 8 - BARS_W + b * 6, ch - 6 - (4 + b * 3));
+        else lv_obj_set_pos(c->bar[b], cw - 44 + b * 6, 22 - b * 3);
+    }
+    if (beside) {
+        lv_obj_align(c->tag, LV_ALIGN_TOP_RIGHT, -6,
+                     2 + (lv_font_get_line_height(&sony_22) - lv_font_get_line_height(SMALL_TAG)) / 2);
+    } else {
+        lv_obj_align(c->tag, LV_ALIGN_BOTTOM_RIGHT, -6, -3);
+    }
+    /* on a red card in the callsign's colour, the dim one is hard to read on it in every theme */
     lv_obj_set_style_text_color(c->info, fresh ? TC(text) : TC(text_dim), LV_PART_MAIN);
-    lv_obj_update_layout(c->box);
-    lv_obj_set_width(c->info, (tag[0] ? lv_obj_get_x(c->tag) - 6 : lv_obj_get_width(c->box) - 8) - 8);
+    lv_obj_set_width(c->info, info_to - 8 - 8);
+}
+
+/* The sizes of a card's small texts, and what they place: at the build, and when Small text changes */
+static void card_fonts(card_t *c)
+{
+    lv_obj_set_style_text_font(c->info, SMALL_INFO, LV_PART_MAIN);
+    lv_obj_set_y(c->info, lv_obj_get_height(c->box) - 3 - lv_font_get_line_height(SMALL_INFO));
+    lv_obj_set_style_text_font(c->tag, SMALL_TAG, LV_PART_MAIN);
 }
 
 static void board_update(void)
@@ -3233,14 +3374,9 @@ static void board_show(bool on)
 {
     board_on = on;
     if (!board) return;
-    if (on) {
-        lv_obj_clear_flag(board, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(table, LV_OBJ_FLAG_HIDDEN);
-        board_update();
-    } else {
-        lv_obj_add_flag(board, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_clear_flag(table, LV_OBJ_FLAG_HIDDEN);
-    }
+    lv_obj_add_flag(on ? table : board, LV_OBJ_FLAG_HIDDEN);
+    if (!restore_view_timer) lv_obj_clear_flag(on ? board : table, LV_OBJ_FLAG_HIDDEN);
+    if (on) board_update();
 }
 
 static void build_board(void) {
@@ -3275,29 +3411,27 @@ static void build_board(void) {
         c->call = lv_label_create(box);
         lv_obj_set_style_text_font(c->call, &sony_22, LV_PART_MAIN);
         lv_obj_set_style_text_color(c->call, TC(text), LV_PART_MAIN);
-        lv_obj_set_pos(c->call, 40, 2);
+        lv_obj_set_pos(c->call, CARD_CALL_X, 2);
 
         for (int k = 0; k < BARS; k++) {
             lv_obj_t *bar = c->bar[k] = lv_obj_create(box);
             lv_obj_remove_style_all(bar);
             lv_obj_set_size(bar, 4, 4 + k * 3);
-            lv_obj_set_pos(bar, cw - 44 + k * 6, 22 - k * 3);
+            lv_obj_set_pos(bar, cw - 44 + k * 6, 22 - k * 3); /* card_show() places them */
             lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, LV_PART_MAIN);
         }
 
         c->info = lv_label_create(box);
         lv_label_set_long_mode(c->info, LV_LABEL_LONG_DOT);
-        lv_obj_set_width(c->info, cw - 110);
-        lv_obj_set_style_text_font(c->info, SMALL_INFO, LV_PART_MAIN);
+        lv_obj_set_width(c->info, cw - 8 - BARS_W - 16);
         lv_obj_set_style_text_color(c->info, TC(text_dim), LV_PART_MAIN);
-        lv_obj_set_pos(c->info, 8, ch - 3 - lv_font_get_line_height(SMALL_INFO));
+        lv_obj_set_x(c->info, 8);
 
         c->tag = lv_label_create(box);
-        lv_obj_set_style_text_font(c->tag, &sony_16, LV_PART_MAIN);
         lv_obj_set_style_bg_color(c->tag, lv_color_black(), LV_PART_MAIN);
         lv_obj_set_style_radius(c->tag, 8, LV_PART_MAIN);
         lv_obj_set_style_pad_hor(c->tag, 6, LV_PART_MAIN);
-        lv_obj_align(c->tag, LV_ALIGN_BOTTOM_RIGHT, -6, -3);
+        card_fonts(c);
         lv_obj_add_flag(box, LV_OBJ_FLAG_HIDDEN);
     }
 
@@ -3358,6 +3492,7 @@ static void main_screen_locks(bool on) {
 
 static void construct_cb(lv_obj_t *screen) {
     dialog.obj = dialog_init(screen);
+    edit_target = 0;
 
     /* Opening the app never starts a transmission by itself: AUTO, HB, HB ACK and auto CQ begin off
      * each time. The HB interval is remembered. */
@@ -3391,8 +3526,8 @@ static void construct_cb(lv_obj_t *screen) {
     rx_start(); /* decoding from here on */
     update_status(); /* speed, decodes, drift */
 
-    /* Sending: the same 7 W limit and starting gain as the FT8 app */
-    const float max_w = TX_PLAYER_MAX_PWR_W;
+    /* Sending: the same digital limit and starting gain as the FT8 app */
+    const float max_w = tx_digital_cap();
     if (param_f_get(cfg_pwr) > max_w) {
         radio_set_pwr(max_w);
         msg_schedule_text_fmt("Power is limited to %0.0fW", max_w);
@@ -3405,8 +3540,14 @@ static void construct_cb(lv_obj_t *screen) {
      * heard us. A station still leaves an hour after it was last heard (StationList::EXPIRE_MS). */
     stations = stations_for_band(); /* this dial frequency's list */
     if (qsos == NULL) qsos = js8_qsos_create();
-    if (inbox == NULL) inbox = js8_inbox_open(JS8_INBOX_PATH);
-    if (held == NULL) held = js8_held_open(JS8_HELD_PATH);
+    if (inbox == NULL) {
+        inbox = js8_inbox_open(JS8_INBOX_PATH);
+        data_file_notice(js8_inbox_notice(inbox));
+    }
+    if (held == NULL) {
+        held = js8_held_open(JS8_HELD_PATH);
+        data_file_notice(js8_held_notice(held));
+    }
     if (autop == NULL) autop = js8_auto_create();
     deliver_pending.id = deliver_tx.id = 0;
     inbox_refresh_button(); /* its count of unread messages */
@@ -3418,6 +3559,7 @@ static void construct_cb(lv_obj_t *screen) {
     hb_adjusting = pending_auto_valid = false;
     memset(&offer, 0, sizeof offer);
     tx_timer = lv_timer_create(tx_timer_cb, 250, NULL); /* the TX bar's countdown */
+    tcp_poll();
     update_tx_bar(); /* drawn once now, then by tx_timer */
 }
 
@@ -3425,8 +3567,9 @@ static void destruct_cb(void) { /* the app closes: the radio goes back to how it
     /* The transmitter first: its thread gives the VFO back and drops PTT, and has to be gone before
      * the memory slot is restored. */
     tx_stop_all(); /* waits for the TX thread */
+    js8_tcp_stop();
 
-    lv_timer_t **timers[] = {&tx_timer, &wf_timer};
+    lv_timer_t **timers[] = {&tx_timer, &wf_timer, &restore_view_timer};
     for (size_t i = 0; i < sizeof(timers) / sizeof(timers[0]); i++) {
         if (!*timers[i]) continue;
         lv_timer_del(*timers[i]);
@@ -3446,7 +3589,7 @@ static void destruct_cb(void) { /* the app closes: the radio goes back to how it
         *popups[i] = NULL;
     }
     hb_adjusting = false; /* no knob setting outlives the app */
-    radio_set_pwr(param_f_get(cfg_pwr)); /* the 7 W limit ends */
+    radio_set_pwr(param_f_get(cfg_pwr)); /* the digital limit ends */
 
     rx_stop(); /* no more decodes */
     wf_queue_clear(); /* rows that were still waiting */
@@ -3505,6 +3648,7 @@ static void clear_cb(button_data_t *b) {
     hist_head  = 0;
     js8_stations_clear(stations); /* this band's list */
     js8_rx_clear(rx); /* the decoder's partial messages */
+    rx_discard();
     lv_waterfall_clear_data(waterfall); /* rows on screen */
     wf_queue_clear(); /* rows on their way */
     clear_selection(); /* nothing left to select */
@@ -4101,6 +4245,7 @@ static const setting_t settings[] = {
     {&btn_hb, false, false, "Send a heartbeat now"},
     {&btn_alerts, false, false, NULL},       {&btn_aprs, false, false, NULL},
     {&btn_texts, false, false, "Groups, INFO, STATUS, Relay..."},
+    {&btn_small, false, true, NULL},
     {&btn_clear, false, true, "Clear the list"},
 };
 #define SETTINGS_N (sizeof(settings) / sizeof(settings[0]))
@@ -4499,7 +4644,7 @@ static void tx_line_up(bool up)
 {
     lv_coord_t y = up ? 13 + LANE_H : WF_VISIBLE + 13;
     if (tx_bar) lv_obj_set_y(tx_bar, y);
-    if (hb_info) lv_obj_align(hb_info, LV_ALIGN_TOP_RIGHT, -20, y + 6);
+    if (hb_info) hb_info_place(y);
 }
 
 static void conv_close(void)
@@ -4758,6 +4903,8 @@ static bool station_dt(const char *call, float *dt) {
 /* Desktop's macros with our station's values and the selected station's. prune drops those that don't
  * apply (a saved message on its way out); otherwise they're left as typed. */
 static void macros_fill(const char *text, bool prune, char *out, size_t out_len) {
+    /* A web save can precede Send by less than one timer tick. */
+    if (strstr(text, "<MYINFO>") || strstr(text, "<MYSTATUS>")) refresh_texts();
     js8_macro_values_t mv = {0};
     mv.my_call            = params.callsign.x;
     mv.my_grid            = station_qth();
@@ -4778,13 +4925,42 @@ static void macros_fill(const char *text, bool prune, char *out, size_t out_len)
     js8_macros_expand(text, &mv, prune, out, (unsigned)out_len);
 }
 
-/* JS8_SAVED_PATH: one message per line, an empty line for an empty slot. Read back in capitals, as
- * typing here gives them. */
-static void load_saved(void) { /* at every opening */
+static void data_file_notice(const char *notice) {
+    if (!notice[0]) return;
+    LV_LOG_USER("JS8: %s", notice);
+    msg_update_text_fmt("%s", notice);
+    add_info_row("%s", notice);
+}
+
+static bool saved_writable, texts_writable;
+
+static bool read_settings_file(const char *path, char *buf, unsigned size) {
+    char notice[192];
+    bool writable = js8_file_read(path, buf, size, notice, sizeof(notice));
+    data_file_notice(notice);
+    return writable;
+}
+
+static bool write_settings_file(const char *path, const char *buf, bool writable) {
+    if (writable && js8_file_write(path, buf)) return true;
+    msg_update_text_fmt("Can't write %s", path);
+    return false;
+}
+
+/* One message per line, an empty line for an empty slot. Read back in capitals. */
+#define SAVED_FILE_SIZE (SAVED_N * (TX_TEXT_MAX + 8) + 1)
+static void load_saved(void) {
     memset(saved_msgs, 0, sizeof(saved_msgs));
-    FILE *in = fopen(JS8_SAVED_PATH, "r");
-    if (in == NULL) { /* nothing saved so far */
+    char data[SAVED_FILE_SIZE];
+    saved_writable = read_settings_file(JS8_SAVED_PATH, data, sizeof(data));
+    if (saved_writable && access(JS8_SAVED_PATH, F_OK) != 0) {
         strcpy(saved_msgs[0], "TNX 73 GL");
+        return;
+    }
+    if (!data[0]) return;
+    FILE *in = fmemopen(data, strlen(data), "r");
+    if (!in) {
+        saved_writable = false;
         return;
     }
     char buf[TX_TEXT_MAX + 8];
@@ -4798,20 +4974,12 @@ static void load_saved(void) { /* at every opening */
     fclose(in);
 }
 
-/* Written to a temporary file first and renamed over the old one, so a power cut can't leave half a
- * file. */
-static void save_saved(void) { /* after each edit */
-    const char *tmp = JS8_SAVED_PATH ".tmp";
-    FILE       *out = fopen(tmp, "w");
-    if (out == NULL) {
-        msg_update_text_fmt("Can't write %s", JS8_SAVED_PATH);
-        return;
-    }
-    for (int slot = 0; slot < SAVED_N; slot++) fprintf(out, "%s\n", saved_msgs[slot]);
-    fflush(out);
-    fsync(fileno(out));
-    fclose(out);
-    if (rename(tmp, JS8_SAVED_PATH)) msg_update_text_fmt("Can't write %s", JS8_SAVED_PATH);
+static bool save_saved(void) {
+    char data[SAVED_FILE_SIZE];
+    size_t n = 0;
+    for (int i = 0; i < SAVED_N; ++i)
+        n += snprintf(data + n, sizeof(data) - n, "%s\n", saved_msgs[i]);
+    return write_settings_file(JS8_SAVED_PATH, data, saved_writable);
 }
 
 /* Saved message `slot` into the keyboard: Enter saves it, ESC leaves it as it was. */
@@ -4820,7 +4988,7 @@ static void saved_edit_open(int slot) {
     list_drop(&query_list);
     edit_target = EDIT_SAVED;
     compose_open(saved_msgs[slot]);
-    if (!composing) { /* the keyboard doesn't open without a callsign */
+    if (!composing) {
         edit_target = 0; /* nothing being edited after all */
         return;
     }
@@ -5054,6 +5222,7 @@ static void handle_incoming(const js8_rx_msg_t *msg) {
     unsigned    n_recent = recent_stations(recent, 32);
 
     /* INFO and STATUS go out with their macros filled in, as desktop answers INFO? and STATUS? */
+    if (strstr(msg->text, "INFO?") || strstr(msg->text, "STATUS?")) refresh_texts();
     char info[TX_TEXT_MAX + 1], stat[TX_TEXT_MAX + 1];
     macros_fill(info_text, true, info, sizeof(info));
     macros_fill(status_text, true, stat, sizeof(stat));
@@ -5096,13 +5265,17 @@ static void held_notice_tick(void) {
     js8_heard_t recent[32];
     unsigned    n_recent = recent_stations(recent, 32);
     char        notice[64];
-    if (!js8_held_push_due(held, recent, n_recent, t, notice, sizeof(notice))) return;
+    int id;
+    if (!js8_held_push_due(held, recent, n_recent, t, notice, sizeof(notice), &id)) return;
+    if (!tx_queue_at(notice, params.js8_tx_freq.x, true)) return;
+    js8_held_push_sent(held, id, t);
     LV_LOG_USER("JS8 auto: '%s'", notice);
-    if (tx_queue_at(notice, params.js8_tx_freq.x, true)) add_info_row("Auto: %s", notice);
+    add_info_row("Auto: %s", notice);
 }
 
 /* Every second: answers that had to wait, stored-message notices, and the heartbeat when it's due. */
 static void hb_tick(void) { /* (tx_timer, once a second) */
+    refresh_texts();
     beep_log_level(); /* the alert beep's capture level, for the log */
     if (hb_adjusting && now_wall_ms() > hb_adjust_ms + HB_ADJUST_MS) hb_adjust_end();
     /* An automatic answer held back by a list or the keyboard goes once they're closed (ui_tx_done
@@ -5224,61 +5397,79 @@ static void x6100_group_default(void) {
     js8_groups_normalise(with, groups_text, sizeof(groups_text));
 }
 
-/* JS8_TEXTS_PATH holds KEY=value lines; anything else in it is skipped, and a key given twice keeps
- * the last value. */
-static void load_texts(void) { /* at every opening */
-    char *const cleared[] = {info_text, status_text, last_pota, last_sota, alert_words, spot_note, groups_text};
-    for (size_t i = 0; i < sizeof(cleared) / sizeof(cleared[0]); i++) cleared[i][0] = '\0';
+static struct stat texts_stat;
 
-    bool  x6100_seen = false; /* X6100GROUP= in the file */
-    FILE *in         = fopen(JS8_TEXTS_PATH, "r");
-    if (in == NULL) {
-        x6100_group_default(); /* a first start */
-        return;
-    }
-    char buf[sizeof(alert_words) + 16];
-    while (fgets(buf, sizeof(buf), in)) {
-        buf[strcspn(buf, "\r\n")] = '\0';
+/* Only refresh the shared fields while running, leaving the radio's spot form alone. */
+static void read_texts(bool opening) {
+    char data[2048];
+    texts_writable = read_settings_file(JS8_TEXTS_PATH, data, sizeof(data));
+    if (!opening && !texts_writable) return;
+    info_text[0] = status_text[0] = groups_text[0] = '\0';
+    if (opening) last_pota[0] = last_sota[0] = alert_words[0] = spot_note[0] = '\0';
+
+    bool x6100_seen = false;
+    char *save;
+    for (char *buf = strtok_r(data, "\n", &save); buf; buf = strtok_r(NULL, "\n", &save)) {
+        buf[strcspn(buf, "\r")] = '\0';
         char *eq = strchr(buf, '=');
-        if (eq == NULL) continue;
-        *eq             = '\0';
+        if (!eq) continue;
+        *eq = '\0';
         const char *key = buf, *val = eq + 1;
         if (!strcmp(key, "INFO")) snprintf(info_text, sizeof(info_text), "%s", val);
         else if (!strcmp(key, "STATUS")) snprintf(status_text, sizeof(status_text), "%s", val);
+        else if (!strcmp(key, "GROUPS")) js8_groups_normalise(val, groups_text, sizeof(groups_text));
+        else if (!strcmp(key, "X6100GROUP")) x6100_seen = true;
+        else if (!opening) continue;
         else if (!strcmp(key, "POTA")) snprintf(last_pota, sizeof(last_pota), "%s", val);
         else if (!strcmp(key, "SOTA")) snprintf(last_sota, sizeof(last_sota), "%s", val);
         else if (!strcmp(key, "ALERTS")) js8_alert_words_normalise(val, alert_words, sizeof(alert_words));
-        else if (!strcmp(key, "GROUPS")) js8_groups_normalise(val, groups_text, sizeof(groups_text));
-        else if (!strcmp(key, "X6100GROUP")) x6100_seen = true;
         else if (!strcmp(key, "SPOTMODE") && *val) snprintf(spot_mode, sizeof(spot_mode), "%s", val);
         else if (!strcmp(key, "SPOTHZ")) spot_typed_hz = atoi(val);
         else if (!strcmp(key, "SPOTTYPED")) spot_use_typed = atoi(val) != 0;
         else if (!strcmp(key, "SPOTNOTE")) snprintf(spot_note, sizeof(spot_note), "%s", val);
     }
-    fclose(in);
-    if (spot_typed_hz == 0) spot_use_typed = false; /* nothing typed to spot */
+    if (opening && !spot_typed_hz) spot_use_typed = false;
     if (!x6100_seen) x6100_group_default();
 }
 
-static void save_texts(void) { /* the whole file, after any change */
-    const char *path = JS8_TEXTS_PATH;
-    FILE       *out  = fopen(path, "w");
-    if (out == NULL) {
-        msg_update_text_fmt("Can't write %s", path);
-        return;
+static void load_texts(void) {
+    memset(&texts_stat, 0, sizeof(texts_stat));
+    stat(JS8_TEXTS_PATH, &texts_stat);
+    read_texts(true);
+}
+
+static void refresh_texts(void) {
+    struct stat st;
+    if (stat(JS8_TEXTS_PATH, &st) != 0) return;
+    /* Equal-length edits can share a FAT timestamp and a reused inode.
+     * Only skip a known bad file to avoid repeating its warning every second. */
+    if (!texts_writable && st.st_ino == texts_stat.st_ino && st.st_mtime == texts_stat.st_mtime &&
+        st.st_mtim.tv_nsec == texts_stat.st_mtim.tv_nsec && st.st_size == texts_stat.st_size) return;
+    texts_stat = st;
+    read_texts(false);
+}
+
+/* Serialize read-modify-replace with the web configurator (the directory
+ * lock used by the log, too). Apply a shared field only after a good save. */
+static bool save_texts(int field, const char *value) {
+    int lock = open(BOARD_DATA, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (lock < 0 || flock(lock, LOCK_EX) != 0) {
+        if (lock >= 0) close(lock);
+        msg_update_text_fmt("Can't write %s", JS8_TEXTS_PATH);
+        return false;
     }
-    fprintf(out, "INFO=%s\n", info_text);
-    fprintf(out, "STATUS=%s\n", status_text);
-    fprintf(out, "POTA=%s\n", last_pota);
-    fprintf(out, "SOTA=%s\n", last_sota);
-    fprintf(out, "ALERTS=%s\n", alert_words);
-    fprintf(out, "SPOTMODE=%s\n", spot_mode);
-    fprintf(out, "SPOTHZ=%d\n", (int)spot_typed_hz);
-    fprintf(out, "SPOTTYPED=%d\n", spot_use_typed);
-    fprintf(out, "SPOTNOTE=%s\n", spot_note);
-    fprintf(out, "GROUPS=%s\n", groups_text);
-    fprintf(out, "X6100GROUP=1\n");
-    fclose(out);
+    refresh_texts();
+    char data[2048], groups[sizeof(groups_text)];
+    js8_groups_normalise(field == EDIT_GROUPS ? value : groups_text, groups, sizeof(groups));
+    snprintf(data, sizeof(data),
+             "INFO=%.*s\nSTATUS=%.*s\nPOTA=%s\nSOTA=%s\nALERTS=%s\n"
+             "SPOTMODE=%s\nSPOTHZ=%d\nSPOTTYPED=%d\nSPOTNOTE=%s\nGROUPS=%s\nX6100GROUP=1\n",
+             TEXT_MAX, field == EDIT_INFO ? value : info_text, TEXT_MAX, field == EDIT_STATUS ? value : status_text,
+             last_pota, last_sota, alert_words, spot_mode, (int)spot_typed_hz, spot_use_typed ? 1 : 0, spot_note, groups);
+    bool ok = write_settings_file(JS8_TEXTS_PATH, data, texts_writable);
+    if (ok) refresh_texts();
+    close(lock);
+    return ok;
 }
 
 static void texts_close(void) { /* the Settings list, deleted later like the Query list */
@@ -5520,7 +5711,7 @@ static const char *p3_skip_spaces(const char *s) {
 static void p3_remember_ref(bool sota, const char *ref) {
     if (sota) snprintf(last_sota, sizeof(last_sota), "%s", ref);
     else snprintf(last_pota, sizeof(last_pota), "%s", ref);
-    save_texts(); /* the reference is kept with the texts */
+    save_texts(0, NULL); /* the reference is kept with the texts */
 }
 
 /* ---- APRS through an @APRSIS gateway ------------------------------------ */
@@ -5797,12 +5988,12 @@ static bool p3_spot_typed(void) {
     return spot_use_typed && spot_typed_hz != 0;
 }
 
-static int32_t p3_spot_hz(void) {
-    return p3_spot_typed() ? spot_typed_hz : cparam_i_get(cfg_fg_freq);
+static int64_t p3_spot_hz(void) { /* on QO-100 (#394) the downlink, where the others listen */
+    return p3_spot_typed() ? spot_typed_hz : radio_shown_hz(cparam_i_get(cfg_fg_freq));
 }
 
 /* MHz, 3 decimals or as many more as it takes: "7.078", "7.1855". */
-static void p3_mhz(int32_t hz, char *text, size_t room) {
+static void p3_mhz(int64_t hz, char *text, size_t room) {
     int frac = (int)(hz % 1000000), digits = 6;
     while (digits > 3 && frac % 10 == 0) {
         frac /= 10;
@@ -5904,7 +6095,7 @@ static void p3_spot_next_mode(void) {
     int                at    = 0;
     while (at < SPOT_MODE_COUNT && strcmp(modes[at], now) != 0) at++;
     snprintf(spot_mode, sizeof(spot_mode), "%s", modes[(at + 1) % SPOT_MODE_COUNT]);
-    save_texts(); /* the mode is kept with the texts */
+    save_texts(0, NULL); /* the mode is kept with the texts */
     p3_spot_update();
 }
 
@@ -6023,11 +6214,15 @@ static void p3_log_fill(const char *call) {
     p3_log_reports(in_qso ? &qso : NULL, in_list ? &heard : NULL);
     log_entry.on_ms   = in_qso ? qso.start_ms : t_now;
     log_entry.off_ms  = t_now;
-    log_entry.freq_hz = (uint64_t)cparam_i_get(cfg_fg_freq) + params.js8_tx_freq.x; /* dial + audio offset */
+    int32_t     dial = radio_sat(NULL) ? radio_tx_freq() : cparam_i_get(cfg_fg_freq);
+    radio_qso_t at   = radio_qso(dial + params.js8_tx_freq.x); /* dial + audio offset; on QO-100 its frequencies */
+    log_entry.freq_hz    = at.tx_hz;
+    log_entry.freq_rx_hz = at.rx_hz;
+    snprintf(log_entry.sat, sizeof(log_entry.sat), "%s", at.sat);
     snprintf(log_entry.my_call, sizeof log_entry.my_call, "%s", params.callsign.x);
     snprintf(log_entry.my_grid, sizeof(log_entry.my_grid), "%s", station_qth());
     pwr_w              = param_f_get(cfg_pwr);
-    log_entry.tx_pwr_w = pwr_w > TX_PLAYER_MAX_PWR_W ? TX_PLAYER_MAX_PWR_W : pwr_w;
+    log_entry.tx_pwr_w = tx_digital_power(pwr_w);
     if (params.js8_log_activation.x == 1)
         snprintf(log_entry.pota_ref, sizeof(log_entry.pota_ref), "%s", last_pota); /* MY_SIG POTA */
     else if (params.js8_log_activation.x == 2)
@@ -6043,7 +6238,9 @@ static void p3_log_save(void) {
         return;
     }
     log_entry.off_ms = now_wall_ms(); /* the QSO ends when it's saved */
-    if (!js8_log_append(JS8_LOG_PATH, &log_entry, why, sizeof(why))) {
+    js8_log_entry_t saved = log_entry;
+    saved.tx_pwr_w = log_power(log_entry.tx_pwr_w);
+    if (!js8_log_append(JS8_LOG_PATH, &saved, why, sizeof(why))) {
         msg_update_text_fmt("Not logged: %s", why);
         return;
     }
@@ -6056,6 +6253,8 @@ static void p3_log_save(void) {
                                                   log_entry.name[0] ? log_entry.name : NULL, NULL, log_entry.my_grid,
                                                   log_entry.grid);
     free(call);
+    qso_log_record_sat(&rec, log_entry.freq_rx_hz, log_entry.sat);
+    rec.tx_pwr = saved.tx_pwr_w;
     qso_log_record_save(rec); /* the radio's own log */
     dialog_field_day_log(&rec);
 
@@ -6108,7 +6307,8 @@ static lv_obj_t *p3_log_item(log_item_t item, const char *text) {
 static void p3_log_reports_text(char *text, size_t room) {
     const char *sent = log_entry.rst_sent[0] ? log_entry.rst_sent : "-";
     const char *rcvd = log_entry.rst_rcvd[0] ? log_entry.rst_rcvd : "-";
-    snprintf(text, room, "Sent %s  Rcvd %s  %.3f MHz  %.0f W", sent, rcvd, log_entry.freq_hz / 1e6, log_entry.tx_pwr_w);
+    snprintf(text, room, "Sent %s  Rcvd %s  %.3f MHz  %g W", sent, rcvd, log_entry.freq_hz / 1e6,
+             log_power(log_entry.tx_pwr_w));
 }
 
 /* Something came from them while the popup is open, often their 73 after
@@ -6191,7 +6391,7 @@ static void log_edit_done(const char *typed) {
     } else if (what == EDIT_ALERT_WORDS) {
         if (value) {
             js8_alert_words_normalise(value, alert_words, sizeof alert_words);
-            save_texts(); /* ALERTS= */
+            save_texts(0, NULL); /* ALERTS= */
             if (view_stations) rebuild_station_rows(); /* rows matching a word turn purple */
         }
         alerts_show(); /* back to the list */
@@ -6202,10 +6402,10 @@ static void log_edit_done(const char *typed) {
         } else if (value && what == EDIT_SPOT_FREQ) {
             /* A frequency is spotted from now on (and kept); empty: the JS8 dial. */
             spot_use_typed = spot_freq_empty(value) ? false : spot_parse_freq(value, &spot_typed_hz);
-            save_texts(); /* SPOTHZ=, SPOTTYPED= */
+            save_texts(0, NULL); /* SPOTHZ=, SPOTTYPED= */
         } else if (value) {
             snprintf(spot_note, sizeof spot_note, "%s", value);
-            save_texts(); /* SPOTNOTE= */
+            save_texts(0, NULL); /* SPOTNOTE= */
         }
         spot_show(spot_sota, what == EDIT_SPOT_REF ? SP_REF : what == EDIT_SPOT_FREQ ? SP_FREQ : SP_NOTE);
     } else {
@@ -6313,7 +6513,9 @@ static void act_hold_cb(button_data_t *b) {
  * to leave one at their station for someone else, QUERY MSGS to ask what
  * they hold. */
 
-#define INBOX_ROWS 50     /* messages listed, of each kind */
+/* Allow access to the oldest unread message even in a full store. */
+#define INBOX_ROWS 200
+#define HELD_ROWS  100
 #define INBOX_HELD 100000 /* item ids from here up are held messages: id - INBOX_HELD */
 
 /* Item ids of the inbox popup's buttons; zero and up are messages. */
@@ -6447,6 +6649,10 @@ static void alert_show(const js8_stored_t *s, const char *by)
  * MSGS, QUERY MSG n, the "MSG ID n" of our heartbeat ack, or our RETRIEVE
  * MSG), as desktop does. */
 static void stored_received(const js8_stored_t *s) {
+    if (s->kind == JS8_STORED_APRS_RECEIPT) {
+        add_info_row("APRS: %s %s %s", s->from, s->path, s->text);
+        return;
+    }
     char by[JS8_PATH_LEN + 16];
     js8_path_display(s->path[0] ? s->path : s->from, by, sizeof by);
     if (s->kind == JS8_STORED_HELD) {
@@ -6708,15 +6914,17 @@ static lv_obj_t *p3_inbox_msg_view(int id) {
 /* The list: New message, the inbox (newest last), then what's held here
  * for others. The knob starts on the oldest unread message, if any. */
 static lv_obj_t *p3_inbox_list_view(void) {
-    static js8_inbox_msg_t mine[INBOX_ROWS];
-    static js8_held_msg_t  theirs[INBOX_ROWS];
+    static union {
+        js8_inbox_msg_t mine[INBOX_ROWS];
+        js8_held_msg_t  theirs[HELD_ROWS];
+    } rows;
     char                   text[JS8_RX_TEXT_LEN + 48], by[JS8_PATH_LEN + 16];
     char                   to[JS8_RX_CALL_LEN];
     float                  audio_hz;
     int                    total;
     lv_obj_t              *top, *unread = NULL;
 
-    int n = js8_inbox_list(inbox, mine, INBOX_ROWS);
+    int n = js8_inbox_list(inbox, rows.mine, INBOX_ROWS);
     total = js8_inbox_count(inbox);
     snprintf(text, sizeof(text), _("Inbox: %d message%s, %d new"), total, total == 1 ? "" : "s", js8_inbox_unread(inbox));
     p3_popup_note(inbox_list, text);
@@ -6726,7 +6934,7 @@ static lv_obj_t *p3_inbox_list_view(void) {
     top = p3_inbox_item(text, IB_NEW);
     lv_obj_set_style_text_color(top, TC(ok), 0);
 
-    for (const js8_inbox_msg_t *r = mine; r < mine + n; r++) {
+    for (const js8_inbox_msg_t *r = rows.mine; r < rows.mine + n; r++) {
         char when[16];
         p3_utc(r->utc_ms, "%d %b %H:%M", when, sizeof(when));
         js8_path_display(r->path[0] ? r->path : r->from, by, sizeof by);
@@ -6740,12 +6948,12 @@ static lv_obj_t *p3_inbox_list_view(void) {
     if (n == 0) p3_popup_note(inbox_list, "No messages yet");
 
     /* Held here for others (MSG TO:) until they ask. */
-    int nh = js8_held_list(held, theirs, INBOX_ROWS);
+    int nh = js8_held_list(held, rows.theirs, HELD_ROWS);
     if (nh > 0) {
         snprintf(text, sizeof(text), "Held for others: %d waiting", js8_held_waiting(held));
         p3_popup_note(inbox_list, text);
     }
-    for (const js8_held_msg_t *h = theirs; h < theirs + nh; h++) {
+    for (const js8_held_msg_t *h = rows.theirs; h < rows.theirs + nh; h++) {
         char got[16] = "";
         js8_path_display(h->path, by, sizeof by);
         if (h->group) snprintf(got, sizeof(got), " (%d got it)", h->got);
@@ -6995,7 +7203,7 @@ static void alert_check(js8_rx_msg_t *msg, bool first_heard) {
     } else if ((on & JS8_ALERT_CQ) && msg->cq) {
         beep = true;
     } else if ((on & JS8_ALERT_NEW) && first_heard && msg->from[0]) {
-        int band = qso_log_freq_to_band(cparam_i_get(cfg_fg_freq));
+        int band = qso_log_freq_to_band(radio_qso(cparam_i_get(cfg_fg_freq)).tx_hz);
         if (qso_log_search_worked(msg->from, MODE_JS8, band) <= 0) {
             msg_update_text_fmt("New station: %s", msg->from);
             beep = true;
@@ -7174,6 +7382,29 @@ static void decode_cb(button_data_t *b) {
     else msg_update_text_fmt("Decoding %s only", js8_speed_name(cur_speed())); /* My speed */
 }
 
+/* Small text: Larger (#345): the small texts of the board, the conversations, the line over the waterfall and the
+ * calls over it one font size up from Normal, at once. The cards and rows stay as many and as large */
+static const char *small_text_label_getter(void) { return params.js8_text_large.x ? "Small text:\nLarger" : "Small text:\nNormal"; }
+
+static void small_text_cb(button_data_t *b) {
+    if (p3_press_closes_popup()) return;
+    params_bool_set(&params.js8_text_large, !params.js8_text_large.x);
+    buttons_refresh(b);
+    if (status) lv_obj_set_style_text_font(status, SMALL_STATUS, LV_PART_MAIN);
+    if (hb_info) {
+        lv_obj_set_style_text_font(hb_info, SMALL_STATUS, LV_PART_MAIN);
+        hb_info_place(conv_root ? 13 + LANE_H : WF_VISIBLE + 13);
+    }
+    if (board) {
+        for (int i = 0; i < BOARD_N; i++) card_fonts(&cards[i]);
+        lv_obj_set_style_text_font(board_page, SMALL_INFO, LV_PART_MAIN);
+        board_update(); /* each tag beside its callsign, or under it: the size decides */
+    }
+    if (lane) lv_obj_invalidate(lane);
+    if (conv_root) conv_fill();
+    p3_say(params.js8_text_large.x ? "Small text larger" : "Small text normal");
+}
+
 /* ---- Dial frequencies: JS8Call's, GhostNet's or your own ---------------- */
 
 /* The band keys step through JS8Call's usual dial frequencies or, with
@@ -7189,7 +7420,7 @@ static const char *freq_label_getter(void) { /* "Freq:\nJS8", "Freq:\nGhostNet" 
     static char text[32];
     char        khz[16];
     if (!params.js8_custom_on.x) return params.js8_ghostnet.x ? "Freq:\nGhostNet" : "Freq:\nJS8";
-    format_khz(params.js8_custom_hz.x, khz, sizeof khz);
+    format_khz(radio_shown_hz(params.js8_custom_hz.x), khz, sizeof khz);
     snprintf(text, sizeof(text), "Freq:\n%s", khz);
     return text;
 }
@@ -7210,18 +7441,18 @@ static void p3_use_list(bool use_ghostnet) {
  * the web page) added to our groups. With AUTO on, JS8 answers the queries
  * sent to our groups, as desktop JS8Call does. */
 static void p3_ghostnet_mode(void) {
-    char region[16], before[sizeof(groups_text)];
+    char region[16], groups[sizeof(groups_text)];
     if (!p3_tx_idle()) return;
     params_bool_set(&params.js8_ghostnet, true);
     params_bool_set(&params.js8_custom_on, false);
     cparam_i_set(cfg_fg_freq, 7107000); /* the weekly nets; the band keys go on to 14.107 and 3.575 */
     load_band(0);
     retuned();
-    snprintf(before, sizeof(before), "%s", groups_text);
+    refresh_texts();
+    snprintf(groups, sizeof(groups), "%s", groups_text);
     ghostnet_region_tag(region, sizeof(region));
-    ghostnet_groups_add(groups_text, sizeof(groups_text), region);
-    js8_groups_normalise(groups_text, groups_text, sizeof(groups_text));
-    if (strcmp(before, groups_text)) save_texts();
+    ghostnet_groups_add(groups, sizeof(groups), region);
+    if (strcmp(groups, groups_text)) save_texts(EDIT_GROUPS, groups);
     add_info_row("GhostNet groups: %s", groups_text); /* the band's name is in the message box already */
 }
 
@@ -7374,9 +7605,8 @@ static bool parse_custom(const char *typed, int32_t *hz_out) {
     char  *rest;
     double num = strtod(typed, &rest);
     if (rest == typed || num <= 0) return p3_refuse("Type the dial frequency in kHz, e.g. 7107");
-    double  scale = num < 100 ? 1e6 : 1e3;
-    int32_t dial  = (int32_t)(num * scale + 0.5);
-    if (dial < CUSTOM_MIN_HZ || dial > CUSTOM_MAX_HZ) return p3_refuse("Out of range: 1800 - 54000 kHz");
+    int32_t dial = radio_typed_dial(num);
+    if (!custom_ok(dial)) return p3_refuse("Out of range: 1800 - 54000 kHz");
     if (!p3_tx_idle()) return false;
     if (hz_out) *hz_out = dial;
     return true;
@@ -7399,7 +7629,7 @@ static void p3_freq_item_cb(lv_event_t *ev) {
     if (item == FQ_CUSTOM) {
         /* Into the keyboard, the last one filled in. */
         p3_popup_drop(&freq_list);
-        if (params.js8_custom_hz.x != 0) format_khz(params.js8_custom_hz.x, last, sizeof last);
+        if (params.js8_custom_hz.x != 0) format_khz(radio_shown_hz(params.js8_custom_hz.x), last, sizeof last);
         edit_target = EDIT_FREQ; /* log_edit_done tunes it */
         p3_keyboard(last);
         p3_say("Dial frequency in kHz, then Enter");
@@ -7437,7 +7667,7 @@ static void freq_show(void) { /* the Freq popup */
     if (params.js8_custom_hz.x == 0) {
         snprintf(text, sizeof(text), "Custom kHz...");
     } else {
-        format_khz(params.js8_custom_hz.x, khz, sizeof khz);
+        format_khz(radio_shown_hz(params.js8_custom_hz.x), khz, sizeof khz);
         snprintf(text, sizeof(text), "Custom kHz... (last %s)", khz);
     }
     opt[FQ_CUSTOM] = p3_freq_add(FQ_CUSTOM, text);
@@ -7559,7 +7789,7 @@ static void translate_cb(button_data_t *btn) {
 
 /* ---- The browser's JS8 page (remote_server.c), from OlivLoze's fork --------------------------------------------
  * Its messages and its state in remote_server.h's types, and its commands as the buttons' own handlers. Only the
- * hooks above call in here (ui_add_message, ui_tx_status, wf_timer_cb, tx_timer_cb, destruct_cb) */
+ * hooks above call in here (rx_drain, ui_tx_status, wf_timer_cb, tx_timer_cb, destruct_cb) */
 
 static pthread_mutex_t     rstat_lock = PTHREAD_MUTEX_INITIALIZER;
 static remote_js8_status_t rstat;         /* what js8_window_status() hands out, under rstat_lock */
@@ -7592,6 +7822,7 @@ static void remote_msg(const js8_rx_msg_t *msg) {
     if (!msg->tx && msg->from[0] && find_station(msg->from, &st)) snprintf(r.grid, sizeof(r.grid), "%s", st.grid);
     snprintf(r.text, sizeof(r.text), "%s", msg->text);
     remote_server_js8_msg(&r);
+    js8_tcp_message(msg, r.grid, radio_shown_hz(cparam_i_get(cfg_fg_freq)), now_wall_ms());
 }
 
 /* Every third row of the waterfall: five a second, enough for the page, a third of the bytes */

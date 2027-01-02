@@ -9,6 +9,7 @@
 #pragma once
 
 #include <ft8lib/constants.h>
+#include <ft8lib/message.h>
 
 #include <complex.h>
 #include <stdbool.h>
@@ -43,6 +44,10 @@ void ftx_worker_set_slot_timing(int64_t slot_id, float start_offset_sec);
 
 /// @brief Clear multi-slot stacking history (e.g. after a system clock step)
 void ftx_worker_clear_history(void);
+
+/* A packed FT8 message, also for TX without a running decoder (Field Ops). */
+int16_t *ftx_worker_ft8_samples(const ftx_message_t *msg, uint16_t signal_freq, uint32_t sample_rate,
+                                uint32_t *n_samples);
 
 /// @brief Generate audio samples for TX
 /// @param[in] text message to send

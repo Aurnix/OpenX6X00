@@ -3,7 +3,7 @@
 # Writes Xiegu's base firmware 1.0.8 (or 1.0.7 again) into the X6200's base from OpenX6X00, without Xiegu's system:
 # base_flash (tools/base_update/base_flash.c) does what Xiegu's MENU > SYSTEM > UPGRADE does, step for step. The base
 # file comes from tools/base_update/fetch.sh, the program from tools/base_update/build.sh; both are copied to the
-# radio. OpenX6X00's own base too (--to 1.2.4-rfg1). More in tools/base_update/README.md. The X6100's base too, with
+# radio. OpenX6X00's own base too (--to 1.2.4-rfg3). More in tools/base_update/README.md. The X6100's base too, with
 # --file (Xiegu's V1.1.8 or V1.1.9, or a test build with --test-ok); base_flash tells the radio from its device tree.
 #
 #     tools/base_update/flash.sh [root@x6200.local] --check     reads only: the file, the base's version, who holds
@@ -24,6 +24,10 @@
 #     tools/base_update/flash.sh root@x6100.local --dry-run --file F   the X6100's only: into the base's bootloader and
 #                                                                  out again, nothing erased or written (the base is
 #                                                                  reset twice; the GUI is stopped meanwhile)
+#
+# On an X6200 two rules come first, and base_flash holds them whatever is asked for (src/base_gate.h): a base older than
+# Xiegu's 1.0.8 takes 1.0.8 and no other file, and no write starts unless the base reads an external supply of 13.0 V or
+# more. --check says the first; a write reads the supply itself. An X6100 has neither rule.
 #
 # As Xiegu asks for its own update: the radio on a 13.8 V supply of 3 A or more, the battery out, for the whole
 # write (about half a minute; the X6100 about a minute). The GUI is stopped for it and started again after; meanwhile /var/run/S95gui.lock is
@@ -83,6 +87,13 @@ XGF=$(basename "$F")
 case "$XGF" in *[!A-Za-z0-9._-]*) echo "$XGF: rename it to letters, digits, '.', '-' and '_' only"; exit 1 ;; esac
 BIN=$TOP/build/base_update/base_flash
 [ -x "$BIN" ] || { echo "no $BIN: run tools/base_update/build.sh first"; exit 1; }
+# The two rules are the writer's: one built without them would write an X6200 all the same, and one built when they were
+# new would refuse an X6100 for its supply
+grep -aq "an X6200's base is written by the rules of base_gate\.h" "$BIN" || {
+    echo "$BIN was built before the rules for a write as they are now (src/base_gate.h): run"
+    echo "tools/base_update/build.sh again. Nothing was sent to the radio."
+    exit 1
+}
 # One connection to the radio for everything here (the log is followed every 2 s): some networks shut port 22 after
 # a burst of new connections
 mkdir -p ~/.ssh/cm
@@ -107,6 +118,8 @@ else
 cat << EOF
 This writes the base firmware $TO ($XGF) into the radio's base on $RADIO.
   - Xiegu's conditions: a 13.8 V supply of 3 A or more, the battery out, for the whole write.
+  - On an X6200: it does not start under 13.0 V at the DC input, and a base older than Xiegu's 1.0.8 takes 1.0.8
+    first, and no other file.
   - The base's application is erased and written again. A write that fails after the erase leaves the base without
     one until this is run again with --recover (its bootloader is never erased; not yet tried after a failure).
   - Do not switch the radio off until this says it is done.

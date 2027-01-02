@@ -16,6 +16,7 @@
 #include "gui_styles.h"
 #include "theme.h"
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -28,17 +29,25 @@ static dialog_t dialog = { .construct_cb = open_cb, .key_cb = entry_key_cb };
 
 dialog_t *dialog_freq = &dialog;
 
-/* MHz as typed, "7.074" or ".5"; nothing typed changes nothing */
+/* MHz as typed, "7.074" or ".5"; nothing typed changes nothing. QO-100's (#394) too, up or down, "10489.745": the radio
+ * goes to the converter's IF for it. With QO-100 still off that turns it on, and says where its IFs are set */
 static void tune_to_entry(void) {
     const char  *mhz = lv_textarea_get_text(entry);
-    int32_t     hz;
+    int64_t     hz, dial;
+    bool        sat_on;
 
     if (!*mhz) return;
-    hz = atof(mhz) * 1000000L;
-    if (radio_check_freq(hz))
+    hz = llround(atof(mhz) * 1e6);
+    sat_on = radio_sat_start(hz);
+    if ((dial = radio_sat_dial(hz))) hz = dial;
+    if (hz <= INT32_MAX && radio_check_freq(hz))
         main_screen_set_freq(hz);
     else
         msg_update_text_fmt("Incorrect freq");
+    if (sat_on) {
+        msg_update_text_fmt("QO-100 on, dial %d.%03d MHz", (int)(hz / 1000000), (int)(hz / 1000 % 1000));
+        msg_schedule_text_fmt("Settings > General > QO-100");
+    }
 }
 
 /* F-INP again or ENTER tunes, ESC leaves it, VOL keeps the volume */
@@ -74,7 +83,7 @@ static void open_cb(lv_obj_t *parent) {
 
     lv_textarea_set_one_line(entry, true);
     lv_textarea_set_accepted_chars(entry, "0123456789.");
-    lv_textarea_set_max_length(entry, 9);
+    lv_textarea_set_max_length(entry, 11);     /* "10489.74550" */
     lv_textarea_set_placeholder_text(entry, "Freq in MHz");
     lv_obj_clear_flag(entry, LV_OBJ_FLAG_SCROLLABLE);
     lv_obj_set_style_text_font(entry, &sony_44, 0);

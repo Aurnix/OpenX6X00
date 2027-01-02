@@ -8,11 +8,11 @@
 #include "audio_owner.h"
 
 bool audio_owner_is_link(audio_user_t u) {
-    return u == AUDIO_USER_ZELLO || u == AUDIO_USER_SVX;
+    return u == AUDIO_USER_ZELLO || u == AUDIO_USER_SVX || u == AUDIO_USER_MIC_SHY;
 }
 
 bool audio_owner_is_listener(audio_user_t u) {
-    return u == AUDIO_USER_STATION || u == AUDIO_USER_DMR;
+    return u == AUDIO_USER_STATION || u == AUDIO_USER_DMR || u == AUDIO_USER_SDR;
 }
 
 /* A voice link with a claim or Rec, other than u */

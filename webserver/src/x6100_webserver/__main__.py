@@ -23,6 +23,7 @@ from . import apps
 from . import settings
 from . import smartcw
 from . import wavelog_live
+from . import wireguard
 
 
 class ThreadingWSGIServer(ThreadingMixIn, WSGIServer):
@@ -407,6 +408,7 @@ def options():
     p.add_argument("--filebrowser-path", default="/mnt", help="root of the Files page")
     p.add_argument("--cluster-conf", help="path to DX cluster config", default=settings.CLUSTER_CONF)
     p.add_argument("--tci-conf", help="path to the TCI server config", default=settings.TCI_CONF)
+    p.add_argument("--wfview-conf", help="path to the wfview server config", default=settings.WFVIEW_CONF)
     p.add_argument("--channels-file", help="path to channels.json", default=settings.CHANNELS_FILE)
     p.add_argument("--https-port", type=int, help="port for HTTPS (0 = off)", default=443)
     p.add_argument("--cert-dir", help="directory of the self-signed cert.pem and key.pem", default="/mnt/https")
@@ -449,6 +451,7 @@ def serve():
     settings.FILEBROWSER_PATH, settings.DB_PATH = opts.filebrowser_path, opts.db
     settings.CLUSTER_CONF = opts.cluster_conf
     settings.TCI_CONF = opts.tci_conf
+    settings.WFVIEW_CONF = opts.wfview_conf
     settings.CHANNELS_FILE = opts.channels_file
     if opts.https_port and not (opts.debug and "BOTTLE_CHILD" not in os.environ):   # not in the reloader's parent
         start_https(apps.app, opts.host, opts.https_port, opts.cert_dir)
@@ -467,6 +470,8 @@ def serve():
     settings.HTTP_PORT = opts.port
     if not (opts.debug and "BOTTLE_CHILD" not in os.environ):   # not in the reloader's parent
         wavelog_live.start()   # Wavelog's live link, while it is on (#245)
+        if os.path.isfile(settings.WG_ENABLED):
+            threading.Thread(target=wireguard.boot, daemon=True).start()
     apps.app.run(server=ThreadedServer, host=opts.host, port=opts.port, debug=opts.debug, reloader=opts.debug)
 
 

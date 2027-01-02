@@ -1,5 +1,159 @@
 # To do
 
+## SVXConnect: V2 reflectors and profiles, on a radio (#773)
+
+Host tests only (tools/svx, tools/secrets, the PC build), the login against a stand-in made after a recording of SvxLink
+24.02's reflector. No real reflector was used and nothing has run on a radio. Before the release:
+
+- **An update from v0.3.19**, its reflector with a certificate: Connect logs in as before, nothing set again.
+- **A V2 reflector**, FM Poland's or SQLink's or an SvxLink 24.02 of our own: Protocol V2 and its auth key on the web
+  page, Connect. A talker is heard, an over with the PTT key is heard by another node, a second receiver hears nothing
+  on the radio's frequency. With a wrong key: "Access denied", and with the right one saved the next Connect logs in.
+- **Profile**, a V3 and a V2 one: over and back, connected and not. The one left is gone from its reflector's list of
+  nodes. After a restart the radio has the last one chosen.
+- **SVX>RF on with the V3 profile, a dummy load**, then over to the V2 one while somebody talks there: the radio does not
+  key, the button says Not on V2. Back on the V3 one it keys again.
+- **Disconnect with three talkgroups listed, one of them not heard yet**: the window stays. v0.3.19's GUI ends there.
+
+## The v0.3.18 security fixes, on a radio: SvxLink's CA, wfview, JS8Spotter
+
+Host tests only (tools/svxnode, tools/wfview, tools/js8_tcp, the PC build), and the node against SvxLink 26.05.2 and
+24.02 in a closed lab network. Nothing has run on a radio. Before the release:
+
+- **SvxLink repeater**, on Receive, with a reflector of SvxLink 25.05 or newer: Status asks for the CA, Show gives the
+  SHA-256 that `sha256sum` gives on the reflector, Cancel leaves it off the reflector, "Yes, it is the same" logs it in,
+  a restart of the radio asks nothing. Once with a password and once with a certificate.
+- **wfview** itself logs in, tunes and plays the receiver. A wrong password six times, then the right one: no answer for
+  a minute.
+- **JS8Spotter** itself connects, and stays connected with another program connected from the same PC.
+
+## Mic Shy on both radios (#723)
+
+Host tests only. Before release, check the X6100 and X6200 on a dummy load
+with a second receiver. Check for any keying or RF while opening Mic Shy,
+holding and releasing the radio PTT, retrying, playing back and closing
+with the key held. Check that the hand mic is audible and that VOX and
+power return to their settings on exit. The hand mic's own PTT keys the
+base directly. Its behaviour needs a separate dummy-load test and the
+window must keep warning against using it.
+
+## X6100: NFM without the rattle in its middle, and its squelch, on a radio (#734, #727)
+
+On Xiegu's base 1.1.9 the LO is kept 12.5 kHz under the dial in NFM, by the base's IF shift (src/cfg/fm_shift.h,
+`SettingsManager::fm_look`): the receiver's own 0 Hz was in the middle of the FM channel. On every base of Xiegu's for
+the X6100 the GUI mutes FM at SQL's level, from its S-meter (src/fm_squelch.h, `radio_fm_squelch`). Host tests:
+tools/cursor_tune (the shift, on the real settings), tools/radio_wr12 (`make fm`, what radio.c sends), tools/hw_x6100
+(the base's registers), tools/scope_span (no reading of a TX for the squelch); the PC build with
+`HOST_STUB_IF_SHIFT=1`. Nothing has run on a radio. That the base leaves FM open is from #727 and from Xiegu's app,
+which has no register for an FM squelch either, not from the base itself. The bench X6100 has V1.1.8, which has no IF
+shift: V1.1.9 goes on it first. Before a release that has it:
+
+- **Transmitting first, V1.1.9, a dummy load, the lowest power, a second receiver**: NFM on 29.600 with the hand mic,
+  the PTT key and CAT, on VFO A and on B: on the frequency shown, not 12.5 kHz beside it, and nothing else there. Then
+  split, and a TX shift of -100 kHz: on the TX frequency shown.
+- **Receiving, V1.1.9, no antenna**: 27.415, 27.060 and 29.600 in NFM: noise alone, the S-meter at rest. The IF shift
+  turned to 0 there (MFK 2:4): the rattle is back. Xiegu's own system with its Center mode ON: the same rattle, OFF:
+  none. With an antenna: a station on the frequency shown, the line on it on the waterfall.
+- **The squelch, V1.1.8 and V1.1.9**: without an antenna SQL turned up until it is quiet, and the SQL at which that is.
+  A station opens it at once, its flutter does not chop it. No burst of noise after an over. VOL turned, the spoken
+  menus and a voice message played back with it closed; SQL 0 and a change to USB: heard at once.
+- **Where V1.1.9 transmits in split with an IF shift**: USB, a shift of 1 kHz set by hand, VFO B 5 kHz up: on the TX
+  frequency shown, or 1 kHz off. On it, NFM can have its shift in split and with a repeater's TX shift too
+  (`fm_lo_apart`).
+- **Around it**: USB, NFM and back, a BAND key, the VFO key, a zoom in, an SWR scan started in NFM, a restart: the
+  frequency shown is the one heard, no loud click, and an IF shift set in USB is back there.
+- **The patched base from r8 on, and an X6200**: NFM as before, the line in the middle, the squelch the base's.
+
+## QO-100: the satellite's frequencies on the screen, the converters' IF at the base, on a radio (#394)
+
+With Settings > General > QO-100 on and the dial on the RX converter's IF, the screen and the log have the satellite's
+frequencies (src/qo100.h, `radio_sat`). With two IFs the radio transmits elsewhere than on its dial: the X6100's base
+through its split, the X6200's by the GUI moving the VFO for what it keys, the WR12 in its bypass meanwhile. Host test:
+tools/radio_wr12 (`make qo100`); the PC build. Nothing has run on a radio. Before a release that has it, all of it into
+a dummy load, a second receiver on the frequency named, no converter connected until the last point:
+
+- **Off, the default**: 6 m, a TX shift, split and the log as before.
+- **Still off, a satellite frequency typed with F-INP, X6100, receive only**: 2400.2, and off again, 10489.7. Each time
+  10489.700 and TX A 2400.200 on the screen, the dial on 50.700 over CAT, the two messages.
+- **One IF, 50.500 both ways, both radios**: dial 50.700 (10489.700 on the screen). PTT, the hand mic, CW and FT8 go out
+  on 50.700 at the PWR set. At 51.001 all of them are refused, the hand mic at 0 W.
+- **X6100, RX 50.500 and TX 28.500**: the same four on 28.700, split with VFO B 5 kHz up on 28.705, A/B in the middle of
+  it. Nothing on 50.700 at any moment, the first instant of the hand mic's PTT after a turn of the knob included.
+- **X6200, RX 50.500 and TX 28.500, then RX 739.500 with a WR12 and TX 51.000**: the PTT key on its side, CAT, FT8 and a
+  voice message on the TX IF. The hand mic, VOX and the KEY jack at 0 W, nothing on the RX IF. With the WR12: how long
+  from the key to the carrier, and the WR12 in its bypass before it and back out after, ten times in a row.
+- **With converters and a dish**: the lower beacon on 10489.500, a QSO in SSB and one in FT8, the two log lines.
+
+## X6100: the waterfall's Cursor, on a radio (#243)
+
+With Settings > Display > WATERFALL > Cursor on, the main dial's steps go into the base's IF shift and the LO stays,
+until the line would be more than 40 % of the span from it (src/cfg/cursor_tune.h, `SettingsManager::cursor_move`).
+Host tests: tools/cursor_tune (the dial on the real settings) and tools/radio_wr12 (`cursor_x6100`, what radio.c sends
+the base); the PC build with `HOST_STUB_IF_SHIFT=1`. Nothing has run on a radio. The bench X6100 has V1.1.8, which has no
+IF shift: V1.1.9 or the patched base goes on it first. Before a release that has it, transmitting included:
+
+- **Cursor off, the default**: the dial, the waterfall in Centered and in Fixed, and an IF shift set with the MFK, all as
+  before. On V1.1.8 and on an X6200 the row is not there.
+- **Cursor on, an antenna, V1.1.9 and the patched base**: a carrier on a known frequency (a time station) in CW and USB,
+  tuned over the whole span in steps of 10, 100 and 500 Hz. Zero beat at the same reading as with Cursor off; no click
+  and no gap at a step, at every 100 Hz with steps of 10 Hz, and where the LO moves; the birdies stand still until then.
+  The patched base cuts the shift it receives with to 100 Hz, V1.1.9's own is not known.
+- **Transmitting into a dummy load, the line near each end of the span**: a second receiver hears USB, CW and FT8 on the
+  frequency shown, and split on the other VFO's. The power as with Cursor off, and after the over the same signal at
+  the same place.
+- **Around it**: A/B, a BAND key, the dial over 7.040 and 14.070 with the mode from the band plan, a zoom in and Cursor
+  off with the line far out, a restart. The frequency shown is the one heard, each time.
+
+## The two rules before a base firmware is written, on a radio (#775)
+
+An X6200 whose base is older than Xiegu's 1.0.8 is offered 1.0.8 and takes no other file, and no write to an X6200
+starts under 13.0 V at the DC input (src/base_gate.h). The writer reads the supply from the packets the base's
+application sends. An X6100 has neither rule. Host tests: tools/base_update/test (`run.sh`), tools/x6200_ext_page; the
+X6200's screens on the PC. Nothing has run on a radio and no base was written. Only the last two points write one:
+
+- **Refused, an X6200 on 1.0.8 or later**, with the file of the release it runs already: the supply at 12.5 V with the
+  battery in, then the battery alone. Flash in the window says "Not written" and what the top line shows.
+  `flash.sh --flash` says "refused: the external supply reads 12.5 V", then 0.0 V, and the GUI is back on the same base.
+  This is the first time the writer reads real packets.
+- **An X6100 on gdyuldin's r13**, over SSH: `flash.sh --flash --file` with Xiegu's V1.1.8 writes it, and the log has
+  nothing about the supply.
+- **An X6200 still on 1.0.7 or older, 13.8 V**: the notice at the start and the window have 1.0.8 and nothing else, and
+  `flash.sh --check --to 1.2.4-rfg10` refuses. Then 1.0.8 written, the radio switched on again: the notice offers
+  OpenX6X00's own base.
+
+## X6200: the digital modes' level comes down on base 1.2.4-rfg8, on a radio
+
+1.2.4-rfg8 takes the host's audio 8 dB louder. One FT8 transmission on it at 1.0 W, from the default level (0 dB), read
+1.0 W and ALC 1.8 from its start to its end: a little into the base's limiter, and nothing took the level down. Now, on
+1.2.4-rfg8 and later rfg only, an ALC of 1 or more in two windows in a row with the power at the setting takes it down a
+step (src/tx_level.c, `tx_level_alc`). Host test: tools/txlevel (`rfg8_bench`, `rfg8_bounds`), its model of that
+base's limiter from its source and fitted to that transmission. The change has not run on a radio.
+
+- **On the X6200 with 1.2.4-rfg8, a dummy load, 1.0 W**: FT8 on 14.074 twice. The first at 1.0 W and ALC 1.8, then the
+  ALC falls, under 1 from about 7 s on, and the log has one "tx_player: level ... -> A dB" line, A about -0.6. The
+  second begins there: ALC under 1 all along, 0.9 or 1.0 W, no line. The same at 5 and 7 W, and with FT4, JS8 and PSK31.
+- **On 80 and 10 m, and with a poor antenna** (SWR over 2, where the base holds the power lower): the level goes up to
+  the setting where the band needs it, and is not taken down by an ALC with the power under the setting.
+- **On 1.2.4-rfg7 or older, and on Xiegu's base**: as before, whatever the ALC reads.
+
+## X6200: FT8 and FT4 at the set power from the start of a transmission, on a radio (#591)
+
+On gdyuldin's base (1.2.4-rfg4) at 2 W into a dummy load, FT8 went from 0.2 W up 1 dB a second to 1.4 W, and the FT4
+after it from 0.3 W again. That base scales the audio and never makes it louder, and the level that gives the setting
+on Xiegu's is about 7 dB short on it; one transmission could go up 5.65 dB, so the level was never found nor kept. Now
+a constant level goes up in measured steps (src/tx_level.c, `tx_level_measured`) with room for all of it, and what they
+brought is kept. Host test: tools/txlevel (`ours_bench`, `ours_bounds`), its model fitted to that bench's readings; the
+PC build with a stub radio that answers as that base. Nothing has run on a radio.
+
+- **On the X6200 with gdyuldin's base, a dummy load, 2.0 W**, as on that bench: FT8 on 14.074 twice, then FT4 on 14.080
+  twice. The first FT8 at 0.2 W for about 3 s, 1.5 W, then at the setting from about 5.5 s on; every one after it there
+  from its start. In the log one "tx_player: level 0.00 -> A dB" line, A about 7; the figure is one radio's, note
+  yours. The same at 0.5 and 5 W, and on 80 and 10 m: the level goes up at most once more on a band that needs more.
+- **On an X6200 with Xiegu's base**: no line at all, the power as before. After a change from the one base to the other,
+  the first FT8 starts from the level 0 dB.
+- **PSK31, and a Winlink session** on both bases: the level as before this change. A weak supply (the battery nearly
+  empty at 7 W): one step up and back in a transmission at most, the level the same after ten.
+
 ## Winlink: the mode from before a connection, back after it, on a radio (#466)
 
 Winlink set USB-D for a connection and left it there, on the gateway's band and on the one Pat tuned back to. Now the
@@ -16,6 +170,48 @@ nobody answered: LSB and CW back, also with the Scanner opened and at a power-of
   voice PTT gives power.
 - **A session that carries mail**, ARDOP and VARA HF: USB-D from the QSY to the modem's last ID frame, no change of mode
   in it.
+
+## Bluetooth: a speaker-microphone's and a headset's own button as the PTT, on both radios (#526, #506)
+
+With Settings > Bluetooth > USB dongle on, a headset or a speaker-microphone on a USB dongle goes hands-free, now on
+the X6200 too, and its call button or PTT button keys its mic beside the side PTT key. The PTT button keys on rewind
+pressed and unkeys on rewind let go: the two packets the owner's raw HCI monitor showed on an X6200, the same for two
+presses, with no fast forward. PTT on fast-forward / rewind (off by default) makes any other headset's fast forward
+key and its rewind unkey, and Last press shows every key pressed, whether it keyed or not. Host tests only:
+tools/bt_headset (from what BlueZ, PulseAudio and the kernel say to the transmitter, the two captured packets among
+them, and PulseAudio's patched backend with a headset at the end of a socket pair), tools/bt_button and
+tools/bt_dongle.
+
+The owner's first try, on an X6200 with only the GUI bind-mounted, keyed nothing with the speaker-microphone's PTT
+button. That card's own `bt-dongle` never hands Bluetooth to a dongle on an X6200 (its `xiegu,x6200` line sets
+`BTCAT_DONGLE=no`), so the radio's own Bluetooth stayed in use: the GUI reads the keys on a dongle only, and
+`btaudio-ctl` gave no hands-free mic. Nothing else has run on a radio.
+
+- **Not the GUI alone**: the update bundle, which brings this version's `bt-dongle`, `btaudio-ctl`, `btcat-setup` and
+  `btaudio.pa`; the card image of level 5 for the call button and the mute too. Then USB dongle's note says "in use,
+  the radio's own off", and Mic "hands-free". Hold the PTT button: on the air, "let go to stop", Last press
+  "rewind". Let go: off. `/tmp/bt_pair.log` has `button: PTT keys read on hciN`,
+  `button: <address> is a speaker-microphone`, `button: <device>: opening its music link for its PTT keys`, then
+  `button: PTT down (rewind pressed) <address>` and `button: PTT let go (rewind released) <address>` for each
+  press. Nothing in Last press: the keys do not reach the radio (`no music link for its PTT keys`, or
+  `no PTT keys, the Bluetooth monitor: ...`). "rewind" there and still no TX and no message on the screen: the log
+  has `button: rewind <address>` instead, the device not known as a speaker-microphone (its name).
+
+- **First, on an X6200, nothing keyed**: `bt-dongle list` with WiFi on, without and with a dongle in the HOST port:
+  the chip has to say own, the dongle dongle. The rule rests on the kernel's and the board's sources: nobody has read
+  an X6200's own link yet. Then USB dongle on: "in use, the radio's own off", and WiFi stays connected.
+- **Then hands-free audio in the X6200's HOST port, still nothing keyed**: that port is the MUSB host, the one on
+  which the X6100's own chip gives no audio and drops its WiFi. If a dongle there does the same, the X6200 has to go
+  back to music only.
+- **On both radios, the card image of level 5, a dummy load**: RX audio in the speaker-microphone and the radio's
+  speaker quiet; 16 or 8 kHz (`pactl list short sources`); its PTT button on the air while held; a headset's call
+  button on and off; the side PTT key as before; its own mic on the air each time. Muted at the headset: not keyed,
+  and the screen says so. `/tmp/bt_pair.log` has each button as it came.
+- **Lost while on the air, each way**: switched off, out of reach (and how long that takes), the dongle pulled out,
+  disconnected in Settings: off the air, and not on again by itself.
+- **To find out with the speaker-microphone**: whether it keeps the music link that the radio opens for its PTT button
+  (one it opens itself it closes after some 4 s), whether being switched on or off sends its PTT keys, and whether it
+  says that its mic is muted (`AT+VGM=0`).
 
 ## Winlink: Mercury Legacy (1.9.25) and Current (1.9.27), the version choice on a radio (#432)
 
@@ -183,14 +379,18 @@ flush and the dark screen's), so some 4 to 8 % of an A7 core by the usual factor
   from 2, on FT8 auto too. If the X6100 finds it heavy: a slower rain or fewer columns (the work follows the cells
   the columns move over a second, hardly the pictures a second).
 
-## X6200: card boot with the PLL timeout change (#47, #450)
+## X6200: radios that stay dark with the card in (#47)
 
-Three affected X6200s reportedly started with Dreikor17's `0001`. One start with `0001` and the `0002` timeout
-stop was verified on the owner's normally booting X6200 using a v0.3.14 bench card. There is no matched series
-or affected-unit result for the pair. Keep #47 open. After the official v0.3.15 X6200 SD image is published,
-invite affected owners to compare their old card with a spare under the same power conditions. Record hardware
-and base versions, each card's cold starts and any existing console output. A dark start is still possible.
-Return to the known-good card if needed. References #47.
+X6200 card images after v0.3.16 have the SPL of U-Boot 2017.11 (buildroot/x6200/spl), the one Xiegu's boot loader has.
+One affected radio started with it, on v0.3.16's card. Before it, three reportedly started with the clock change of #450
+(buildroot/x6200/uboot), and others stayed dark with v0.3.15 and v0.3.16, which have it.
+
+- **Before the release**: a few cold starts from the new image on an X6200 that starts normally. None is recorded with
+  this SPL and our U-Boot, and the memory runs at 384 MHz with it, not at 432 MHz.
+- **After it**: invite the affected owners to try the image on a spare card. Record hardware and base versions, cold
+  starts and any console output. A dark start is still possible, and #47 stays open until the image is the release.
+- The two patches of #450 and tools/spl_pll1 are for the SPL of 2023.01, which is not on the card any more: they can go
+  once the 2017.11 one has held up.
 
 ## X6200: the short pulse at the start of each transmission, register 32 (#53)
 
@@ -525,6 +725,14 @@ QSOs.
 - **Only on a press** at first: the end of a QSO is hard to tell in a keyboard mode, so no offer at 73 or SK as JS8
   makes (the #55 reply of 29 October). The reporter cared most about the text and the reports, which the text log
   now keeps.
+
+## CW Trainer with a paddle (#749)
+
+On the X6200 and X6100, check Learn, Calls and Practice with a USB paddle, including a quick E after the prompt
+and a call keyed back at a fixed speed. Each character should appear once even at the lowest KEY Volume.
+Host tests only so far. Check which input NY7X uses. The KEY jack still needs the sidetone decoder. Direct
+scoring there needs the base to report the keyer's marks and gaps. X6200 base 1.2.4-rfg9 reports TX through
+the QSK delay, so that flag cannot time them.
 
 ## CW Trainer: the receiver turned down while it is open (#110)
 

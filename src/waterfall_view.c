@@ -22,6 +22,8 @@
 #include "band_names.h"
 #include "birdie.h"
 #include "cfg/cfg_api.h"
+#include "cfg/cursor_tune.h"
+#include "cfg/scope_zoom.h"
 #include "dsp.h"
 #include "filter_shade.h"
 #include "smeter.h"
@@ -153,7 +155,7 @@ static bool             wfp_full = true;
 static int              new_rows = 0;       /* rows from the DSP thread not drawn yet */
 static uint16_t         shown_top = 0;      /* SPSC read cursor into rows[] for vblank-locked 2D pacer */
 static uint64_t         wf_last_shown_vseq; /* hardware vblank sequence of last presented 2D row */
-static uint16_t         wfp_top;            /* no planes: the newest row in the image (image_redraw()) */
+static uint16_t         wfp_top;            /* the newest row in the 2D picture */
 
 static inline bool wf_vblank_paced(void);
 
@@ -216,16 +218,8 @@ static void on_palette_change(Subject *subj, void *user_data) {
     scheduler_put_coalesced(refresh_waterfall);
 }
 
-/* The row age rows before the newest (0: the newest), age under height: never the one the DSP thread
- * is writing */
-static wf_row_t *row_at(int32_t age) {
-    int32_t ring = height + 1;
-
-    return &rows[(__atomic_load_n(&newest, __ATOMIC_ACQUIRE) - age + ring) % ring];
-}
-
-/* As row_at(), from the newest row of one moment: a picture drawn from many rows stays one picture
- * when the DSP thread writes a row meanwhile */
+/* The row age rows before top. Take top once for the whole picture, even when the DSP thread
+ * writes a row while it is being drawn. */
 static wf_row_t *row_from(uint16_t top, int32_t age) {
     int32_t ring = height + 1;
 
@@ -553,25 +547,32 @@ void waterfall_data(float *db, uint16_t size, bool tx, uint32_t base_freq, uint3
     static float    acc[WATERFALL_NFFT];
     static int      acc_n, acc_frames;     /* the frames in the line, and since the line before */
     static bool     acc_fresh;
-    static uint32_t acc_freq;
+    static uint32_t acc_freq, acc_width;
+    static bool     acc_full_tx;
     int             frames = speed_frames[LV_CLAMP(1, param_i_get(cfg_waterfall_speed), 6) - 1];
-    /* Where the frame was taken: with no frequency from the base (the OEM X6100 base) the GUI's,
-     * else a line averaged frames of several tuning steps. In TX where the frame is drawn centred
-     * then: the key tone over the zoom from the dial with Xiegu's X6100 base from 1.1.9 on
-     * (cfg/lo_offset.h), not where it receives in CW, so a line holds frames of TX or of receive,
-     * not of both (#191). From the dial in TX, not
-     * from where the base is tuned the IF shift away (radio_center_freq): the frames it receives are
-     * centred there, its TX ones on the dial it transmits on, where the spectrum has its TX trace.
-     * The TX rows were the IF shift off the line, the spectrum's carrier on it (#191) */
-    int32_t         lo = tx ? if_shift + tx_lo_offset : mode_lo_offset;     /* Hz from radio_center_freq */
-    uint32_t        at = base_freq ? base_freq : radio_center_freq + lo;
+
+    /* Without a frequency from the base, TX is relative to the dial, RX to the shifted centre. */
+    int32_t lo = tx ? if_shift + tx_lo_offset : mode_lo_offset;
+
+    /* Xiegu's X6100 base from 1.1.9 sends the full 100 kHz in TX even when the DSP reports
+     * the zoomed receive span. Keep the actual span for row_pixels() at any zoom (#619).
+     * At that span the oscillator offset is the full key tone (or RTTY mark), too (#191). */
+    bool full_tx = tx && !base_freq && width_hz < SPAN_HZ && (radio_caps() & HW_CAP_TX_SPECTRUM_ON_DIAL);
+    if (full_tx) {
+        width_hz = SPAN_HZ;
+        lo = if_shift + mode_lo_offset;
+    }
+
+    uint32_t at = base_freq ? base_freq : radio_center_freq + lo;
 
     if (frames > 1 && size <= WATERFALL_NFFT) {
-        if (acc_n == 0 || at != acc_freq) {
-            /* first frame, or the radio moved: the line again from this frame (one frequency in it) */
+        if (acc_n == 0 || at != acc_freq || width_hz != acc_width || full_tx != acc_full_tx) {
+            /* RX and full-span TX can share a centre even when their bins cover different frequencies. */
             memcpy(acc, db, size * sizeof(float));
             acc_n = 1;
             acc_freq = at;
+            acc_width = width_hz;
+            acc_full_tx = full_tx;
             acc_fresh = fresh;
         } else {
             liquid_vectorf_add(acc, db, size, acc);
@@ -599,7 +600,7 @@ void waterfall_data(float *db, uint16_t size, bool tx, uint32_t base_freq, uint3
     if (base_freq == 0) {
         base_freq = radio_center_freq + lo;     /* no frequency with the data: the one set */
     } else if (tx) {
-        base_freq += tx_lo_offset;
+        base_freq += tx_lo_offset - cparam_i_get(cfg_carrier_offset);   /* CW's alone: it is tuned to the carrier */
     }
 
     wf_row_t *row = &rows[next];
@@ -652,16 +653,20 @@ static void row_pixels(const wf_row_t *row, uint32_t center, uint32_t span, size
     }
     uint32_t first = row->kept ? 0 : DATA_AT;
     uint32_t end = row->kept ? ROW_BINS : DATA_AT + WATERFALL_NFFT;
-    uint32_t reach = row->kept ? row->width : row->width / 2;
-    int32_t  grid_lo = row->center_freq - row->width;  /* values[0] */
-    uint32_t row_lo = row->center_freq - reach;
-    uint32_t row_hi = row->center_freq + reach;
-    uint32_t lo = center - span / 2;
-    uint32_t hi = lo + span;
-    uint32_t half = span / 2;
-    bool     apart = row_lo > hi || row_hi < lo;
+    /* Offsets from the row centre stay signed even at 100 kHz on a 384 kHz view. */
+    int32_t offset = (int32_t)center - (int32_t)row->center_freq;
+    int32_t half = span / 2;
+    /* In Fixed mode d can reach twice the span. Cancel a factor of 8 on wide
+     * rows so d * 8192 cannot overflow and the per-pixel divide stays 32-bit. */
+    uint32_t scale = WATERFALL_NFFT << 3, divisor = row->width;
+    if (divisor > SPAN_HZ) {
+        scale >>= 3;
+        divisor >>= 3;
+    }
 
-    if (apart) {
+    /* Fast reject when the row lies completely outside [center - half, center + half] */
+    if ((int64_t)offset + half + (int64_t)row->width <= 0 ||
+        (int64_t)offset - half >= (int64_t)row->width) {
         for (size_t i = i0; i < i1; i++) {
             out[i] = noise_at(row, i);
         }
@@ -672,8 +677,8 @@ static void row_pixels(const wf_row_t *row, uint32_t center, uint32_t span, size
      * two 32-bit runtime divisions per pixel across all 800 pixels of every waterfall row. */
     const int64_t scale_q16 = (int64_t)WATERFALL_NFFT << 19; /* (WATERFALL_NFFT << 3) << 16 */
     const int64_t step_q16  = ((int64_t)span * scale_q16) / ((int64_t)WIDTH * row->width);
-    const int64_t base_hz   = (int64_t)center - (int64_t)half - (int64_t)grid_lo;
-    int64_t       pos_q16   = (base_hz * scale_q16 + ((int64_t)half * scale_q16) / WIDTH) / row->width
+    const int64_t d_base    = (int64_t)offset - (int64_t)half + (int64_t)row->width;
+    int64_t       pos_q16   = (d_base * scale_q16 + ((int64_t)half * scale_q16) / WIDTH) / row->width
                               + (int64_t)i0 * step_q16;
 
     for (size_t i = i0; i < i1; i++, pos_q16 += step_q16) {
@@ -683,7 +688,6 @@ static void row_pixels(const wf_row_t *row, uint32_t center, uint32_t span, size
         }
         uint32_t pos = (uint32_t)(pos_q16 >> 16);
         uint32_t k   = pos >> 3;
-
         if (k < first || k + 2 >= end) {
             out[i] = noise_at(row, i);
         } else {
@@ -694,14 +698,43 @@ static void row_pixels(const wf_row_t *row, uint32_t center, uint32_t span, size
     }
 }
 
-/* The zoom the picture is drawn at: the spectrum's, or 1 with the zoom switch of Settings "Line, zoom" off */
+/* A fractional slide samples every column of every saved row. Step through the row in
+ * fixed point (16 fractional bits) so there is no division per pixel. Keep the same
+ * pixel centres as row_pixels(), with enough precision for small moves at wide spans. */
+static void slide_row(const wf_row_t *row, uint32_t center, uint32_t span, size_t i0, size_t i1, uint8_t *out) {
+    uint32_t width = row->width;
+    if (!params.waterfall_smooth_scroll.x || !width) {
+        row_pixels(row, center, span, i0, i1, out);
+        return;
+    }
+    const int64_t scale = WATERFALL_NFFT * 65536;
+    int64_t left = (int64_t)center - row->center_freq - span / 2 + width;
+    int64_t step = (scale * span + width * WIDTH / 2) / (width * WIDTH);
+    int64_t pos = left * scale / width + step / 2 + (int64_t)i0 * step;
+    int32_t first = row->kept ? 0 : DATA_AT;
+    int32_t end = row->kept ? ROW_BINS : DATA_AT + WATERFALL_NFFT;
+
+    for (size_t i = i0; i < i1; i++, pos += step) {
+        int32_t k = pos >> 16;
+        if (k < first || k >= end - 2) {
+            out[i] = noise_at(row, i);
+        } else {
+            int a = row->values[k], b = row->values[k + 1];
+            int frac = (pos >> 8) & 255;
+
+            out[i] = a + (((b - a) * frac) >> 8);
+        }
+    }
+}
+
+/* The zoom the waterfall and its frequency scale share. */
 static uint8_t shown_zoom(void) {
-    return params.waterfall_zoom.x ? zoom : 1;
+    return waterfall_zoom(zoom, params.waterfall_zoom.x);
 }
 
 /* The span the picture shows now */
 static uint32_t shown_span(void) {
-    return SPAN_HZ / shown_zoom();
+    return zoom_span_hz(shown_zoom());
 }
 
 /* ---- Direct mode ---- */
@@ -932,7 +965,7 @@ static void direct_column_row(int32_t dst_age, const wf_row_t *row, uint32_t spa
         return;
     }
 
-    row_pixels(row, wfp_center, span, i0, i1, px);
+    slide_row(row, wfp_center, span, i0, i1, px);
     if (wfp16) {
         if (!theme_shape.mono) {
             for (size_t i = i0; i < i1; i++) {
@@ -948,16 +981,6 @@ static void direct_column_row(int32_t dst_age, const wf_row_t *row, uint32_t spa
             wfp[(WIDTH - 1 - i) * height + col] = wf_pixel(px[i], i + dither_x, row) | 0xff000000;
         }
     }
-}
-
-/* Pixels i0..i1-1 of a landscape row (src_age=0 is newest) into portrait column dst_age
- * of wfp (or native RGB565 wfp16), at the image's centre */
-static void direct_column_at(int32_t dst_age, int32_t src_age, uint32_t span, size_t i0, size_t i1) {
-    direct_column_row(dst_age, row_at(src_age), span, i0, i1);
-}
-
-static void direct_column(int32_t age, uint32_t span, size_t i0, size_t i1) {
-    direct_column_at(age, age, span, i0, i1);
 }
 
 /* Direct mode: the waterfall area of the GUI fully transparent (alpha 0), drawn
@@ -991,6 +1014,35 @@ static bool shown(lv_obj_t *o) {
     return true;
 }
 
+/* Return true to redraw all rows, false to slide the bitmap by px and add new rows.
+ * Count from the same top for both paths: a row may arrive after refresh_waterfall()
+ * counted the new ones, even in the middle of drawing the previous picture.
+ *
+ * Slide by copying pixels where possible. With smooth scroll a fraction of a pixel
+ * matters too: at 100 kHz one pixel is 125 Hz, wider than an X6200 bin at zoom 4
+ * with waterfall zoom off (93.75 Hz). Sample the original rows at the new centre
+ * then, so successive slides never interpolate an already interpolated image. */
+static bool needs_full_redraw(uint32_t span, int *new_row, int32_t *px) {
+    uint16_t top = __atomic_load_n(&newest, __ATOMIC_ACQUIRE);
+    bool full = wfp_full || *new_row >= height || wfp_bw != span;
+
+    if (!full) {
+        *new_row = (top - wfp_top + height + 1) % (height + 1);
+    }
+    wfp_top = top;
+    *px = 0;
+    if (full || wf_center_freq == wfp_center) return full;
+
+    int64_t delta = ((int64_t)wf_center_freq - wfp_center) * WIDTH;
+    *px = delta / span;
+    if (params.waterfall_smooth_scroll.x && delta % span) {
+        /* The 1bit dots still move by whole columns, including across several small moves. */
+        dither_x += (int64_t)wf_center_freq * WIDTH / span - (int64_t)wfp_center * WIDTH / span;
+        return true;
+    }
+    return LV_ABS(*px) >= WIDTH / 2;
+}
+
 static void direct_redraw(int new_row) {
     uint32_t    bandwidth = shown_span();
     lv_area_t   a;
@@ -1007,20 +1059,22 @@ static void direct_redraw(int new_row) {
     if (wfp16) {
         wf_palette16_sync();
     }
-    /* Tuning moves the centre: the image slides by whole pixels and only the
-     * columns coming in are computed (it was all of it at each VFO step, which
-     * kept the GUI thread busy while tuning). Moves under a pixel wait. Rows
-     * that piled up while the thread was busy scroll in the same way: a full
-     * redraw for them made it slower still, and more rows piled up. */
-    bool    full = wfp_full || new_row >= height || wfp_bw != bandwidth;
-    int32_t px   = 0;
-
-    if (!full && wfp_center != wf_center_freq) {
-        px   = ((int64_t) wf_center_freq - wfp_center) * WIDTH / (int64_t) bandwidth;
-        full = LV_ABS(px) >= WIDTH / 2;
+    bool    full;
+    int32_t px = 0;
+    if (wf_vblank_paced()) {
+        /* Vblank-paced 2D mode: direct_redraw(0) is called for horizontal slides only and must NOT
+         * pull unpaced rows via needs_full_redraw()'s new_row overwrite. */
+        full = wfp_full || new_row >= height || wfp_bw != bandwidth;
+        if (!full && wfp_center != wf_center_freq) {
+            px   = ((int64_t) wf_center_freq - wfp_center) * WIDTH / (int64_t) bandwidth;
+            full = LV_ABS(px) >= WIDTH / 2;
+        }
+    } else {
+        full = needs_full_redraw(bandwidth, &new_row, &px);
     }
     if (full) {
         uint16_t top = __atomic_load_n(&newest, __ATOMIC_ACQUIRE);
+        wfp_top = top;
         wfp_center = wf_center_freq;
         wfp_bw = bandwidth;
         for (int32_t col = 0; col < height; col++) {
@@ -1108,6 +1162,7 @@ static void direct_redraw(int new_row) {
 #define D3_STEP     3       /* rows from one trace to the next */
 #define MAX_D3_REFS 8
 #define D3_LABELS   MAX_D3_REFS
+#define D3_LABEL_W  100     /* "10489.745" on one line (#394) */
 #define D3_LABEL_H  18      /* the front labels' row, under the floor */
 #define D3_GRID     0x2c3848
 #define D3_WALL     0x222c3a
@@ -1141,7 +1196,7 @@ static int32_t      d3_peak_center;         /* the view they were held at */
 static uint32_t     d3_peak_span;
 static uint32_t     d3_peak_tick;
 static lv_obj_t    *d3_labels[D3_LABELS];   /* the reference frequencies at the front edge */
-static int32_t      d3_label_hz[D3_LABELS];
+static int64_t      d3_label_hz[D3_LABELS];
 static lv_coord_t   d3_label_y = -1;
 static uint32_t     d3_last_ms;             /* when the last picture was drawn */
 static float        d3_drawn_phase = 1.0f;  /* the phase of the last picture (d3_phase()) */
@@ -2141,7 +2196,7 @@ static void d3_labels_update(bool on, const int32_t *ref_x, const int32_t *ref_h
             d3_labels[i] = lv_label_create(obj);
             lv_obj_set_style_text_font(d3_labels[i], &sony_16, 0);
             lv_obj_set_style_text_color(d3_labels[i], TC(text_dim), 0);
-            lv_obj_set_width(d3_labels[i], 80);
+            lv_obj_set_width(d3_labels[i], D3_LABEL_W);
             lv_obj_set_style_text_align(d3_labels[i], LV_TEXT_ALIGN_CENTER, 0);
             lv_obj_clear_flag(d3_labels[i], LV_OBJ_FLAG_CLICKABLE);
             lv_obj_add_flag(d3_labels[i], LV_OBJ_FLAG_HIDDEN);
@@ -2150,15 +2205,14 @@ static void d3_labels_update(bool on, const int32_t *ref_x, const int32_t *ref_h
         bool show = on && i < n;
 
         if (show) {
-            if (d3_label_hz[i] != ref_hz[i]) {
-                uint16_t mhz, khz, hz;
+            int64_t hz = freq_scale_offset() + ref_hz[i];
 
-                split_freq(ref_hz[i], &mhz, &khz, &hz);
-                lv_label_set_text_fmt(d3_labels[i], "%i.%03i", mhz, khz);
-                d3_label_hz[i] = ref_hz[i];
+            if (d3_label_hz[i] != hz) {
+                lv_label_set_text_fmt(d3_labels[i], "%i.%03i", (int)(hz / 1000000), (int)(hz / 1000 % 1000));
+                d3_label_hz[i] = hz;
             }
-            if (lv_obj_get_x(d3_labels[i]) != ref_x[i] - 40 || y != d3_label_y) {
-                lv_obj_set_pos(d3_labels[i], ref_x[i] - 40, y);
+            if (lv_obj_get_x(d3_labels[i]) != ref_x[i] - D3_LABEL_W / 2 || y != d3_label_y) {
+                lv_obj_set_pos(d3_labels[i], ref_x[i] - D3_LABEL_W / 2, y);
             }
         }
         if (show == lv_obj_has_flag(d3_labels[i], LV_OBJ_FLAG_HIDDEN)) {
@@ -2467,16 +2521,16 @@ static void d3_redraw(void) {
 
 /* ---- No planes: LVGL image, scrolled like the DRM path ---- */
 
-/* Pixels i0..i1-1 of landscape row age before top (0 = newest at the top); 1bit: dithered as direct_column() does */
-static void image_paint_line(uint16_t top, int32_t age, uint32_t center, uint32_t span, size_t i0, size_t i1) {
+/* Pixels i0..i1-1 of landscape row age before wfp_top (0 = newest at the top); 1bit: dithered as direct_column() does */
+static void image_paint_line(int32_t age, uint32_t span, size_t i0, size_t i1) {
     lv_color_t     *px = (lv_color_t *) frame->data + (size_t) age * WIDTH;
     uint8_t         c[WIDTH];
-    const wf_row_t *row = row_from(top, age);
+    const wf_row_t *row = row_from(wfp_top, age);
     int             view = (!theme_shape.mono && cfg_wf_view) ? param_i_get(cfg_wf_view) : WF_VIEW_NORMAL;
 
     if (view == WF_VIEW_DIFF) {
         wf_view_luts_init();
-        row_pixels_diff(row, center, span, i0, i1, c);
+        row_pixels_diff(row, wfp_center, span, i0, i1, c);
         for (size_t i = i0; i < i1; i++) {
             px[i] = lv_color_hex(wf_diff_palette[c[i]]);
         }
@@ -2485,14 +2539,14 @@ static void image_paint_line(uint16_t top, int32_t age, uint32_t center, uint32_
     if (view == WF_VIEW_MOD) {
         uint8_t cls[WIDTH];
         wf_view_luts_init();
-        row_pixels_mod(row, center, span, i0, i1, c, cls);
+        row_pixels_mod(row, wfp_center, span, i0, i1, c, cls);
         for (size_t i = i0; i < i1; i++) {
             px[i] = lv_color_hex(wf_mod_lut32[cls[i]][c[i] >> 3]);
         }
         return;
     }
 
-    row_pixels(row, center, span, i0, i1, c);
+    slide_row(row, wfp_center, span, i0, i1, c);
     for (size_t i = i0; i < i1; i++) {
         px[i] = (lv_color_t) wf_pixel(c[i], i + dither_x, row);
     }
@@ -2500,9 +2554,7 @@ static void image_paint_line(uint16_t top, int32_t age, uint32_t center, uint32_
 
 static void image_redraw(int new_row) {
     uint32_t span = shown_span();
-    bool     full;
-    int32_t  px = 0;
-    uint16_t top;
+    int32_t  px;
 
     if (!frame || !shown(obj)) {
         wfp_full = true;            /* not up to date when shown again */
@@ -2512,28 +2564,11 @@ static void image_redraw(int new_row) {
         wfp_full = true;            /* all of it again from the next refresh seen */
         return;
     }
-    /* Same idea as direct_redraw(): new lines scroll the bitmap; tuning slides it
-     * by whole pixels and only the strip coming in is recomputed. A full rebuild
-     * every refresh was the cost on fbdev and the host build. */
-    full = wfp_full || new_row >= height || wfp_bw != span;
-    /* All of it from the rows of one moment, the lines that came in counted from them: the DSP thread may write a row
-     * after refresh_waterfall() counted the new ones. Taken again at each line, that row went in at the top over the
-     * one counted, which was never shown, and was shown twice after the next refresh; in a slide each line's strip
-     * came from the row beside it. All of it scrolled down with the picture till the next full redraw */
-    top = __atomic_load_n(&newest, __ATOMIC_ACQUIRE);
-    if (!full) {
-        new_row = (top - wfp_top + height + 1) % (height + 1);
-    }
-    wfp_top = top;
-    if (!full && wfp_center != wf_center_freq) {
-        px   = ((int64_t) wf_center_freq - wfp_center) * WIDTH / (int64_t) span;
-        full = LV_ABS(px) >= WIDTH / 2;
-    }
-    if (full) {
+    if (needs_full_redraw(span, &new_row, &px)) {
         wfp_center = wf_center_freq;
         wfp_bw = span;
         for (int32_t y = 0; y < height; y++) {
-            image_paint_line(top, y, wfp_center, span, 0, WIDTH);
+            image_paint_line(y, span, 0, WIDTH);
         }
         wfp_full = false;
     } else if (px || new_row) {
@@ -2546,7 +2581,7 @@ static void image_redraw(int new_row) {
                         (size_t) (height - new_row) * WIDTH * sizeof(lv_color_t));
             }
             for (int32_t y = 0; y < new_row; y++) {
-                image_paint_line(top, y, wfp_center, span, 0, WIDTH);
+                image_paint_line(y, span, 0, WIDTH);
             }
         }
         if (px) {
@@ -2575,17 +2610,14 @@ static void image_redraw(int new_row) {
                 i1 = (size_t) (-px);
             }
             for (int32_t y = 0; y < height; y++) {
-                image_paint_line(top, y, wfp_center, span, i0, i1);
+                image_paint_line(y, span, i0, i1);
             }
         }
     } else if (wfp_center == wf_center_freq && wf_center_freq == radio_center_freq - waterfall_view_shift()) {
         return;
     }
-    /* Also with only a move under a pixel to go, which waits as on the planes, and with a slide still to start: the
-     * image is drawn all the same, as its draw takes the next step of the scroll (do_scroll_timer() from
-     * image_drawn_cb(); direct mode has a timer for it). Not drawn, each of a smooth slide's last steps waited for the
-     * next line, and a tune from rest slid only from the next line on where nothing over the waterfall moved with it
-     * (the deck theme has no scale lines) */
+    /* Draw even if the slide has yet to start: image_drawn_cb() takes the next
+     * step, also on deck themes where no scale lines move over the waterfall. */
     lv_obj_invalidate(img);
 }
 
@@ -2797,8 +2829,24 @@ int32_t waterfall_next_tick_ms(void) {
 #endif
 }
 
+/* Hide the image or the hole onto the DRM plane, including their overlays. Keep the rows for Walkie. */
+void waterfall_set_visible(bool show) {
+    if (!show) {
+        lv_obj_add_flag(obj, LV_OBJ_FLAG_HIDDEN);
+        freq_scale_lines_hide(true);    /* the dashed lines are siblings of the waterfall */
+        d3_wait();                      /* drop any picture still on its way to the plane */
+        closeup_pause();
+        d3_drawn_buf = NULL;
+        wfp_full = true;
+    } else if (lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN)) {
+        lv_obj_clear_flag(obj, LV_OBJ_FLAG_HIDDEN);
+        wf_center_freq = radio_center_freq - waterfall_view_shift();
+        waterfall_redraw();
+    }
+}
+
 static void refresh_waterfall(void *arg) {
-    if (!ready || ++refresh_count < refresh_period) {
+    if (!ready || lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN) || ++refresh_count < refresh_period) {
         return;
     }
     refresh_count = 0;
@@ -2895,6 +2943,9 @@ static void line_passband(int32_t *from, int32_t *to) {
             *to = high;
             break;
     }
+    /* RTTY with its dial on the mark (#495): the line is the mark's, the band is from the carrier; 0 otherwise */
+    *from += cparam_i_get(cfg_carrier_offset);
+    *to += cparam_i_get(cfg_carrier_offset);
 }
 
 /* Fixed mode, Settings > Display > WATERFALL (#10): Jump at, and Jump to */
@@ -2939,6 +2990,10 @@ static void line_room(int32_t half, int32_t shift, int32_t *lo, int32_t *hi) {
 int32_t waterfall_view_shift(void) {
     static int32_t last_vfo;   /* at the call before: still the same, the limits moved (zoom, filter, mode) */
 
+    if (cfg_cursor_on()) {
+        view_fixed = false;
+        return cfg_cursor_lo_off();
+    }
     if (!param_i_get(cfg_wf_mode)) {
         view_fixed = false;
         return 0;
@@ -2946,7 +3001,7 @@ int32_t waterfall_view_shift(void) {
     int32_t shift = param_i_get(cfg_band_if_shift);
     int32_t vfo = cparam_i_get(cfg_fg_freq);
     int32_t rc = vfo - shift;
-    int32_t half = SPAN_HZ / 2 / param_i_get(cfg_mode_zoom);
+    int32_t half = zoom_span_hz(param_i_get(cfg_mode_zoom)) / 2;
     int32_t x = vfo - view_center;      /* the line, Hz from the centre of the view */
     int32_t lo, hi;
     bool    moved = vfo != last_vfo;
@@ -2987,11 +3042,12 @@ static void do_scroll_timer(lv_timer_t *t) {
         static double pos, vel;
         const double  k = 0.2, c = 0.694;
 
-        if (llround(pos) != wf_center_freq || LV_ABS(target - wf_center_freq) > SPAN_HZ) {
+        int32_t jump = LV_MAX(SPAN_HZ, zoom_span_hz(zoom));
+        if (llround(pos) != wf_center_freq || LV_ABS(target - wf_center_freq) > jump) {
             pos = wf_center_freq;   /* moved elsewhere, or a band change: from here */
             vel = 0;
         }
-        if (LV_ABS(target - wf_center_freq) > SPAN_HZ) {
+        if (LV_ABS(target - wf_center_freq) > jump) {
             pos = target;           /* a band change: no slide across it */
         }
         vel += k * (target - pos) - c * vel;
@@ -3053,24 +3109,23 @@ static void filter_out_move(int32_t x1, int32_t x2) {
 }
 
 static void update_middle_line(void) {
-    /* At the picture's scale: with the zoom of "Line, zoom" off the waterfall shows 100 kHz at any spectrum zoom,
-     * and the band came out that many times too wide, the line that far off the middle */
     line_zoom = shown_zoom();
-    lv_coord_t width = theme_shape.mono ? 3 : line_zoom / 2 + 3;     /* 1bit: the paper halo of vfo_core_cb() */
-    lv_coord_t vfo_x = (if_shift + waterfall_view_shift()) * line_zoom * WIDTH / SPAN_HZ;
+    int32_t span = zoom_span_hz(line_zoom);
+    lv_coord_t width = theme_shape.mono || zoom_wide(line_zoom) ? 3 : line_zoom / 2 + 3;     /* 1bit: the paper halo of vfo_core_cb() */
+    lv_coord_t vfo_x = (if_shift + waterfall_view_shift()) * WIDTH / span;
 
     lv_obj_set_pos(vfo_line, vfo_x + width / 2, d3_strip);
-    /* 3D: towards the VFO line, straight through the stack; in Fixed mode the line moves across a still view, and
-     * the stack with it at every step: there the view's centre */
-    d3_vanish = param_i_get(cfg_wf_mode) ? WIDTH / 2 : LV_CLAMP(0, WIDTH / 2 + vfo_x, WIDTH - 1);
+    /* 3D: towards the VFO line, straight through the stack; in Fixed mode and with Cursor the line moves across a
+     * still view, and the stack with it at every step: there the view's centre */
+    d3_vanish = param_i_get(cfg_wf_mode) || cfg_cursor_on() ? WIDTH / 2 : LV_CLAMP(0, WIDTH / 2 + vfo_x, WIDTH - 1);
     lv_style_set_line_width(&vfo_line_style, width);
 
     /* The passband, same scale as the line */
     int32_t from, to;
 
     line_passband(&from, &to);
-    lv_coord_t x1 = WIDTH / 2 + vfo_x + from * line_zoom * WIDTH / SPAN_HZ;
-    lv_coord_t x2 = WIDTH / 2 + vfo_x + to * line_zoom * WIDTH / SPAN_HZ;
+    lv_coord_t x1 = WIDTH / 2 + vfo_x + from * WIDTH / span;
+    lv_coord_t x2 = WIDTH / 2 + vfo_x + to * WIDTH / span;
 
     lv_obj_set_pos(filter_band, x1, d3_strip);
     lv_obj_set_width(filter_band, LV_MAX(x2 - x1, 1));
@@ -3120,19 +3175,35 @@ static void on_view_changed(Subject *subj, void *user_data) {
     scheduler_put_coalesced(refresh_waterfall);
 }
 
-/* A new frequency: the next rows the base sends may still be of the old one */
+/* A new frequency: the next rows the base sends may still be of the old one. Not with Cursor (#243) and the LO at its
+ * place, only the line moved */
+static void base_tuned(int32_t hz) {
+    if (!cfg_cursor_on() || LV_ABS(hz - radio_center_freq) >= CURSOR_TUNE_STEP) {
+        skip_rows = 2;
+        retuned = true;
+    }
+    radio_center_freq = hz;
+}
+
 static void on_if_shift_changed(Subject *subj, void *user_data) {
-    skip_rows = 2;
-    retuned = true;
     if_shift = subject_i_get((SubjectInt *)subj);
-    radio_center_freq = cparam_i_get(cfg_fg_freq) - if_shift;
+    base_tuned(cparam_i_get(cfg_fg_freq) - if_shift);
     update_middle_line();
 }
 
 static void on_fg_freq_change(Subject *subj, void *user_data) {
+    if (cfg_cursor_on()) {
+        if_shift = param_i_get(cfg_band_if_shift);      /* the same step's: on_if_shift_changed comes after the rows */
+    }
+    base_tuned(subject_i_get((SubjectInt *)subj) - if_shift);
+}
+
+/* The carrier off the dial or back on it (RTTY with its dial on the mark, #495): the base is tuned elsewhere with the
+ * dial still, and the passband is with it */
+static void on_carrier_offset_change(Subject *subj, void *user_data) {
     skip_rows = 2;
     retuned = true;
-    radio_center_freq = subject_i_get((SubjectInt *)subj) - if_shift;
+    update_middle_line();
 }
 
 static void on_mode_lo_offset_change(Subject *subj, void *user_data) {
@@ -3280,8 +3351,10 @@ lv_obj_t * waterfall_init(lv_obj_t * parent) {
     subject_subscribe_delayed((Subject *)cfg_cur_mode, on_filter_change, NULL);
     /* CW: a new key tone moves the band, the edges changed or not (the low one at 0 stays) */
     subject_subscribe_delayed((Subject *)cfg_key_tone, on_filter_change, NULL);
+    subject_subscribe_delayed((Subject *)cfg_carrier_offset, on_carrier_offset_change, NULL);
     subject_subscribe_delayed((Subject *)cfg_fg_freq, on_view_changed, NULL);
     subject_subscribe_delayed((Subject *)cfg_wf_mode, on_view_changed, NULL);
+    subject_subscribe_delayed((Subject *)cfg_wf_cursor, on_view_changed, NULL);
     subject_subscribe_delayed((Subject *)cfg_wf_3d, on_view_changed, NULL);
     subject_subscribe_delayed((Subject *)cfg_wf_3d, on_wf_view_change, NULL);
     subject_subscribe_delayed_and_notify((Subject *)cfg_wf_view, on_wf_view_change, NULL);

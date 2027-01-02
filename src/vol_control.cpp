@@ -24,7 +24,7 @@ extern "C" {
 static cfg_ctrl_t vol_ctrl = CTRL_VOL;
 
 void vol_init() {
-    vol_ctrl = controls_encoder_get_next(ENCODER_BIND_VOL, vol_ctrl, 0);   /* the first one bound */
+    vol_ctrl = controls_encoder_start(ENCODER_BIND_VOL);
     knobs_set_vol_param(vol_ctrl);
 }
 
@@ -38,7 +38,7 @@ void vol_update(int16_t diff) {
     }
 
     if (show_readout && !knobs_visible()) {
-        msg_update_knob(msg.c_str(), vol->state == VOL_STATE_EDIT);
+        msg_update_knob(ENCODER_BIND_VOL, msg.c_str(), vol->state == VOL_STATE_EDIT);
     }
 }
 
@@ -51,6 +51,7 @@ void vol_change_ctrl(int16_t dir) {
         return;
     }
     vol_ctrl = controls_encoder_get_next(ENCODER_BIND_VOL, vol_ctrl, dir);
+    controls_encoder_remember(ENCODER_BIND_VOL, vol_ctrl);
     knobs_set_vol_param(vol_ctrl);
     vol_update(0);
 }
@@ -70,10 +71,20 @@ cfg_ctrl_t vol_get_ctrl() {
     return vol_ctrl;
 }
 
-void vol_set_ctrl(cfg_ctrl_t ctrl) {
+static void select_for_edit(cfg_ctrl_t ctrl) {
     vol_ctrl   = ctrl;
     vol->state = VOL_STATE_EDIT;
     knobs_set_vol_param(vol_ctrl);
     knobs_set_vol_state(true);
+}
+
+void vol_return_to_volume() {
+    if (vol_ctrl != CTRL_VOL || vol->state != VOL_STATE_EDIT) {
+        select_for_edit(CTRL_VOL);
+    }
+}
+
+void vol_set_ctrl(cfg_ctrl_t ctrl) {
+    select_for_edit(ctrl);
     vol_update(0);
 }

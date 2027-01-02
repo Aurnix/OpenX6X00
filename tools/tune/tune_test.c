@@ -105,6 +105,15 @@ void params_float_set(params_float_t *p, float v) {
     params_writes++;
 }
 
+void params_str_set(params_str_t *p, const char *v) {
+    snprintf(p->x, sizeof(p->x), "%s", v);
+    params_writes++;
+}
+
+const char *radio_base_ver_str(void) {
+    return "1.0.8";
+}
+
 static int pointers;     /* "Baseband: Settings > Info" lines asked (#152) */
 
 void msg_schedule_text_fmt(const char *fmt, ...) {
@@ -202,7 +211,7 @@ static void *tune_thread(void *arg) {
 }
 
 static void set_txpwr(float w) {
-    if (digi_cap && tune_cap <= 0.0f && w > TX_PLAYER_MAX_PWR_W) w = TX_PLAYER_MAX_PWR_W;
+    if (digi_cap && tune_cap <= 0.0f) w = tx_digital_power(w);
     if (tune_cap > 0.0f && w > tune_cap) w = tune_cap;
     if (xvtr_w > 0.0f && w > xvtr_w) w = xvtr_w;
     pwr_changes += base.pwr != w;
@@ -523,8 +532,9 @@ static void pure_rules(void) {
     }
     check(all, "USB, CW, CW-R, AM, NFM, LSB-D, SAM, WFM: USB-D for the tune, the mode back after");
     tune_plan(&p, radio_mode_usb, 0, 12.0f, 12.0f, 15);
-    check(p.pwr_w == TUNE_PWR_MAX_W && TUNE_PWR_MAX_W == BOARD_PWR_MAX,
-          "12 W asked: %.1f W, the setting's top, the radio's PWR top (#87)", p.pwr_w);
+    check(p.pwr_w == 10.0f, "12 W asked: %.1f W, the absolute top", p.pwr_w);
+    tune_plan(&p, radio_mode_usb, 0, 10.0f, BOARD_PWR_MAX_BAT_MOD, 15);
+    check(p.pwr_w == 10.0f, "10 W on a modified battery pack: %.1f W", p.pwr_w);
     tune_plan(&p, radio_mode_usb, 0, 9.0f, BOARD_PWR_MAX, 15);
     check(p.pwr_w == (BOARD_PWR_MAX < 9.0f ? BOARD_PWR_MAX : 9.0f), "9 W asked, for a tuner that needs it (#87): %.1f W",
           p.pwr_w);
@@ -671,10 +681,10 @@ static void transmissions(void) {
     sc.stop_at_s = 1.0f;
     e = run(1500, 1.0f, 15);
     check(e == TUNE_END_STOP && seen.max_pwr == 1.0f, "PWR 10 W, a 1 W tune: 1.0 W (%.1f W)", seen.max_pwr);
-    check(base.pwr == TX_PLAYER_MAX_PWR_W, "after it the base back at the apps' 7 W, not PWR's 10 W (%.1f W)", base.pwr);
+    check(base.pwr == tx_digital_cap(), "after it the base back at the apps' 7 W, not PWR's 10 W (%.1f W)", base.pwr);
     reset();
     bool sent = app_slot() == 1;
-    check(sent && seen.max_pwr == TX_PLAYER_MAX_PWR_W, "an FT8 slot then, PWR 10 W: %.1f W, the cap as before",
+    check(sent && seen.max_pwr == tx_digital_cap(), "an FT8 slot then, PWR 10 W: %.1f W, the cap as before",
           seen.max_pwr);
     cfg.pwr = 5.0f;
     digi_cap = false;
@@ -845,9 +855,15 @@ const char *cfg_tx_refusal_text(int32_t freq, char *buf, size_t size) {
     char        mhz[24];
 
     if (!why) return NULL;
+    if (freq == 0) {
+        snprintf(buf, size, "QO-100: no uplink there");
+        return buf;
+    }
     snprintf(buf, size, "%s: %s", cfg_tx_mhz(freq, mhz, sizeof(mhz)), why);
     return buf;
 }
+
+float tx_digital_cap(void) { return 7.0f; }
 
 float cfg_pwr_max_get(void) {
     return xvtr_w > 0.0f ? xvtr_w : BOARD_PWR_MAX;
@@ -1156,6 +1172,15 @@ static void gui_side(void) {
     no = gui_tune(TUNE_BY_RADIO);
     check(!no && seen.rf == 14075500 && said_is("TUNE stopped: mode changed") && as_set(),
           "the tone on 14.075.500, where FT8 transmits; \"%s\"", said);
+
+    puts("-- Feld Hell open in USB-D, its TX at 1500 Hz");
+    ui.app = ACTION_APP_HELL;
+    cfg = (typeof(cfg)){.freq = {14076000, 14076000}, .mode = {radio_mode_usb_dig, radio_mode_usb_dig}, .pwr = 5.0f};
+    reset();
+    sc.event_at_s = 1.0f;
+    sc.event      = key_again;
+    no = gui_tune(TUNE_BY_RADIO);
+    check(!no && seen.rf == 14077500 && as_set(), "the tone on 14.077.500, where Feld Hell transmits");
 
     puts("-- SSTV open in LSB on 7.171, its picture at 1900 Hz; the key again 1 s in");
     ui.app = ACTION_APP_SSTV;

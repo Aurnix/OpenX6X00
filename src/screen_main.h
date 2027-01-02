@@ -27,6 +27,7 @@ void mem_save(uint16_t id);
 lv_obj_t * main_screen();
 void main_screen_notify_rx_tx(bool tx);
 void main_screen_notify_low_power(bool is_low);
+void main_screen_warn_low_power(void);      /* its warning, once due (bat_warn_reading) */
 
 /* Another theme, live (Settings, the remote) */
 void main_screen_set_theme(const char *name);
@@ -56,8 +57,10 @@ void main_screen_wf_full_end(void);
 /* The decoder's text over the whole screen (#352) ends: its panel goes (text_panel.cpp) */
 void main_screen_text_full_end(void);
 
-/* Apps and the actions a long press or a hand mic F key can be given */
+/* Apps and the actions offered in Settings > Keys */
 void main_screen_start_app(press_action_t app);
+/* A shortcut with an explicit target, independent of the decoder launch preference. */
+void main_screen_start_rtty_at(int32_t freq, int32_t mode);
 void main_screen_close_app(void);
 void main_screen_action(press_action_t action);
 
@@ -65,6 +68,7 @@ void main_screen_action(press_action_t action);
 void main_screen_vol_press(void);
 void main_screen_mfk(int dir);
 void main_screen_agc_next();
+void main_screen_toggle_split(void);
 
 /* Locks set by the apps, checked by the web remote. The frequency is locked while an app holds it or the user
  * locked it (main_screen_freq_locked); the app's hold leaves the user's lock as it was */

@@ -17,6 +17,7 @@ static const struct {
 } apps[APPID_COUNT] = {
     [APPID_MODES]       = {"modes", "Modes"},
     [APPID_CLUSTER]     = {"cluster", "Cluster"},
+    [APPID_XOTA]        = {"xota", "xOTA Hunter"},
     [APPID_FIELD]       = {"field", "Field Ops"},
     [APPID_BANDS]       = {"bands", "Bands"},
     [APPID_PROPAGATION] = {"propagation", "Propagation"},
@@ -30,7 +31,9 @@ static const struct {
     [APPID_GLOBE]       = {"globe", "3D Globe"},
     [APPID_RECORDER]    = {"recorder", "Recorder"},
     [APPID_CWTRAINER]   = {"cwtrainer", "CW Trainer"},
+    [APPID_MIC_SHY]     = {"micshy", "Mic Shy"},
     [APPID_CW_KBD]      = {"cwkbd", "CW Keyboard"},
+    [APPID_CW_CONSOLE]  = {"cwconsole", "CW Console"},
     [APPID_MAIL]        = {"mail", "Mail"},
     [APPID_GPS]         = {"gps", "GPS / Clock"},
     [APPID_SCREEN_REC]  = {"screenrec", "Screen Rec"},
@@ -39,15 +42,21 @@ static const struct {
     [APPID_IRADIO]      = {"iradio", "Web radio"},
     [APPID_ZELLO]       = {"zello", "Zello"},
     [APPID_SVX]         = {"svx", "SVXConnect"},
+    [APPID_ALLSTAR]     = {"allstar", "AllStarLink"},
+    [APPID_ECHOLINK]    = {"echolink", "EchoLink"},
     [APPID_DMR]         = {"dmr", "DMR"},
+    [APPID_DV]          = {"dv", "D-Star/Fusion"},
     [APPID_FLIGHTS]     = {"flights", "Flights"},
     [APPID_AERO]        = {"aero", "HF Air Band"},
+    [APPID_HFDL]     = {"hfdl", "HFDL"},
     [APPID_CB]          = {"cb", "CB"},
     [APPID_METEO]       = {"weather", "Weather"},
+    [APPID_SWL]         = {"swl", "SWL list"},
     [APPID_SETTINGS]    = {"settings", "Settings"},
 };
 
-_Static_assert(APPID_COUNT <= 32, "the hidden set is 32 bits");
+/* Settings is last and has no bit in the hidden set. */
+_Static_assert(APPID_SETTINGS == APPID_COUNT - 1 && APPID_SETTINGS <= 64, "the hidden set is 64 bits");
 
 static bool known(int id) {
     return id >= 0 && id < APPID_COUNT;
@@ -72,17 +81,17 @@ int apps_list_find(const char *key) {
     return -1;
 }
 
-bool apps_hidden_has(uint32_t hidden, int id) {
-    return apps_list_can_hide(id) && (hidden >> id & 1u);
+bool apps_hidden_has(uint64_t hidden, int id) {
+    return apps_list_can_hide(id) && ((hidden >> id) & 1ULL);
 }
 
-uint32_t apps_hidden_set(uint32_t hidden, int id, bool hide) {
+uint64_t apps_hidden_set(uint64_t hidden, int id, bool hide) {
     if (!apps_list_can_hide(id)) return hidden;
-    return hide ? hidden | 1u << id : hidden & ~(1u << id);
+    return hide ? hidden | (1ULL << id) : hidden & ~(1ULL << id);
 }
 
-uint32_t apps_hidden_parse(const char *text) {
-    uint32_t hidden = 0;
+uint64_t apps_hidden_parse(const char *text) {
+    uint64_t hidden = 0;
 
     while (text && *text) {
         size_t len = strcspn(text, ", \t\r\n");
@@ -99,7 +108,7 @@ uint32_t apps_hidden_parse(const char *text) {
     return hidden;
 }
 
-void apps_hidden_format(uint32_t hidden, char *out, size_t size) {
+void apps_hidden_format(uint64_t hidden, char *out, size_t size) {
     size_t l = 0;
 
     if (!size) return;
@@ -111,7 +120,7 @@ void apps_hidden_format(uint32_t hidden, char *out, size_t size) {
     }
 }
 
-int apps_shown(const uint8_t *order, int n, uint32_t hidden, uint8_t *out) {
+int apps_shown(const uint8_t *order, int n, uint64_t hidden, uint8_t *out) {
     int shown = 0;
 
     for (int i = 0; i < n; i++) {
@@ -125,7 +134,7 @@ int apps_pages(int shown, int per) {
     return (shown + per - 1) / per;
 }
 
-int apps_page_app(const uint8_t *order, int n, uint32_t hidden, int per, int page, int slot) {
+int apps_page_app(const uint8_t *order, int n, uint64_t hidden, int per, int page, int slot) {
     int shown = 0, pages, want;
 
     if (page < 0 || slot < 0 || slot >= per) return -1;

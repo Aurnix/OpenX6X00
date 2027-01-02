@@ -13,6 +13,7 @@
 
 #include "audio.h"
 #include "cfg/cfg_api.h"
+#include "cfg/scope_zoom.h"
 #include "gui_styles.h"
 #include "radio.h"
 #include "theme.h"
@@ -78,6 +79,7 @@ static SubjectInt   *mode_locked;     /* an app holds the mode: shown soft */
 
 static void wifi_state_change_cb(void *s, lv_msg_t *m);
 static void wifi_icon_update(void *arg);
+static void status_update(void *arg);
 static void *status_thread(void *arg);
 static void vfo_update(Subject *subj, void *user_data);
 static void mode_update(Subject *subj, void *user_data);
@@ -162,6 +164,7 @@ lv_obj_t *info_init(lv_obj_t *parent) {
 
     if (again) {
         wifi_icon_update(NULL);
+        status_update(NULL);
     } else {
         lv_msg_subscribe(MSG_WIFI_STATE_CHANGED, wifi_state_change_cb, NULL);
 
@@ -200,7 +203,7 @@ static void deck_update(Subject *subj, void *user_data) {
     static const char *const agc[] = {"AGC OFF", "AGC-S", "AGC-F", "AGC-A"};   /* radio_agc_t order */
     radio_agc_t a = cparam_i_get(cfg_cur_agc);
     int32_t     bw = cparam_i_get(cfg_cur_filter_bw), step = param_i_get(cfg_mode_freq_step);
-    int32_t     half = 50000 / (params.waterfall_zoom.x ? LV_MAX(1, param_i_get(cfg_mode_zoom)) : 1);
+    int32_t     half = zoom_span_hz(waterfall_zoom(param_i_get(cfg_mode_zoom), params.waterfall_zoom.x)) / 2;
 
     if (!theme_shape.deck) return;
     char        b[16], st[16];
@@ -501,7 +504,10 @@ static void set_icon(info_items_t item, status_t st, uint32_t on_color) {
 }
 
 static void status_update(void *arg) {
-    info_status_t *st = arg;
+    /* A theme change rebuilds the icons, but the polling thread only sends changes. */
+    static info_status_t displayed;
+    if (arg) displayed = *(info_status_t *)arg;
+    const info_status_t *st = &displayed;
 
     set_icon(INFO_BT, st->bt, COLOR_ICON_BT);
     set_icon(INFO_HEADPHONES, st->headphones, COLOR_ICON_BT);
@@ -510,8 +516,9 @@ static void status_update(void *arg) {
     set_icon(INFO_CLUSTER, st->cluster, theme_hex(TC_ok));
 }
 
-/* Direct Linux kernel HCI ioctl check: avoids forking 7 processes (sh/hciconfig/hcitool/pactl/grep)
- * every 3 seconds, which previously caused ~475 page faults/sec continuously on receive. */
+/* Direct Linux kernel HCI ioctl check: avoids forking shell/hciconfig/hcitool/pactl
+ * every 3 seconds (~475 page faults/sec continuously on receive).
+ * As in bt_avkey.h, the GUI builds without BlueZ headers. */
 #define TURBO_AF_BLUETOOTH      31
 #define TURBO_BTPROTO_HCI       1
 #define TURBO_HCIGETDEVINFO     _IOR('H', 211, int)
@@ -560,23 +567,26 @@ static bool poll_bt_hci_fast(const char *hci, int *up_out, int *con_out) {
     if (fd < 0)
         return false;
 
-    struct turbo_hci_dev_info di;
-    memset(&di, 0, sizeof(di));
-    di.dev_id = (uint16_t)dev_id;
-    int up = 0, con = 0;
-    if (ioctl(fd, TURBO_HCIGETDEVINFO, &di) == 0) {
-        if ((di.flags & (TURBO_HCI_UP | TURBO_HCI_RUNNING)) == (TURBO_HCI_UP | TURBO_HCI_RUNNING)) {
-            up = 1;
-            struct turbo_hci_conn_list_req cl;
-            memset(&cl, 0, sizeof(cl));
-            cl.dev_id = (uint16_t)dev_id;
-            cl.conn_num = 16;
-            if (ioctl(fd, TURBO_HCIGETCONNLIST, &cl) == 0) {
-                for (uint16_t i = 0; i < cl.conn_num && i < 16; i++) {
-                    if (cl.conn_info[i].type == TURBO_ACL_LINK)
-                        con++;
-                }
-            }
+    struct turbo_hci_dev_info di = {.dev_id = (uint16_t)dev_id};
+    if (ioctl(fd, TURBO_HCIGETDEVINFO, &di) != 0) {
+        close(fd);
+        return false;
+    }
+
+    const uint32_t mask = TURBO_HCI_UP | TURBO_HCI_RUNNING;
+    int up = (di.flags & mask) == mask, con = 0;
+    if (up) {
+        struct turbo_hci_conn_list_req cl = {.dev_id = di.dev_id};
+        const size_t capacity = sizeof(cl.conn_info) / sizeof(cl.conn_info[0]);
+
+        cl.conn_num = capacity;
+        if (ioctl(fd, TURBO_HCIGETCONNLIST, &cl) != 0 || cl.conn_num > capacity) {
+            close(fd);
+            return false;
+        }
+        for (uint16_t i = 0; i < cl.conn_num; i++) {
+            if (cl.conn_info[i].type == TURBO_ACL_LINK)
+                con++;
         }
     }
     close(fd);
@@ -585,33 +595,48 @@ static bool poll_bt_hci_fast(const char *hci, int *up_out, int *con_out) {
     return true;
 }
 
+/* Return -1 on a failed command or read. The HCI tools always print a header,
+ * even for a down adapter or an empty connection list. */
+static int bt_tool_match(const char *cmd, const char *needle, bool allow_empty) {
+    FILE *f = popen(cmd, "r");
+    if (!f) return -1;
+
+    char line[256];
+    bool seen = false, match = false;
+    while (fgets(line, sizeof(line), f)) {
+        seen = true;
+        if (strstr(line, needle)) match = true;
+    }
+    bool ok = !ferror(f) && (seen || allow_empty);
+    return pclose(f) == 0 && ok ? match : -1;
+}
+
 /* Bluetooth: adapter up, any device connected, an A2DP headset among them (or one hands-free on a dongle).
- * The adapter in use: hci0, or a USB dongle that took over (bt_adapter_sys). The tools are skipped while it is down. */
+ * The adapter in use: hci0, or a USB dongle that took over (bt_adapter_sys). */
 static void poll_bluetooth(info_status_t *st) {
-    int  up = 0, con = 0, a2dp = 0;
+    int  up, con;
     char hci[16] = "hci0";
 
     bt_adapter_sys(hci, sizeof(hci), NULL);
-    if (poll_bt_hci_fast(hci, &up, &con)) {
-        /* Only query PulseAudio when an ACL Bluetooth device is actually connected (direct PA C API, zero fork) */
-        if (up && con > 0) {
-            a2dp = audio_bt_sink_count();
-        }
-    } else {
-        char cmd[320];
-        snprintf(cmd, sizeof(cmd), "up=$(hciconfig %s 2>/dev/null | grep -c 'UP RUNNING'); echo $up; "
-                 "[ \"$up\" = 1 ] && { hcitool con 2>/dev/null | grep -c ACL; "
-                 "pactl list sinks short 2>/dev/null | grep -c bluez_sink; }", hci);
-        FILE *f = popen(cmd, "r");
-        if (f) {
-            if (fscanf(f, "%d %d %d", &up, &con, &a2dp) < 3) {
-                con = a2dp = 0;
-            }
-            pclose(f);
-        }
+    bool fast_ok = poll_bt_hci_fast(hci, &up, &con);
+    if (!fast_ok) {
+        char cmd[64];
+        snprintf(cmd, sizeof(cmd), "hciconfig %s 2>/dev/null", hci);
+        up = bt_tool_match(cmd, "UP RUNNING", false);
+        con = up > 0 ? bt_tool_match("hcitool con 2>/dev/null", "ACL", false) : 0;
     }
-    st->bt = !up ? STATUS_OFF : con ? STATUS_ON : STATUS_IDLE;
-    st->headphones = up && a2dp ? STATUS_ON : STATUS_OFF;
+
+    /* Keep the last reading if the fallback also failed. */
+    if (up >= 0 && con >= 0) {
+        st->bt = !up ? STATUS_OFF : con ? STATUS_ON : STATUS_IDLE;
+        int a2dp = 0;
+        if (up && con > 0) {
+            /* Direct PulseAudio C API on fast path (zero fork); shell fallback only if HCI ioctl failed */
+            a2dp = fast_ok ? audio_bt_sink_count()
+                           : bt_tool_match("pactl list sinks short 2>/dev/null", "bluez_sink", true);
+        }
+        if (a2dp >= 0) st->headphones = a2dp ? STATUS_ON : STATUS_OFF;
+    }
 
     /* The file exists while btcat runs */
     int clients = 0;
@@ -621,14 +646,15 @@ static void poll_bluetooth(info_status_t *st) {
             clients = 0;
         }
         fclose(f);
-        st->cat = clients > 0 ? STATUS_ON : up ? STATUS_IDLE : STATUS_OFF;
+        st->cat = clients > 0 ? STATUS_ON : st->bt != STATUS_OFF ? STATUS_IDLE : STATUS_OFF;
     } else {
         st->cat = STATUS_OFF;
     }
 }
 
 static void *status_thread(void *arg) {
-    info_status_t st;
+    info_status_t st = {0}, posted;
+    bool          any = false;     /* posted holds the last one the GUI was given */
     double lat, lon;
     int age;
 
@@ -663,7 +689,14 @@ static void *status_thread(void *arg) {
                 break;
         }
 
-        scheduler_put(status_update, &st, sizeof(st));
+        /* The icons again only when one changed: set every 3 s they were restyled and drawn again for nothing. A put
+         * that found the queue full is tried again with the next poll */
+        if (!any || memcmp(&st, &posted, sizeof(st))) {
+            if (scheduler_put(status_update, &st, sizeof(st))) {
+                posted = st;
+                any    = true;
+            }
+        }
         sleep(STATUS_POLL_S);
     }
     return NULL;

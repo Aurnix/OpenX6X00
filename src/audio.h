@@ -48,6 +48,8 @@ typedef enum {
     AUDIO_USER_SVX,         /* a voice link: SVXConnect's */
     AUDIO_USER_DMR,         /* a listener: DMR's talkgroups (dialog_dmr.c), through audio_listen_* */
     AUDIO_USER_SPEECH,      /* spoken feedback (voice.cpp): a claim only, speech_engine.c plays on a stream of its own */
+    AUDIO_USER_SDR,         /* a listener: the web receiver on the main screen */
+    AUDIO_USER_MIC_SHY,     /* local practice, hand mic and playback */
     AUDIO_USERS
 } audio_user_t;
 
@@ -66,6 +68,8 @@ void audio_user_rec(audio_user_t u, bool on);
 size_t audio_user_write(audio_user_t u, const int16_t *buf, size_t samples);
 /* What it has queued is dropped, its own and no other's (any thread) */
 void audio_user_flush(audio_user_t u);
+/* After the last write, poll until the stream drains. Close the stream to cancel or play again. */
+bool audio_user_drained(audio_user_t u);
 
 /* The listeners, the Internet radio's station (AUDIO_USER_STATION) and DMR (AUDIO_USER_DMR), each from its playing
  * thread: begin as it starts; open as its first audio comes (its stream and its claim: as audio_user_open); play
@@ -99,6 +103,8 @@ bool audio_play_if_room(int16_t *buf, size_t samples);
 bool audio_mic_bt_begin(const char *source);
 void audio_mic_bt_end(void);
 bool audio_mic_bt_lost(void);
+/* Muted by the headset's own button: that button does not key it then (screen_main.c, btn_poll_cb) */
+bool audio_mic_bt_muted(const char *source);
 /* The headset's voice heard now (its ALC readings count for the auto gain) */
 bool audio_mic_bt_voice(void);
 /* After an over, its voice taught to the auto EQ (voice_eq.h veq_learn): true when db[] moved */

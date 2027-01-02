@@ -80,6 +80,7 @@ static void buttons_press(int n, bool hold) {
 #define toggle_atu()              0
 #define radio_start_atu()         other()
 #define main_screen_agc_next()    other()
+#define main_screen_toggle_split() other()
 #define spectrum_clear()          ((void)0)
 #define tiny_vfo()                other()
 #define step_freq_step(up)        ((void)(up), other())
@@ -87,12 +88,9 @@ static void buttons_press(int n, bool hold) {
 #define param_i_get(p)            0
 #define backlight_switch()        other()
 #define msg_update_text_fmt(...)  ((void)0)
-#define cluster_client_stop()     ((void)0)
-#define radio_get_state()         0
-#define RADIO_RX                  0
-#define band_keep_end()           ((void)0)
-#define winlink_mode_back()       ((void)0)
-#define radio_poweroff()          other()
+#define sdr_ui_open()             false
+#define sdr_selected()            false
+#define power_off()               other()
 #define say_lock(v)               ((void)(v), other())
 #define toggle_freq_lock()        0
 #define lock_reset_start()        ((void)0)
@@ -101,6 +99,11 @@ static void buttons_press(int n, bool hold) {
 #define vnet_ptt_key(state)       false
 #define side_ptt_key(state)       ((void)(state), other())
 
+#define buttons_home_custom() false
+#define rtty_get_state() 0
+#define RTTY_OFF 0
+#define main_screen_close_app() close_apps()
+#define assigned_press(ev) false    /* factory key assignments */
 #include "front_key_cb.inc"
 
 /* ---- The test's way in ---- */

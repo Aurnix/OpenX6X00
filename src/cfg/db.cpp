@@ -161,10 +161,22 @@ bool BandsTable::Init(sqlite3 *database) {
         db_                    = nullptr;
         return false;
     }
+    // The web Bands page orders by start frequency and skips broken edges. For the label,
+    // an unticked row has the same priority as a ticked one, unlike get_by_freq().
+    rc = sqlite3_prepare_v2(db_, "SELECT name FROM bands WHERE start_freq < stop_freq "
+                                 "AND ?1 BETWEEN start_freq AND stop_freq ORDER BY start_freq, id LIMIT 1",
+                            -1, &name_at_stmt_, nullptr);
+    if (rc != SQLITE_OK) {
+        LV_LOG_ERROR("Failed prepare band name statement: %s", sqlite3_errmsg(db_));
+        Shutdown();
+        return false;
+    }
     return true;
 }
 
 void BandsTable::Shutdown() {
+    sqlite3_finalize(name_at_stmt_);
+    name_at_stmt_ = nullptr;
     if (get_band_by_id_stmt_) {
         sqlite3_finalize(get_band_by_id_stmt_);
         get_band_by_id_stmt_ = nullptr;
@@ -395,6 +407,14 @@ BandInfoLoadResult BandsTable::next(int32_t cur_band_id, uint32_t cur_freq, bool
     return {BandInfo{}, NOT_FOUND};
 }
 
+std::string BandsTable::name_at(int32_t freq) {
+    StmtResetGuard guard(name_at_mutex_, name_at_stmt_);
+    if (sqlite3_bind_int(name_at_stmt_, 1, freq) != SQLITE_OK || sqlite3_step(name_at_stmt_) != SQLITE_ROW)
+        return {};
+    const unsigned char *name = sqlite3_column_text(name_at_stmt_, 0);
+    return name ? reinterpret_cast<const char *>(name) : "";
+}
+
 std::vector<BandInfo> BandsTable::all_bands() {
     int                   rc;
     StmtResetGuard        guard(read_all_bands_mutex_, read_all_bands_stmt_);
@@ -496,6 +516,37 @@ std::vector<std::pair<std::string, int32_t>> BandParamsTable::all_int(const char
     }
     sqlite3_finalize(stmt);
     return result;
+}
+
+bool BandParamsTable::key_rows(KeyRows &rows, const char *memory) {
+    sqlite3_stmt *stmt = nullptr;
+    rows.clear();
+    if (!db_ || sqlite3_prepare_v2(db_,
+            "SELECT p.bands_id, p.name, p.val FROM band_params p JOIN bands b ON b.id = p.bands_id "
+            "WHERE p.name IN ('band_group','split','tx_shift', ?1)",
+            -1, &stmt, nullptr) != SQLITE_OK)
+        return false;
+
+    int rc = memory ? sqlite3_bind_text(stmt, 1, memory, -1, SQLITE_TRANSIENT) : SQLITE_OK;
+    if (rc == SQLITE_OK) {
+        while ((rc = sqlite3_step(stmt)) == SQLITE_ROW) {
+            auto &row = rows[sqlite3_column_int(stmt, 0)];
+            const char *name = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 1));
+            if (name && !strcmp(name, "band_group")) {
+                const char *text = reinterpret_cast<const char *>(sqlite3_column_text(stmt, 2));
+                if (text) row.group.assign(text, sqlite3_column_bytes(stmt, 2));
+            } else if (name && !strcmp(name, "split")) {
+                row.split = sqlite3_column_int(stmt, 2) != 0;
+            } else if (name && !strcmp(name, "tx_shift")) {
+                row.shift = sqlite3_column_int(stmt, 2);
+            } else if (sqlite3_column_type(stmt, 2) == SQLITE_INTEGER) {
+                const auto hz = sqlite3_column_int64(stmt, 2);
+                if (hz > 0 && hz <= INT32_MAX) row.hz = static_cast<int32_t>(hz);
+            }
+        }
+    }
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE;
 }
 
 bool BandParamsTable::Remove(int32_t band_id, const char *name) {

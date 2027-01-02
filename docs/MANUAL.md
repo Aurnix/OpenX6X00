@@ -15,26 +15,32 @@ Settings. Button and option names are written as the radio shows them.
 ## Contents
 
 - [Getting started](#getting-started): [first-start guide](#first-start-guide), [first steps](#first-steps), [setting up the transmitter](#setting-up-the-transmitter), [buttons and knobs](#buttons-and-knobs), [hand mic](#hand-mic), [keyboard](#keyboard) ([quick QSO log](#quick-qso-log))
-- [Updating the firmware](#updating-the-firmware): [the X6200's base firmware](#the-x6200s-base-firmware), [the X6100's base firmware](#the-x6100s-base-firmware)
-- [Main screen](#main-screen): [band keys](#band-keys), [receiving outside the ham bands](#receiving-outside-the-ham-bands), [WR12 receiver](#wr12-receiver-x6200), [low battery](#low-battery), [battery time](#battery-time), [status bar](#status-bar), [S-meter](#s-meter), [waterfall](#waterfall), [band plan](#band-plan), [screen recording](#screen-recording), [Walkie Talkie](#walkie-talkie-mode)
+- [Updating the firmware](#updating-the-firmware): [the X6200's base firmware](#the-x6200s-base-firmware) ([dark after a base write](#the-radio-stays-dark-after-a-base-write)), [the X6100's base firmware](#the-x6100s-base-firmware)
+- [Main screen](#main-screen): [web SDRs](#web-sdrs), [band keys](#band-keys), [receiving outside the ham bands](#receiving-outside-the-ham-bands), [WR12 receiver](#wr12-receiver-x6200), [low battery](#low-battery), [battery time](#battery-time), [status bar](#status-bar), [S-meter](#s-meter), [FM on the X6100](#fm-on-the-x6100), [waterfall](#waterfall), [band plan](#band-plan), [screen recording](#screen-recording), [Walkie Talkie](#walkie-talkie-mode)
 - [Settings](#settings): [General](#general-tab), [Display](#display-tab) ([screensaver](#screensaver), [panel stripes fix](#panel-stripes-fix)), [Audio](#audio-tab), [Wireless](#wireless-tab), [Bluetooth](#bluetooth-tab), [Keys](#keys-tab), [Cluster](#cluster-tab), [TX Cal](#tx-cal-tab), [Info](#info-tab), [Walkie](#walkie-tab), [Voice](#voice-tab)
-- [Transmitting](#transmitting): [amateur bands only](#amateur-bands-only), [no TX without data from the base](#no-tx-without-data-from-the-base), [TX shift](#tx-shift), [transverter TX power limit](#transverter-tx-power-limit), [SWR scan and the tuner](#swr-scan-and-the-tuner), [TUNE for an external tuner](#tune-for-an-external-tuner), [digital-mode TX level](#digital-mode-tx-level), [recording voice messages](#recording-voice-messages), [ALC in CW](#alc-in-cw), [PA bias](#pa-bias-x6200), [register 32](#register-32-x6200)
-- [Digital modes](#digital-modes): [opening a mode](#opening-a-mode), [FT8 and FT4](#ft8-and-ft4), [JS8](#js8) ([GhostNet](#ghostnet)), [WSPR](#wspr) ([band hopping](#band-hopping)), [SSTV, WeFax and NavTex](#sstv-wefax-and-navtex), [RADE (FreeDV)](#rade-freedv), [PSK31, PSK63 and Olivia](#psk31-psk63-and-olivia), [JTTY](#jtty), [frequencies of PSK, Olivia and JTTY](#frequencies-of-psk-olivia-and-jtty), [text log of the keyboard modes](#text-log-of-the-keyboard-modes), [RTTY](#rtty), [WeFax TX](#wefax-tx)
-- [CW](#cw): [CW decoder](#cw-decoder), [CW from the keyboard](#cw-from-the-keyboard), [CW Keyboard](#cw-keyboard), [USB paddle](#usb-paddle), [SmartCW](#smartcw), [CW messages](#cw-messages) ([beacon](#cw-beacon), [QRSS3](#qrss3)), [CW Trainer](#cw-trainer)
-- [Apps](#apps): [DX Cluster](#dx-cluster), [Field Ops (SOTA / POTA)](#field-ops-sota--pota), [Bands](#bands), [Propagation](#propagation), [GPS / Clock](#gps--clock), [Channels](#channels), [Scanner](#scanner), [HF Air Band](#hf-air-band), [CB](#cb), [Flights](#flights), [Internet radio](#internet-radio), [Zello](#zello), [SVXConnect](#svxconnect), [DMR](#dmr), [Weather](#weather)
+- [Transmitting](#transmitting): [amateur bands only](#amateur-bands-only), [no TX without data from the base](#no-tx-without-data-from-the-base), [TX shift](#tx-shift), [QO-100](#qo-100), [transverter TX power limit](#transverter-tx-power-limit), [SWR scan and the tuner](#swr-scan-and-the-tuner), [TUNE for an external tuner](#tune-for-an-external-tuner), [digital-mode TX level](#digital-mode-tx-level), [recording voice messages](#recording-voice-messages), [ALC in CW](#alc-in-cw), [PA bias](#pa-bias-x6200), [register 32](#register-32-x6200)
+- [Digital modes](#digital-modes): [opening a mode](#opening-a-mode), [FT8 and FT4](#ft8-and-ft4), [JS8](#js8) ([GhostNet](#ghostnet)), [WSPR](#wspr) ([band hopping](#band-hopping)), [SSTV, WeFax and NavTex](#sstv-wefax-and-navtex), [RADE (FreeDV)](#rade-freedv), [PSK31, PSK63 and Olivia](#psk31-psk63-and-olivia), [Feld Hell](#feld-hell), [JTTY](#jtty), [ALE](#ale), [frequencies of PSK, Olivia and JTTY](#frequencies-of-psk-olivia-and-jtty), [text log of the keyboard modes](#text-log-of-the-keyboard-modes), [RTTY](#rtty), [WeFax TX](#wefax-tx)
+- [CW](#cw): [CW decoder](#cw-decoder), [CW from the keyboard](#cw-from-the-keyboard), [CW Keyboard](#cw-keyboard), [CW Console](#cw-console), [USB paddle](#usb-paddle), [SmartCW](#smartcw), [CW messages](#cw-messages) ([beacon](#cw-beacon), [QRSS](#qrss), [Opera](#opera)), [CW Trainer](#cw-trainer)
+- [Apps](#apps): [Mic Shy](#mic-shy), [DX Cluster](#dx-cluster), [xOTA Hunter](#xota-hunter), [Field Ops (SOTA / POTA)](#field-ops-sota--pota), [Bands](#bands), [Propagation](#propagation), [GPS / Clock](#gps--clock), [Channels](#channels), [SWL list](#swl-list), [Scanner](#scanner), [HF Air Band](#hf-air-band), [HFDL](#hfdl), [CB](#cb), [Flights](#flights), [Internet radio](#internet-radio), [Zello](#zello), [SVXConnect](#svxconnect), [AllStarLink](#allstarlink), [EchoLink](#echolink), [D-Star/Fusion](#d-starfusion), [DMR](#dmr), [Weather](#weather)
 - [Bluetooth](#bluetooth): [headphones](#bluetooth-headphones), [CAT](#bluetooth-cat), [TCI over Bluetooth](#tci-over-bluetooth), [a PC on Bluetooth](#a-pc-on-bluetooth)
 - [Speech](#speech)
 - [Themes](#themes)
 - [Web configurator](#web-configurator)
+- [eQSL](#eqsl)
+- [GMA live logging](#gma-live-logging)
 - [Wavelog](#wavelog): [live link](#live-link)
-- [Winlink](#winlink): [Mail on the radio](#mail-on-the-radio), [Listening for P2P calls](#listening-for-p2p-calls), [Mercury](#mercury-experimental), [XARA](#xara-experimental)
+- [Winlink](#winlink): [Mail on the radio](#mail-on-the-radio), [Listening for P2P calls](#listening-for-p2p-calls), [HF APRS](#hf-aprs), [Mercury](#mercury-experimental), [XARA](#xara-experimental), [VerityRF](#verityrf-experimental), [Data2G](#data2g-experimental)
 - [Browser panel](#browser-panel)
 - [Browser remote](#browser-remote)
 - [Browser apps](#browser-apps): [FT8](#ft8-in-the-browser), [JS8](#js8-in-the-browser), [WeFax](#wefax-in-the-browser)
+- [Hamlib NET rigctl](#hamlib-net-rigctl)
+- [wfview server](#wfview-server)
+- [SvxLink repeater](#svxlink-repeater)
 - [TCI server](#tci-server)
 - [Network name](#network-name): [the radio's own names](#the-radios-own-names)
 - [SSH](#ssh): [a key on Windows](#a-key-on-windows), [on a Mac or on Linux](#a-key-on-a-mac-or-on-linux), [in PuTTY](#a-key-in-putty), [on a security key](#a-key-on-a-security-key), [adding the key on the radio](#adding-the-key-on-the-radio), [the first login](#the-first-login), [after a new card image](#after-a-new-card-image), [when SSH does not let you in](#when-ssh-does-not-let-you-in)
 - [Tailscale](#tailscale): [Tailscale Funnel](#tailscale-funnel)
+- [WireGuard](#wireguard)
 - [Ethernet](#ethernet): [USB tethering](#usb-tethering)
 - [Troubleshooting and FAQ](#troubleshooting-and-faq)
 - [Reference](#reference): [Bluetooth CAT connection](#bluetooth-cat-connection), [CI-V commands](#supported-ci-v-commands), [btcat-ctl](#btcat-ctl), [btaudio-ctl](#btaudio-ctl), [files on /mnt](#files-on-mnt), [processor speed](#processor-speed), [processor temperature](#processor-temperature-x6200)
@@ -90,7 +96,7 @@ Where: Settings > General > STATION > First-start guide (Start runs it again).
    from the GPS, the locator or the callsign (see [Band plan](#band-plan)).
    A country chosen here also sets the clock's time zone to the country's
    (the capital's or the largest city's, as the time zone database has it;
-   one of the same time when the list has not that one), but only while no
+   the nearest one of the same time when the list has not that one), but only while no
    time zone was ever chosen (a new card, a factory reset), or the guide set
    it from a country before.
 6. Clock and time zone. The clock with the date and UTC, and what set it:
@@ -150,7 +156,7 @@ the TX level first, because the ALC figures further down assume it is set.
 Use a dummy load and a power meter, on a band where you may transmit.
 
 Which settings you have depends on the base, the radio board's own firmware
-(see [The baseband](../README.md#the-baseband) in the README). OpenX6X00
+(see [The baseband](BASEBAND.md)). OpenX6X00
 hides a setting the base can't do. The patched base is gdyuldin's
 x6100_base_patch, which you install apart from OpenX6X00; Settings > Info >
 Baseband shows which base the radio runs.
@@ -169,16 +175,20 @@ Baseband shows which base the radio runs.
 
 #### OpenX6X00's own X6200 base
 
-An X6200 that runs OpenX6X00's own base (1.2.4-rfg1; how to get and write it:
-[The X6200's base firmware](#the-x6200s-base-firmware)) has three settings
-that Xiegu's base has not. With Xiegu's base they are hidden and nothing of
-them is sent.
+OpenX6X00's current X6200 base is **1.2.4-rfg10**. The previous release,
+1.2.4-rfg9, is still available. See
+[The X6200's base firmware](#the-x6200s-base-firmware) for how to get and
+write either release. A radio on Xiegu's 1.0.7 or older takes Xiegu's 1.0.8
+first.
+
+OpenX6X00's own base adds three settings. With Xiegu's base, the radio hides
+these settings and sends nothing to the base for them.
 
 - **TX filter** (Settings > Audio > TX AUDIO): the transmitted audio's
   passband, low edge 50-400 Hz, high edge 2000-4000 Hz. 180 and 2900 Hz by
   default, what the base starts with.
-- **CW peak** (Settings > Audio > CW PEAK; also CW peak and CW peak Q on the
-  CW 1:2 page): a peak filter on the received CW at the key tone. On, Q 2.0 by
+- **CW peak** filters received CW at the key tone. Set it in Settings >
+  Audio > CW PEAK or hold CW peak on CW 1:2 to adjust Q. On, Q 2.0 by
   default, what the base starts with. The Q goes from 1.0 to 10.0 in steps of
   0.1: higher is narrower.
 - **CESSB** (Settings > TX Cal > CESSB): on, 5.0 dB by default, 0.0 to 6.0 dB.
@@ -300,23 +310,30 @@ welcome (issue #157).
 
 ### Buttons and knobs
 
-The APP button opens six pages of apps and tools:
+With all apps visible, the APP button opens eight pages of apps and tools.
 
 | Page | Buttons |
 |---|---|
-| APP 1:6 | Modes, Cluster, SWR Scan, RX Recorder |
-| APP 2:6 | Settings, CW Trainer, Field Ops, Channels |
-| APP 3:6 | Bands, GPS / Clock, Screen rec, CW Keyboard |
-| APP 4:6 | Propagation, Scanner, Internet radio, Zello |
-| APP 5:6 | SVXConnect, Flights, HF Air Band, CB |
-| APP 6:6 | Weather, Mail, DMR |
+| APP 1:8 | Modes, Cluster, Frequency, RX Recorder |
+| APP 2:8 | SWR Scan, Settings, CW Trainer, Mic Shy |
+| APP 3:8 | Channels, Bands, GPS / Clock, Screen rec |
+| APP 4:8 | CW Keyboard, Propagation, Scanner, Internet radio |
+| APP 5:8 | Zello, SVXConnect, AllStarLink, EchoLink |
+| APP 6:8 | CB, Weather, D-Star/Fusion, DMR |
+| APP 7:8 | HFDL, xOTA Hunter, CW Console, SWL list |
+| APP 8:8 | Flights, HF Air Band, Mail, Field Ops |
+
+**Frequency** (F4 on APP 1:8) opens the same MHz entry box as F-INP on the
+hand mic or `f` on a keyboard when the frequency is unlocked. Hold
+**Frequency** to open [RX / SDR](#web-sdrs). The button works even with
+the APP grid open.
 
 With Icon menus on (Settings > Display > INTERFACE, on by default) APP also
 opens the same apps as a grid of tiles over these pages, with Walkie and
 Birdie Cal besides: the MFK chooses a tile, a press opens it, APP or ESC
 closes the grid. Four rows are in sight; the grid scrolls to the rows below
 as the MFK goes there (or by a swipe on the touch screen). "APP > CW Keyboard" in this manual is the tile, or the
-button on APP 3:6.
+button on APP 4:8.
 
 Apps you do not use can be taken out of both (issue #351): Settings > Apps
 has a switch for each (see [Apps tab](#apps-tab)). The others close up: the
@@ -325,7 +342,7 @@ pages, named for what is left (`APP 1:4`). The page numbers in this manual
 are the ones with every app shown.
 
 - Each app has its own button pages, named like `(JS8 1:4)`, as the main
-  screen's buttons have theirs (`APP 3:6`, `KEY 1:2`). The first button, the
+  screen's buttons have theirs (`APP 3:8`, `KEY 1:2`). The first button, the
   page button, goes to the next page; held (1 s, half a second in JS8), it
   goes one page back, from the first page round to the last. The same on
   every bar of more than one page, in every app, and on the touch screen.
@@ -337,8 +354,9 @@ are the ones with every app shown.
 - The MFK walks the items of an app or a list; a press chooses.
 - ESC closes popups and apps.
 - A press of VOL does not close menus or apps, and in a text field it types
-  nothing; on the main screen it still works as ESC. Held, it is still one
-  press.
+  nothing. On the main screen a short press works like ESC. With
+  [Hold VOL to mark](#waterfall) enabled, a long press while receiving
+  opens the marker prompt. See [Controls](#controls).
 - A text box (a call, a message, a password) takes Enter as OK. Without a
   keyboard the on-screen keyboard is under it: its Enter, its tick and the
   hand mic's F-INP are OK, its keyboard key (bottom left) closes the box and
@@ -348,12 +366,19 @@ are the ones with every app shown.
   v0.3.12 the MFK's hold did nothing there, and a keyboard without an Esc
   key had no way out but OK (issue #280).
 
-Knobs. On the main screen the main knob tunes, and VOL and the MFK each turn
+#### Controls
+
+On the main screen the main knob tunes, and VOL and the MFK each turn
 one control of their own list. The two lines over the buttons say which
 control and its value (Settings > Display > INTERFACE > Knob info; with it
 off, or while Hide buttons has hidden them, the value shows on the message
 line, unless Keep knob lines is on). A filled highlight behind the control name means a turn
 chooses another control. Behind the value, it means a turn adjusts that value.
+
+At the next start each knob returns to the control you last chose for it
+on the main screen if it is still available and bound to that knob.
+Otherwise VOL starts its list at Volume and the MFK at Spectrum Zoom.
+Apps and the cluster column can take a knob temporarily.
 - A press of the knob switches it between changing the value and choosing
   the control: while it chooses, a turn goes to the next control on its list
   (the name lit), and the next press changes that one again.
@@ -361,10 +386,12 @@ chooses another control. Behind the value, it means a turn adjusts that value.
   also on the web configurator's Display page): as on the stock firmware, a
   short press of VOL or the MFK takes the next control on its list, round to
   the first after the last, ready to turn: its value lit on the knob line
-  and the mark lit on its button. A long press (from 0.4 s) does what a
-  press does with it off: choose or change; on the cluster column it tunes to
-  the spot, as the long press always did. Volume keeps VOL in walkie mode. A
-  keyboard's Enter and ESC count as short presses, as does the MFK press in
+  and the mark lit on its button. A long press (from 0.4 s) switches between
+  choosing a control and adjusting it. Holding the MFK on the cluster column
+  tunes to the spot. With [Hold VOL to mark](#waterfall) enabled, holding
+  VOL on the receiving main screen opens the marker prompt instead.
+  Volume keeps VOL in walkie mode. A keyboard's Enter and ESC count as
+  short presses, as does the MFK press in
   Field Ops while it tunes (that one comes at the release). Up to v0.3.12 a
   press only switched between choosing and changing (issue #282).
 - X6200: the MFK has an inner ring. The inner ring chooses the MFK's control,
@@ -375,17 +402,18 @@ chooses another control. Behind the value, it means a turn adjusts that value.
   is which. Stock, as the maker's firmware: the outer ring is the MFK, it
   changes the value while the value is lit and chooses the control while the
   name is lit, and it walks the items of apps, lists, menus and Settings; the
-  inner ring steps the MFK's control on the main screen and does nothing
-  elsewhere. Swapped: the inner ring is the MFK and the outer ring steps the
-  control. It changes at once, without a restart, and the MFK of the Remote
+  inner ring steps the MFK's control on the main screen and sets TX power
+  in FT8, JS8, RTTY, SSTV and WeFax. With Swapped the inner ring is the MFK
+  and the outer ring steps the control or sets TX power in those apps.
+  It changes at once, without a restart, and the MFK of the Remote
   and Panel pages stays the MFK in both. The X6100 has no such row
   (issue #354).
 - A keyboard (USB or Bluetooth) on the main screen: the left and right
   arrows turn the MFK and Enter is its press (while the CW line is open,
   Enter sends it); { and } choose VOL's control, [ and ] turn it (in CW
   they are the paddle).
-- What is on each list is yours to choose. Hold a value button (TX power, RF
-  gain, Squelch, the filter edges, RIT, XIT, Spectrum Zoom, WF ref, AGC,
+- What is on each list is yours to choose. Hold a value button (RF gain,
+  Squelch, the filter edges, RIT, XIT, Spectrum Zoom, WF ref, AGC,
   Comp, IF shift, VOX, PRE, ATT, ATU, Step, Brightness, NB, NR, DNF, the KEY
   and CW values...): each hold steps it from no knob to VOL ("Added to VOL
   encoder"), then to the MFK ("Moved to MFK encoder"), then off again
@@ -397,24 +425,37 @@ chooses another control. Behind the value, it means a turn adjusts that value.
   control, brighter on the knob's list and brightest on the control the knob
   turns now. Most other themes mark the current control in red. In 1bit it
   has a solid bar twice as wide (see [Themes](#themes)).
+- Holding **TX power** sets or clears the [power to log for an amplifier](#logged-power-with-an-amplifier).
 - A press of a value button puts it on a knob at once: VOL for Volume,
   Squelch, RF gain, TX power, Brightness and the filter, the MFK for the
   others. A press of an on/off button (NB, NR, DNF, VOX, PRE, ATT, ATU)
   switches it; a press of AGC takes it to the next of Off, Slow, Fast, Auto.
 - AGC is on the MFK 2:4 page, PRE, ATT and ATU on VOL 2:2, Step (the tuning
-  step, as FST) on the DFL page. On a knob, a turn steps AGC and Step forward
+  step, as FST) on the DFL page. On the X6200, if the band has a
+  [TX shift](#tx-shift) stored, holding AGC pauses or resumes the shift.
+  To change its knob assignment, hold AGC on a band with zero shift.
+  On a knob, a turn steps AGC and Step forward
   or back, stopping at Off and Auto, and at the ends of
   [Tuning steps from, to](#waterfall), 10 Hz and 100 kHz by default (the AGC
   and FST keys go round), and switches PRE, ATT and ATU. Up to v0.3.7 AGC,
   PRE and ATT could not go on a knob, and there was no ATU or Step button.
-- Filter reset, the fifth DFL button, puts the current mode's filter back as
-  it comes new, and its second line shows to what: 50-2950 Hz in SSB and the
+- On DFL in USB, LSB and their digital modes, Filter low and Filter high
+  each move one edge by default. Hold F5 (Reset) to toggle BW lock.
+  When F5 shows **BW lock ON**, either control slides the whole passband
+  at a constant width until one edge reaches 0 or 6000 Hz. The radio
+  remembers one setting for all four modes. Filter BW still widens or
+  narrows the passband around its centre. In CW and CW-R the filter stays
+  centred on the key tone.
+- A short press of F5 (Filter reset) on DFL restores the current mode's
+  filter to the edges shown on the button, 50-2950 Hz in SSB and the
   digital modes, 0-4000 Hz in AM and NFM, 0-8000 Hz in WFM, 500 Hz around the
   key tone in CW. "Filter reset: ..." says it is done. The other modes keep
   their own filters.
 - At first VOL has Volume, RF gain, the filter edges and TX power, and the MFK
   Spectrum Zoom and DNF. Volume never leaves VOL.
-- GEN shows the VOL pages, then the MFK pages: VOL 1:2 (Volume, Squelch, RF
+- If you assigned any [main screen softkeys](#keys-tab), GEN shows your
+  buttons first. GEN then steps through VOL and MFK, as it does by default.
+  The standard pages are VOL 1:2 (Volume, Squelch, RF
   gain, TX power), VOL 2:2 (Brightness, PRE, ATT, ATU), MFK 1:4 to 4:4.
 - Brightness (VOL 2:2, F2) is the screen's, the one of Settings > Display >
   BACKLIGHT: a press puts it on VOL, and a turn sets it from 0 to 9 and
@@ -445,6 +486,9 @@ without a key, and the waterfall shows down to the bottom of the screen.
   on the X6100 and the X6200, from the radio or from a browser. Up to
   v0.3.12 the page key also went to its next page at once (KEY on a hidden
   KEY 1:2 showed KEY 2:2; issue #128).
+- When the buttons hide automatically, VOL goes back to adjusting volume
+  unless you are still pressing it. You can choose another control with
+  VOL while the buttons stay hidden.
 - The main knob tunes and the buttons stay hidden. VOL and the MFK, turned
   or pressed, leave them hidden too: their control and value show on the
   message line, as with Knob info off.
@@ -461,10 +505,30 @@ without a key, and the waterfall shows down to the bottom of the screen.
   the APP grid keep their buttons, and the walkie screen always shows them.
   After an app closes they hide again once the time has gone by.
 
-Long press. Each button group (GEN, APP, KEY, MSG, DFN, DFL) has a
-long-press action, and so has FST, the tuning step key: a press steps up,
-held it steps down until you give it another action (Frequency lock on/off,
-as on the stock firmware, say). The steps are 10 Hz, 100 Hz, 500 Hz, 1 kHz,
+**Short presses.** On either radio, open [Settings > Keys](#keys-tab) or
+**System > Keys** in the browser. Choose an action for FST, ATU, A/B,
+BAND UP, BAND DOWN, AM, CW or SSB. POWER and PTT stay fixed. A change to a
+short press leaves the hold alone. A BAND key on Default steps immediately
+and repeats while held. An assigned BAND key runs once per press. An app
+that uses BAND for its own list keeps it.
+
+**Main screen softkeys.** Give F1 through F5 any of the front key actions
+below. For example, put Frequency lock on/off on F1 and APP FT8 on F2.
+The buttons show Dial lock and FT8. The labels apply to the physical keys
+and their touch buttons. Your row appears at startup and when you leave an
+app with GEN. Press GEN again for the normal VOL and MFK pages, even if you
+assigned F1. Apps, Settings and Walkie Talkie keep their own buttons.
+
+Choose **Default** for the usual function of a single short press or
+softkey. **None** makes that press do nothing. To restore all assignments
+in one step, use **Reset defaults** under KEY ASSIGNMENTS or **Reset all
+key assignments** in the browser. This includes long presses and hand mic
+keys, including UP/DOWN. It leaves the paddle, keyboard and saved dial
+locks alone.
+
+**Long presses.** Each button group (GEN, APP, KEY, MSG, DFN, DFL) has a
+long-press action, and so has FST, the tuning step key. By default, tapping
+FST steps up and holding it steps down. The steps are 10 Hz, 100 Hz, 500 Hz, 1 kHz,
 5 kHz, 10 kHz, 25 kHz and 100 kHz; up to v0.3.9 they stopped at 5 kHz (#234).
 [Tuning steps from, to](#waterfall) (Settings > Display) narrows them to a
 range of them.
@@ -479,7 +543,7 @@ Out of the box:
 | APP | the RX recorder (the app) |
 | KEY | none |
 | MSG | RX recorder on/off |
-| DFN | none |
+| DFN | speech mode |
 | DFL | WF full screen on/off: the waterfall over the whole screen, and back; with the CW decoder's or RTTY's text on the screen, that text over the whole screen too (see [Waterfall](#waterfall)). Up to v0.3.13 DFL had none; a radio whose DFL long press was set in Settings > Keys, to None too, keeps what it was set to. The X6100 hand mic's FIL held does DFL's long press |
 | FST | step down |
 
@@ -489,9 +553,9 @@ press time counted as held: a tap of F1 did its long action (#233).
 
 | Kind | Actions |
 |---|---|
-| Quick | none, screenshot, RX recorder on/off, screen rec on/off, mute, Charger Off/On/Shadow (the [Charger](#general-tab) setting to its next state, shown on the screen, #276), frequency lock on/off, step up, step down, WF mode, WF 3D on/off, WF full screen on/off (the waterfall over the whole screen, and back: see [Waterfall](#waterfall)), CW decoder on/off, CW ZAP (in CW and CW-R, the dial onto the signal the CW Tuner hears, as the CW 1:2 ZAP button; up to v0.3.9 neither was a key action, #196), SWL panel (as the X6100 hand mic's GENE: the broadcast stations on the air within 2 kHz, again the next one), SWL: save channel (as its NW: the station shown saved as a channel; up to v0.3.11 neither was a key action, so an X6200 could not open the panel, #155), ATT on/off, PRE on/off, tuner on/off, tuner tune (transmits a carrier), TUNE ext. tuner on/off (a carrier for a tuner at the antenna, see [TUNE for an external tuner](#tune-for-an-external-tuner)) |
+| Quick | none, screenshot, RX recorder on/off, [RX / SDR](#web-sdrs), screen rec on/off, mute, speech mode, Charger Off/On/Shadow (the [Charger](#general-tab) setting to its next state, shown on the screen, #276), frequency lock on/off, step up, step down, WF mode, WF 3D on/off, WF full screen on/off (the waterfall over the whole screen, and back: see [Waterfall](#waterfall)), CW decoder on/off, CW ZAP (in CW and CW-R, the dial onto the signal the CW Tuner hears, as the CW 1:2 ZAP button; up to v0.3.9 neither was a key action, #196), SWL panel (as the X6100 hand mic's GENE: the broadcast stations on the air within 2 kHz, again the next one), SWL: save channel (as its NW: the station shown saved as a channel; up to v0.3.11 neither was a key action, so an X6200 could not open the panel, #155), ATT on/off, PRE on/off, tuner on/off, tuner tune (transmits a carrier), TUNE ext. tuner on/off (a carrier for a tuner at the antenna, see [TUNE for an external tuner](#tune-for-an-external-tuner)) |
 | Digital modes | RTTY, FT8, WSPR, JS8, SSTV, WeFax, NavTex, RADE |
-| Tools | Cluster, CW Trainer, CW Keyboard, Field Ops, Bands, Propagation, Channels, Scanner, Internet radio, RX recorder, SWR Scan, GPS / Clock, QTH grid, Settings |
+| Tools | Cluster, xOTA Hunter, CW Trainer, Mic Shy, CW Keyboard, CW Console, Mail, Field Ops, Bands, Propagation, Channels, SWL list, Scanner, Internet radio, Zello, SVXConnect, AllStarLink, EchoLink, DMR, D-Star/Fusion, HFDL, Flights, HF Air Band, CB, Weather, RX recorder, SWR Scan, GPS / Clock, QTH grid, Settings |
 
 The hand mic F1 and F2 keys (and the H-22's F3 on the X6200), short and long
 press, are set in the same tab, from the quick actions (all but the
@@ -508,14 +572,18 @@ and a key held while another one was pressed lost its long press.
 
 Frequency lock. The LOCK key (X6100), the X6100 mic's SPCH key, a
 keyboard's Scroll Lock or CapsLock+K, the browser panel's LOCK and any key
-given "Frequency lock on/off" in Settings > Keys (a long press of GEN, APP,
-KEY, MSG, DFN, DFL or FST, a hand mic F key) turn it on and off. The X6200
-has no LOCK key: give it to FST's long press, as on the stock firmware, or
-to another of those. Each turn says "Dial locked" or "Dial unlocked" on the
-screen. The lock is kept with the settings: a radio switched off locked
-starts locked, with LOCK in the frequency strip (up to v0.3.13 every start
-was unlocked, issue #342). Only your own lock is kept, not the hold an app
-has on the dial while it is open.
+given "Frequency lock on/off" in Settings > Keys turn it on and off.
+The X6200 has no LOCK key. You can give the action to FST's long press,
+as on the stock firmware. Each change says "Dial locked" or "Dial unlocked"
+on the screen.
+
+The radio remembers LOCK for each band and mode, including across restarts.
+For example, lock the dial on 20 m USB, then select CW on 20 m. CW stays
+unlocked until you lock it. Select USB again and LOCK comes back. USB and
+USB-D have separate locks, as do CW and CW-R. Both VFOs share the same lock
+on the same band and mode. On upgrading, an existing lock goes with the
+band and mode the radio starts on. An app's hold is never saved.
+
 Held, the X6100's LOCK key restarts the radio's base board instead, a way
 out when the base stops answering: after the long press the screen counts
 down "Keep holding LOCK to restart: 4 s", and the restart comes 5 s after
@@ -528,8 +596,9 @@ Ops' band tune are refused. The band keys, memories, channels (the
 CHANNELS window and the hand mic's UP/DOWN on Channels), cluster spots and CAT
 still tune: they are chosen, and LOCK is there against a knob turned by
 accident. The hand mic's UP/DOWN on Tune are the knob: LOCK stops them.
-LOCK stays on after them. Up to v0.3.11 LOCK refused channels too
-(issue #111).
+A channel recalled with LOCK on keeps the dial locked, even if the
+channel takes you to another band or mode. Other band or mode changes
+bring back the lock saved there.
 - LOCK is left of the frequency; in VISION in front of the locator; in Black
   Metal and Total Black on the right, between the other VFO and the A/B
   badge, and left of the frequency while an app window is open. On the
@@ -551,8 +620,12 @@ one second.
 
 | Key | Mic | Press | Long press |
 |---|---|---|---|
-| 1-9, 0 | both | the band printed on the key (not while an app holds the band). The X6100 mic, on either radio: 1 = 160 m, 2 = 80 m, 3 = 40 m, 4 = 30 m, 5 = 20 m, 6 = 17 m, 7 = 15 m, 8 = 12 m, 9 = 10 m, 0 = 6 m. H-22: 1 = 160 m, 2 = 80 m, 3 = 60 m, 4 = 40 m, 5 = 30 m, 6 = 20 m, 7 = 17 m, 8 = 15 m, 9 = 12 m, 0 = 6 m | memory 1-9 |
-| the dot | H-22 | 10 m (printed 28) | |
+| 1-9 | X6100 | 1 = 160 m, 2 = 80 m, 3 = 40 m, 4 = 30 m, 5 = 20 m, 6 = 17 m, 7 = 15 m, 8 = 12 m, 9 = 10 m | memory 1-9 |
+| 1-9 | H-22 | 1 = 160 m, 2 = 80 m, 3 = 60 m, 4 = 40 m, 5 = 30 m, 6 = 20 m, 7 = 17 m, 8 = 15 m, 9 = 12 m | memory 1-9 |
+| the dot | X6100 | 6 m (50 MHz) | |
+| 0 | X6100 | 2 m (144 MHz) when available | |
+| the dot | H-22 | 10 m (28 MHz) | |
+| 0 | H-22 | 6 m (50 MHz) | |
 | F-INP (H-22: the red F-INP/ENT) | both | the frequency box, see below | |
 | F1, F2 | both | the action set in Settings > Keys > HAND MIC KEYS: F1 steps up, F2 does nothing until it has one | F1 steps down, F2 as set |
 | F3 | H-22 | as F2, with its own action (X6200: Settings > Keys > HAND MIC KEYS) | as set |
@@ -572,7 +645,8 @@ one second.
   is locked. Type the frequency in MHz with the digits and the dot (the
   H-22's dot key), 7.074 for 7074 kHz; CE (the H-22's HOME) deletes the last
   character. F-INP again tunes to it and closes the box; with nothing typed
-  it only closes it.
+  it only closes it. It takes [QO-100](#qo-100)'s frequencies too, 10489.7 or
+  2400.2.
 - In a list or a text box (the WiFi password) the digits, the dot and CE type
   instead.
 - Hand mic UP/DOWN on Tune: each press of UP or DOWN moves the frequency one
@@ -588,9 +662,11 @@ one second.
   Hidden buttons stay hidden, as with the knob. Up to v0.3.12 UP and DOWN
   always recalled channels (issue #300).
 - The H-22's UP and DOWN keys on its side change band like the BAND keys.
-- The X6100's hand mic works on the X6200 too, its keys as in this table: the
-  digits go to the bands printed on them (3 = 40 m) and its dot to none. The
-  radio tells it from the H-22 by the codes the keys send.
+- The X6100's hand mic works the same way on either radio. The X6200
+  tells it from the H-22 by the codes the keys send.
+- A band key selects the printed band unless an app holds the band or
+  the radio cannot tune it. For 2 m the X6100 needs a transverter. The
+  X6200 can also receive 2 m with the WR12 (see [Band keys](#band-keys)).
 - Each key pressed goes into the log as `hand mic: key 0x18 (3)`: its code
   and the key the radio took it for, or "unknown". Not while a text box is
   open, where the digits can be a WiFi password. A key of another mic that
@@ -651,6 +727,7 @@ Bluetooth ones too, which often have no F keys, or only with Fn.
 | S | Settings | main screen |
 | F | The frequency box, as `f`, also in CW, where `f` goes into the CW line | main screen |
 | 1 to 5 | In CW, the MSG > CW messages 1 to 5, keyed from the [CW line](#cw-from-the-keyboard) | main screen |
+| 1 to 8 | The first eight MSG > CW messages, in list order | [CW Console](#cw-console) |
 | 1 to 8 | [JTTY](#jtty)'s macros F1 to F8, as their buttons | JTTY |
 | 1 to 6 | [RTTY](#rtty)'s macros, as their buttons | main screen in RTTY |
 | Up, Down | The next band up or down, as the [BAND keys](#band-keys) | main screen |
@@ -748,9 +825,10 @@ reads CW 1:2, then F5), opens a one-line box near the top,
   `QTH`, `GRIDSQUARE` and `COMMENT`, and so to [Wavelog](#wavelog). The box
   takes 64 characters. Field Ops' Log QSO takes them too, after the call,
   the reports and their reference (issue #195).
-- In CW with the decoder's text on the screen (and in RTTY) the call it
-  confirmed last is in the box already, never one from what RTTY sent. Not
-  in SSB after CW: the call heard in CW stays out.
+- In CW and CW-R the box starts with the [DX call](#cw-decoder) shown on
+  F4, including any correction you made. It takes priority over a cluster
+  spot. In RTTY the decoder offers only a received call. Switching to SSB
+  leaves the CW call behind.
 - With the dial on a [DX Cluster](#dx-cluster) spot, the box opens with the
   spot's call in it, however you tuned there, the main knob too: within
   1 kHz of a spot the waterfall marks in SSB, AM and FM, within 200 Hz in CW
@@ -758,8 +836,8 @@ reads CW 1:2, then F5), opens a one-line box near the top,
   a busy band the call might not be the one you hear, unless one of them is
   a spot you tuned to with the MFK (in the Cluster app, on the cluster column
   or on an alert). A spot tuned with the MFK is also offered while the radio
-  is within 3 kHz of it and no other spot is on the dial. That call comes
-  before the decoder's. Up to v0.3.11 only a spot tuned with the MFK was
+  is within 3 kHz of it and no other spot is on the dial. In CW this applies
+  when DX call is empty. Up to v0.3.11 only a spot tuned with the MFK was
   offered. When the spot's comment has an activity
   reference (a POTA park US-1234, a SOTA summit G/LD-001, a WWBOTA bunker
   B/G-0070, a HOTA one RO-H0390, a WWFF one ONFF-0123) and you log that call
@@ -785,7 +863,11 @@ reads CW 1:2, then F5), opens a one-line box near the top,
 The radio updates itself: Settings > Info > Update, or the Update page of the
 web configurator (System > Update).
 
-- Check asks GitHub for the latest release. Install downloads its update
+- Check asks GitHub for the latest release. Its files are attached after it
+  is published; until this radio's update is there, Check says "vX is out,
+  its update for this radio is not there yet. Check again later." rather
+  than "Up to date", and after a day without it "vX has no update for this
+  radio" (a release for the other radio only) (#760). Install downloads its update
   bundle (the GUI and its FT8 library, the web pages, the helpers and their
   data, about 14 MB),
   checks every file against the project's signature, puts the files in place
@@ -893,7 +975,7 @@ The X6200's window and checks (the X6100's base:
 [below](#the-x6100s-base-firmware)). The update above brings OpenX6X00; the
 base, the radio board's own firmware from Xiegu, is updated apart from it,
 and Xiegu's way takes its own system (two card swaps and its UPGRADE menu,
-see the README's [baseband](../README.md#the-baseband) section). Here it is
+see [The baseband](BASEBAND.md)). Here it is
 done while OpenX6X00 runs, with Xiegu's own steps: the writer does on the
 radio what Xiegu's app 1.0.8 does from MENU > SYSTEM > UPGRADE. More, and how
 it was worked out and tested: [tools/base_update](../tools/base_update/README.md).
@@ -936,6 +1018,18 @@ Where: Settings > Info > Base firmware > Open.
   supply now; then **FLASH NOW** writes it (an unknown file asks once more,
   UNKNOWN: OK?). About half a minute: the window shows the writer's steps,
   every kernel message and the base's serial port once a second.
+- **Xiegu's 1.0.8 comes first.** A base older than 1.0.8 is offered Xiegu's
+  1.0.8 and nothing else, in this window and in the notice at the radio's
+  start, and takes no other file. Get it, Flash it and switch the radio on
+  again. Once the base runs 1.0.8 or newer, the whole list is there, with
+  OpenX6X00's own base. A base whose version could not be read counts as an
+  older one.
+- **Nothing is written under 13.0 V.** `ext` in the top line is the supply at
+  the DC input. Under 13.0 V, and on the battery alone (`ext 0.0 V`), Flash
+  says so and writes nothing, 1.0.8 included. Connect a 13.8 V supply of 3 A
+  or more, then Flash again. Only Recover, below, goes on without a reading:
+  a base without its firmware sends none, so leave the supply connected.
+- These two also hold for a write from a computer over SSH.
 - Then wait: "the base's firmware is running" ten seconds after the write,
   and about three minutes later "the base stopped its stream: it is switching
   the radio off". The radio switches itself off. **Switch it on again**: it
@@ -952,12 +1046,24 @@ downloads or writes one by itself. Turn the switch off and it stops; the
 setting is kept with the others.
 
 - As Xiegu asks for its own update: a 13.8 V supply of 3 A or more and the
-  battery out, and the radio not switched off while it writes.
+  battery out, and the radio not switched off while it writes. The window
+  shows the supply. Without one, or under 13.0 V, Flash writes nothing, as
+  above: `ext 0.0 V` is a radio on its battery alone.
+- **From Xiegu's 1.0.7 or older, write 1.0.8 first**, switch the radio on
+  again, and write OpenX6X00's own base from there. OpenX6X00's own files are
+  longer than any of Xiegu's. Two radios that went to one straight from 1.0.7
+  went dark during the write and stayed dark (issues
+  [#775](https://github.com/Guru-RF/OpenX6X00/issues/775) and
+  [X6200-Baseband #11](https://github.com/Guru-RF/X6200-Baseband/issues/11)).
+  No radio known to have started from 1.0.8 stayed dark. The cause is not
+  known yet.
 - Any release can be written, older ones too: 1.0.8 to 1.0.7 and back has
   been done.
 - A write that fails after the erase leaves the base without its application:
   **Recover** writes it again (the base's bootloader is not erased). Do not
-  switch the radio off before.
+  switch the radio off before. When the radio itself went dark, Recover is out
+  of reach: see
+  [The radio stays dark after a base write](#the-radio-stays-dark-after-a-base-write).
 - Each radio its own files: the writer knows the radio by its device tree,
   writes only that radio's files, and refuses a file named for another radio
   even when asked to take an unknown one.
@@ -965,7 +1071,83 @@ setting is kept with the others.
 From a computer over SSH, the same steps: `tools/base_update/fetch.sh`
 (`fetch.sh ours` for OpenX6X00's own), then `tools/base_update/build.sh` and
 `tools/base_update/flash.sh root@<radio> --check` or `--flash` (`--to 1.0.7`,
-`--to 1.2.4-rfg1`, `--file FILE.xgf`, `--recover`).
+`--to 1.2.4-rfg3`, `--file FILE.xgf`, `--recover`).
+
+#### The radio stays dark after a base write
+
+For an X6200 that went dark while its base was written and no longer starts:
+the logo turns green, for a second or for half a minute, and flashes red
+again, with the card in or out (issue
+[#775](https://github.com/Guru-RF/OpenX6X00/issues/775)). The base's firmware
+is what starts Linux. While it is incomplete no card is read, and Recover,
+which needs the screen or SSH, is out of reach. The base's own bootloader is
+still there, as a base write does not erase it, and it answers on the radio's
+DEV port.
+
+This is only for such a radio. On one that starts, leave the bootloader's menu
+alone.
+
+gdyuldin, whose firmware OpenX6X00's own base comes from, has brought back a
+base with broken firmware this way several times, on an X6200 of hardware
+version 1.0.0. After a write that was cut off, one owner has reported it, for
+one radio (issue [#787](https://github.com/Guru-RF/OpenX6X00/issues/787)): see
+**In the updater**, below.
+
+1. Connect the DEV port to a computer with a USB cable. Two serial ports
+   appear on the computer. For both owners in #775 the base is on Serial B.
+   Serial A is Linux, and silent on such a radio.
+2. Open the base's port in a terminal program at 115200 (PuTTY: Serial, Speed
+   115200). The bootloader's text there begins with
+   `XIEGU/VS bootloader started` and a date, and it waits at
+   `Wait Power KEY...`.
+3. Hold POWER until the radio tries to come on. Press Enter in that window
+   within about two seconds, while it prints
+   `Boot in 2 s, Press ENTER to break`. After `Normal booting...` it is too
+   late: try again.
+4. Go by the words that come up, not by the numbers in front of them. Another
+   bootloader may have another line at 2.
+
+| The base's port shows | Seen on | What to do |
+|---|---|---|
+| A menu with `Start IAP` (`2. Start IAP` there) | gdyuldin's X6200 | Choose `Start IAP`: that is the bootloader's updater |
+| A menu with only `Erase app flash`, `Reboot` and `Exit` | One radio in #775 | No way from this menu into the updater is known: see below |
+| No menu, but `Invalid msp address(F0000000), goto IAP mode`, `IAP started` and `IAP wait connection` | The same radio, later | Choose nothing: the bootloader found no firmware it can start, and its updater is already running |
+
+Which bootloader has which menu is not known. One radio in #787 printed
+`XIEGU/VS bootmenu Jan 11 2025 12:46:45`, then `1. Erase app flash`,
+`2. Start IAP`, `3. Reboot` and `4. Exit`. Another report of that date says
+`XIEGU/VS bootloader started`, and two working X6200s showed no menu.
+
+**With only Erase, Reboot and Exit:** do not choose `Erase app flash`. It takes
+firmware away and puts none back. `Reboot`, `Exit` and switching the radio off
+are safe: the firmware is incomplete already, and the bootloader is not part of
+what a base write erases. They do not repair the base either.
+
+**In the updater** the bootloader waits for the file. One owner got a radio
+back from here (#787). This is what they did on that one radio, not a method
+known to work on others:
+
+- The battery was connected, and the SD card with OpenX6X00 was in the radio.
+- In the bootloader's menu they chose `Start IAP`. The radio's screen came up.
+- There they opened System, then Firmware update. The `.xgf` file was already
+  listed.
+- They chose Update, and the radio came back.
+
+These are menus of Xiegu's own system, not of OpenX6X00.
+[Their photo](https://github.com/Guru-RF/OpenX6X00/issues/775#issuecomment-8286072933)
+after `Start IAP` shows that screen, with `BASEBAND DISCONNECTED` and 13.6 V
+on it. The Firmware update they used is not in that photo.
+
+When the radio's screen stays dark instead, this is where the written
+steps end. How gdyuldin sends the file from the computer is not written down
+anywhere we know of, so it is not here either. The updater does not start an
+XMODEM transfer by itself (#775). Type nothing there: it takes single letters
+as commands, and one of them erases. The radio can be switched off.
+
+Please add to #775 the first line your bootloader prints and its menu exactly
+as it shows it, numbers included. The missing steps come here once they are
+known. When the computer finds no serial port and the radio never shows a
+light, USB cannot recover it: it needs repair by Xiegu or your dealer.
 
 ### The X6100's base firmware
 
@@ -989,16 +1171,88 @@ low while the base is reset, as Xiegu's own X6100 updater does. More in
   An X6200 file is refused.
 - As Xiegu asks: a 13.8 V supply of 3 A or more, the battery out, and the
   radio not switched off while it writes.
+- See to the supply yourself: on an X6100 the writer does not check it, nor
+  which version the base runs. Those two rules are the X6200's. gdyuldin's
+  patched base r13 reports its supply as 0 V, and is written over like any
+  other.
 - Checked on one X6100 on 15 November 2026: the test base written and
   Xiegu's V1.1.8 back, the base's calibration the same after each.
 
 ## Main screen
+
+### Web SDRs
+
+Press and release **APP**, then hold the button labelled **Frequency** for
+one second. With all apps visible, that's F4 on the first APP page. Look
+on the bottom bar, even when the icon grid is open. You can also assign
+**RX / SDR** to a front key in **Settings > Keys**.
+
+The **RX / SDR** shortcut appears on the right of the waterfall when
+you have added a receiver or a web receiver is currently selected.
+With a pointer, tap or click it to open the list.
+
+Turn the MFK to move between buttons and press it to choose. The list
+scrolls as you turn. **Radio** is first and is selected every time the
+radio starts. Connect to WiFi or Ethernet to listen to a web receiver.
+Two UberSDRs are already in the list.
+
+| Name | Receiver URL |
+|---|---|
+| TEL | https://on6ure-tel.tunnel.ubersdr.org/ |
+| BTL | https://on6ure-btl.tunnel.ubersdr.org/ |
+
+Choose a name to listen on the speaker. The remote dial starts at the local
+frequency. Turn the main knob to tune, or select the frequency to enter Hz.
+Choose **Step** to change the step and the mode button to cycle through USB,
+LSB, AM and FM. VOL sets the volume. Choose **Receiver** to compare another
+receiver at the same frequency. The local VFO stays where you left it.
+
+**PTT is disabled while a web receiver is selected**, including while
+connecting or disconnected. Choose **Reconnect** to try again, or **Radio**
+to stop listening and return to local audio and the local VFO. On OpenWebRX
+the frequency must be within the current receiver profile. On WebSDR it
+must be in one of the bands the site offers. If the screen says **Outside
+receiver band**, change the frequency and choose **Reconnect**.
+
+To program a receiver, choose **Add SDR**. Press **Kind** to cycle through
+KiwiSDR, Web-888, UberSDR, OpenWebRX and WebSDR. Enter a **Name** and the
+receiver's base **URL** including `http://` or `https://` and any port or
+path. Choose **Save**. The list holds up to 32 receivers. **Delete** followed
+by **Confirm?** removes an entry, including TEL or BTL.
+
+**Callsign** and **Password** are optional. For a private KiwiSDR or
+Web-888 channel enter the listener password and, if required, your callsign.
+UberSDR accepts a bypass password. WebSDR uses the callsign as the listener
+name. Use HTTPS where available. HTTP sends credentials in clear text.
+The list is a private file on the card, excluded from the web Files page.
+Anyone with the card can read it.
 
 ### Band keys
 
 The BAND keys (and the hand mic's long UP/DOWN, a keyboard's CapsLock+Up and
 Down, the Walkie Talkie's Band buttons, the browser panel) step through the
 active bands of the band list, from the frequency up or down.
+
+Under **Settings > General > Station**, **Band keys follow current mode**
+and **Main dial follows mode** are separate options. Both start off.
+Enter group names in the web configurator under **Frequencies > Bands**.
+Under **Settings > General > Station > Band group** on the radio,
+choose a name, **None** for ticked bands with a blank Group, **All** for
+ticked bands with any group name, or **Default (no filter)** for every
+ticked band.
+If the group is renamed or emptied, the keys report that no bands are
+available. Select the new group or **Default (no filter)** to resume.
+
+With mode following on, the BAND keys remember separate SSB and CW
+frequencies per band and VFO. They skip a destination saved with split on
+and no TX shift, keeping its two VFOs together. The main dial skips split
+destinations and follows matching segments of the built-in plan. Outside
+that plan the dial tunes normally, including on CB and through a transverter.
+
+At a crossing the dial leaves room for the TX filter on the occupied side
+of an SSB signal and a key tone on both sides of a CW carrier. A segment
+too narrow for that margin is skipped. These are tuning aids. Check the
+occupied bandwidth and local operating limits before transmitting.
 
 - A BAND key steps on the press, as on the stock firmware, and held it goes
   on: the next band half a second later, then one every 0.3 s, until it is
@@ -1152,7 +1406,9 @@ says, in plain words.
   in TX. That holds until the WR12 answers that it is back in its bypass
   (and 50 ms more, for its relay), or has been unplugged for 3 s (back
   sooner, after a reset on USB, it is set up again first); a WR12 that stops
-  answering keeps it held. For just as long the base itself is told to key
+  answering keeps it held. One exception: with [QO-100](#qo-100) received
+  through it and a TX IF of its own, the WR12 goes into its bypass for each
+  transmission the radio's software keys, and out of it again after. For just as long the base itself is told to key
   nothing outside its own band table (160 to 6 m, as Xiegu's firmware always
   has it), before the radio's receiver goes onto the IF, so the hand mic's
   PTT does not even close its TX relay. It is told the way back once TX goes
@@ -1244,16 +1500,23 @@ its battery. So the warning, the 30 s, the charger and the save are done
 minutes before the cut, also when a transmission at the end brings it nearer.
 The X6100 keeps 6.0 V.
 
-The battery sags under the TX current, and the readings on TX count too, so
-with a few % left a transmission can bring the warning. Back at 7.2 V (the
-X6100: 6.2 V) before the 30 s are over, or on a supply (on the X6200 one the
-radio reads at 12.0 V or more, see below), the power-off is called off. So on
-the X6200 a short transmission that pulls the battery to 7.0 V ends the run
-once it rests at 7.1 V, and one that keeps it at 7.0 V or under for the 30 s
-(WSPR, SSTV, a long over) ends it in the middle of the transmission, however
-high the battery rests. How far a transmission pulls it down on battery has
-not been measured; in the run above, 7.2 V came half an hour before the
-power-off.
+The battery sags under the TX current, and the readings on TX count too, so a
+transmission that pulls it to 7.0 V (the X6100: 6.0 V) starts the 30 s. Back
+at 7.2 V (the X6100: 6.2 V) before they are over, or on a supply (on the X6200
+one the radio reads at 12.0 V or more, see below), the power-off is called
+off. The warning waits for the end of the transmission: with the battery back
+up within 5 seconds after it, no warning is shown. If the battery stays down,
+the warning comes then, with the seconds that are left. It never waits longer
+than 15 of the 30 s, so in a long transmission it comes during it. Up to
+v0.3.16 it came at once: on an X6200 at 82 %, each FT8 transmission at 4.9 W
+showed "Low battery! Turning off in 30s." (issue #500).
+
+So on the X6200 a short transmission that pulls the battery to 7.0 V ends the
+run once it rests at 7.1 V, and one that keeps it at 7.0 V or under for the
+30 s (WSPR, SSTV, a long over) ends it in the middle of the transmission,
+however high the battery rests. How far a transmission pulls it down on
+battery has not been measured; in the run above, 7.2 V came half an hour
+before the power-off.
 
 On the X6200 a supply the radio reads under 12.0 V does not stop the
 power-off: External in the POWER box of the [Info tab](#info-tab), or the
@@ -1342,6 +1605,17 @@ configurator's Display page). What the box shows (issues #108 and #119):
 
 On battery when low the voltage turns red, as the % does. With no battery
 fitted the box shows the supply's voltage whatever the choice.
+
+**Low external voltage** is next to Power display in Settings > Display >
+MAIN SCREEN. It starts at **Off**. Set a threshold in 0.1 V steps, or move
+the slider back to zero to switch it off. With a threshold of 12.0 V, for
+example, only the external voltage figure changes colour at 11.9 V or below.
+It returns to its usual colour at 12.0 V or above.
+
+Choose **Volts** or **% + V** to keep the warning in view. With **Alternate**
+it appears only while the voltage is on screen. The warning uses the
+voltage the radio reads at DC IN and leaves the internal battery warning,
+charging and transmit power unchanged.
 
 The "~" stays until the radio has seen at least 2 hours of discharge or 2 full
 charges. Until then take the time as a rough guess.
@@ -1532,17 +1806,70 @@ Where: Settings > General > CONTROLS > Per band S-meter cal.
   version, each keeps its own until you set one of them: then both take
   that one.
 
+### FM on the X6100
+
+Two things about NFM depend on the X6100's [base](BASEBAND.md#x6100). Both
+were tested on a PC, not yet on a radio.
+
+**The line beside the middle of the waterfall** (Xiegu's base 1.1.9 or
+later). Up to v0.3.17 NFM had a loud, fast rattle there on any frequency,
+with or without an antenna, and the S-meter jumped with it (#734, #727). A
+receiver like this one hears itself where its oscillator is, that base leaves
+it in, and the oscillator was on the dial: in the middle of the FM channel.
+Now it is 12.5 kHz below the dial in NFM, outside the widest filter, by the
+base's IF shift. Xiegu's own system for that base (1.2.0) does the same with
+its Center mode off, which is how it comes. In the other modes nothing
+changes.
+
+- The VFO line and the filter are 12.5 kHz to the right of the middle. The
+  frequency shown is the one you listen on, and you transmit there.
+- NFM has zoom 1 and 2: closer in, the line would be off the picture. With
+  Zoom and step per mode off, the zoom stays at 2 after NFM.
+- An IF shift you had set for the band (the MFK 2:4 page) is kept, and back
+  when you leave NFM. One of 12 kHz or more is used in NFM as it is, a smaller
+  one to the left puts the line on the left. Turned in NFM, it holds until the
+  mode or the band changes and is not saved; near 0 the rattle is back.
+- In split, with a [TX shift](#tx-shift) (a repeater) and on
+  [QO-100](#qo-100) with two IFs, the oscillator stays on the dial and the
+  rattle can still be there: where that base transmits in split with an IF
+  shift has not been measured.
+- Older bases of Xiegu's have no IF shift for this. The patched base (r8 on)
+  takes the oscillator's own signal out itself.
+
+**The squelch** (every base of Xiegu's for the X6100). SQL goes to the base,
+which mutes the other modes with it but not FM, so in NFM it did nothing
+(#727). There OpenX6X00 now does it, from the S-meter: NFM is heard from S1
+plus 1 dB for each step of SQL.
+
+| SQL | 0 | 12 | 24 | 36 | 48 | 88 |
+|---|---|---|---|---|---|---|
+| Opens at | always open | S3 | S5 | S7 | S9 | S9+40 |
+
+It opens at once, and closes when the signal has been 2 dB under that for
+0.2 s. It mutes the speaker and wired headphones. What the radio gives
+elsewhere goes on: Bluetooth headphones, the browser Panel, TCI, recordings,
+the decoders and the voice links. The X6200 and the patched base (from r2 on)
+mute FM in the base, as before.
+
 ### Waterfall
+
+On the X6200, press **Span +** at zoom 1 (100 kHz) for 192 kHz and
+again for 384 kHz. **Span -** goes back. The MFK's Spectrum Zoom and the
+browser Panel's ZOOM, pinch and Ctrl + wheel use the same steps. At 384 kHz
+the 512 points are 750 Hz apart. Use that view to find a busy part of the
+band, then zoom in to separate nearby signals. The X6100 stops at 100 kHz.
 
 Where: Settings > Display > WATERFALL.
 
 | Option | What it does |
 |---|---|
+| Waterfall | On by default. Turn it off to hide the main waterfall and skip it when you hold DFL. The spectrum keeps its own setting. The radio remembers your choice. Walkie’s mini waterfall has a separate switch. |
 | Mode | Centered keeps the VFO in the middle; Fixed keeps the span (below) |
 | Jump at, Jump to | shown with Fixed: when the view moves on, and where the VFO line goes then (below) |
+| Cursor | off by default; the dial moves the VFO line and where you listen, and the radio's oscillator stays where it is (below). Shown only on an X6100 whose base has an IF shift: 1.1.9 or later, or the patched base from r8 on |
 | Auto level, offset | the levels follow the noise floor; the offset makes it darker or brighter |
 | Min / max | the manual levels, used when auto level is off |
-| Line, zoom | a line on the VFO; zoom with the waterfall instead of the span |
+| Line, zoom | The line marks the VFO. With zoom off, the waterfall stays at 100 kHz for narrower spectrum views. It follows 192 and 384 kHz on the X6200. |
 | Smooth scroll | scrolls by pixels instead of lines |
 | Speed | 3 = 15 lines/s (default), 4 = 20, 5 = 30; 2 = 7.5 and 1 = 5 average the frames into a line: less noise and less CPU |
 | 3D | the last 6 seconds as traces one behind the other, the newest in front (below); on by default, off for the flat waterfall; off and greyed under Amber Trey, which draws no 3D |
@@ -1647,13 +1974,115 @@ band), or a new zoom or filter that leaves the line out, centres the view,
 whatever Jump to is. With Smooth scroll on, the
 picture slides to its new place; the line still moves a step at a time (#10).
 
+Cursor (X6100 with base 1.1.9 or later, or the patched base from r8 on; off
+by default) is what Center mode off is in Xiegu's 1.2.0 (#243). In Centered
+and in Fixed mode the radio's oscillator follows the dial at every step, and
+the radio's own carriers (birdies) go along with it. With Cursor on the
+oscillator stays where it is: the dial moves the VFO line and the frequency
+you listen on inside the span already received, and the picture stands still,
+birdies included.
+
+- The frequency shown is the one you listen on, and you transmit there.
+- The line goes up to 40% of the span from the centre: just under 40 kHz at
+  zoom 1, 10 kHz at zoom 4, 5 kHz at zoom 8. The base can listen no further
+  from its oscillator than 40 kHz. The step that would take the line further
+  moves the oscillator, once: the line is in the centre again, and you tune on
+  from there. A zoom in that would leave the line outside does the same.
+- The main knob tunes like this, and so do the hand mic's UP/DOWN on Tune and
+  a keyboard's - and =. Every other way to a frequency (a spot, a channel,
+  CAT, the browser Panel, a frequency typed in) moves the oscillator with it,
+  as without Cursor, and so does the dial while you transmit: the line stays
+  where it is on the picture. The BAND keys start with the line in the centre.
+- With steps under 100 Hz the oscillator moves by up to 50 Hz around its
+  place. The IF shift goes in steps of 100 Hz, and the oscillator makes up the
+  rest, so you listen on the frequency shown.
+- It works with the base's IF shift: the MFK 2:4 page shows how far the line
+  is from the oscillator. Turned there while Cursor is on, the oscillator moves
+  and the dial stays, and the value is not saved. An IF shift you had set for a
+  band is kept: the line then starts that far from the centre, and it is back
+  when you turn Cursor off.
+- In NFM with Xiegu's base the line stays 12 kHz or more from the oscillator
+  ([why](#fm-on-the-x6100)): the step that would bring it nearer moves the
+  oscillator, and so does a BAND key.
+- Mode, Jump at and Jump to do nothing while Cursor is on.
+- At zoom 5 to 8, with the line near the end of its room, part of an SSB
+  passband lies outside the span the base sends. The S-meter is measured from
+  that span, so it reads a little low there.
+
+The X6200's base cannot listen away from its oscillator, nor can an X6100's
+base before 1.1.9: there the setting is not shown. It is set on the radio; the
+web Display page does not have it. Not yet run on a radio.
+
 Over the waterfall. Where: Settings > Display > MAIN SCREEN.
 
 | Option | What it does |
 |---|---|
 | Band plan | the band plan's segments in a strip at the top (which plan: see [Band plan](#band-plan)) |
+| Calling marks | regional calling frequencies in place of DX tags |
+| Custom markers | show your saved labels. **Edit markers** opens the list |
+| Hold VOL to mark | hold the volume knob to open the marker prompt at the dial frequency (off by default) |
+| Memory channels | mark saved [channels](#channels) by name on the waterfall and spectrum (off by default) |
 | Cluster spots | the DX cluster calls at their frequencies (see [DX Cluster](#dx-cluster)) |
 | Cluster column | the spot list in a box on the right |
+
+**Custom markers**
+
+Personal labels are visible by default. The list starts empty.
+The VOL shortcut is off by default.
+
+Turn on **Hold VOL to mark** under Settings > Display > MAIN SCREEN. On
+the main screen while receiving, hold VOL for about 0.4 seconds. The
+prompt takes the dial frequency once when it opens. Opening it saves nothing.
+
+- At a frequency without a personal marker, enter a name below the
+  frequency. The on-screen keyboard switches to lowercase after the first
+  letter. Tap **ABC** for more capitals or **abc** to start in lowercase.
+  Tap the **check mark** at bottom right to save a yellow marker for the
+  current region. Tap the **keyboard icon** at bottom left to cancel
+  without saving. On a USB keyboard, use **Enter** to save
+  or **Esc** to cancel. A built-in calling mark at that frequency stays intact.
+- At the exact frequency of a personal marker for this region or all
+  regions, a popup over the dial shows its name, frequency and region.
+  Choose **Edit** or **Delete**. **Cancel** returns to the dial unchanged.
+  - **Edit** opens the saved name and frequency. Tap either value to change
+    it. Type a frequency in whole Hz or turn the **main dial** with the
+    numeric keypad open. Each click adds or subtracts the step shown above
+    the field. The step comes from the radio when you open the keypad.
+    The dial changes only the number on screen, without acceleration,
+    snapping or band changes. The **check mark** or **Enter** accepts
+    that field. The **keyboard icon** or **Esc** cancels just that
+    field. On the numeric keypad the keyboard icon is at the top right.
+    Choose **Save** to apply both values or **Cancel** to discard all edits.
+    Moving a marker keeps its region and colour and leaves the radio tuned
+    to the same frequency.
+  - **Delete** opens a confirmation with **Cancel** selected. Check the
+    marker, then choose **Delete** to remove it or **Cancel** to keep it.
+
+A short VOL press keeps its usual action. The shortcut takes priority over
+the usual long press on the receiving main screen. The MFK is unchanged.
+
+With the shortcut off, use **Edit markers** in the same settings card.
+The picker lists markers saved for the active region or all regions.
+Choose **New at dial** or a saved marker. Enter the frequency in whole Hz,
+or choose **Use dial** to copy it. Choose a colour and one region or all
+regions. The US presets use Region 2. Choose **Add** or **Save** to apply.
+
+In the web configurator, **Frequencies > Markers** shows the built-in
+calling marks for the current plan. Search by label, MHz or whole Hz.
+The list is read-only and follows Auto and US licence presets even when
+calling marks are hidden on the waterfall.
+
+The editor shows personal markers for the current region and those shared
+with **All regions**. New markers default to the current region. A personal
+label takes priority at the same frequency. Removing it leaves the built-in
+reference intact. Neither kind of marker tunes the radio.
+
+There are 32 personal slots across all regions. Names can use up to 24 UTF-8
+bytes. CSV export includes all saved personal markers. Import previews the
+current region and shared rows. **Replace shown rows** preserves markers
+specific to other regions. If the region changes during an edit, switch
+back to finish or choose **Reload** to discard the draft. Reload after a
+conflict with the other editor.
 
 Zoom and step per mode. Where: Settings > Display > MAIN SCREEN (also on the
 web configurator's Display page).
@@ -1676,9 +2105,10 @@ Step per zoom. Where: Settings > Display > MAIN SCREEN, under Zoom and step
 per mode (also on the web configurator's Display page; off by default;
 issue #132).
 
-- On: each zoom (100, 50, 25 and 12.5 kHz) keeps the last tuning step you
-  chose at it with FST, and a zoom change brings that step back: for
-  example 1 kHz at 100 kHz and 10 Hz at 12.5 kHz, set once each.
+- On: each span (100, 50, 25 and 12.5 kHz, plus 192 and 384 kHz on the
+  X6200) keeps the last tuning step you chose at it with FST. A zoom change
+  brings that step back, for example 1 kHz at 100 kHz and 10 Hz at 12.5 kHz,
+  set once each.
 - A zoom where no step was chosen yet keeps the step in use, and takes it
   as its own. Turned on, the option takes the step in use for the zoom in
   use.
@@ -1691,7 +2121,7 @@ issue #132).
   the same step at another zoom: CW left on 1 kHz came back with 100 kHz
   from SSB on 1 kHz, and the main knob went from 14.069.000 to 13.900.000
   (issue #348).
-- A zoom between those four, which CAT or the browser panel can set, keeps
+- Intermediate zoom factors (3, 5, 6 or 7) set through the Panel API keep
   the step in use.
 
 Tuning steps from, to. Where: Settings > Display > MAIN SCREEN, under Step
@@ -1742,8 +2172,7 @@ band plan strip, the scale's lines, the cluster spots and the cluster column;
 the top bars, the frequency strip, the S-meter, the spectrum and the buttons
 are out of sight. Off by default, and not kept over a restart.
 
-- On and off: give a key "WF full screen on/off" in Settings > Keys (the long
-  press of GEN, APP, KEY, MSG, DFN, DFL or FST, or a hand mic F key). The same
+- Give a key "WF full screen on/off" in [Settings > Keys](#keys-tab). The same
   key goes back. Out of the box it is DFL's long press (and so the X6100
   hand mic's FIL held), see [Buttons and knobs](#buttons-and-knobs).
 - A tag in the bottom left corner keeps the frequency and the mode in sight.
@@ -1906,7 +2335,7 @@ iaru-r3.org), 47 CFR Part 97 of the FCC (ecfr.gov) and the ARRL band plan
 Records the screen and the audio to an AVI file (MJPEG video, 800x480,
 8 frames/s, mono audio).
 
-- Start and stop: APP 3:6 > Screen rec (the button reads Stop rec while
+- Start and stop: APP 3:8 > Screen rec (the button reads Stop rec while
   recording), or a long-press action (screen rec on/off).
 - Files: `/mnt/screenrec/screen-YYYYMMDD-HHMMSS.avi`. The web configurator's
   Gallery lists them and can convert them to MP4.
@@ -2023,12 +2452,17 @@ shift row after a band change, the labels in another language.
 
 | Card | Options |
 |---|---|
-| STATION | First-start guide (Start runs the [first-start guide](#first-start-guide) again), callsign (an empty field clears it), QTH locator, Country (the country you operate from, "-" for none, the default; the names in the screen's language, from the Unicode CLDR; the MFK goes down the list to the last one, its lines a little closer together than in a short list, where up to v0.3.13 it stopped scrolling at Suriname, issue #310; the band plan's Auto takes its region when the GPS and the locator do not tell, see [Band plan](#band-plan); the [CB](#cb) app takes its plan until one is chosen there), Band plan (Auto, Region 1, 2 or 3, US Extra, Advanced, General or Technician: see [Band plan](#band-plan)), Weather from (where APP > Weather, its notices and the web Weather page ask the weather for: Auto, the default, where the radio is; Locator, the QTH locator whatever the GPS says; Typed, the Weather place below), Weather place (degrees, "50.85, 4.35" or "34.9S 56.16W", or a locator, typed with the keyboard; typing one sets Weather from to Typed, an empty field clears it and Weather from goes back to Auto; see [Weather](#weather)), Units (Per app, the default, Metric or US: the whole radio's distances, speeds and heights, see [Units](#units)), Weather units (Metric, the default, or US: °F, mph, inHg, inches and miles in APP > Weather, its notices and the web Weather page, which sets it too, while Units is Per app; see [Weather](#weather)), Mode from band plan (the knob turned into another band plan segment sets its mode: CW in a CW segment, the band's sideband in a phone segment; SSB and CW only), Independent VFOs (VFO A and VFO B each keep their own band, frequency and mode: a band key moves the VFO you are on only, the VFO key brings the other one's band back, A=B copies everything to the other VFO; off, a band key brings both VFOs of that band, and a VFO tuned into another band leaves the other as it was, see [Band keys](#band-keys)) |
+| STATION | First-start guide (Start runs the [first-start guide](#first-start-guide) again), callsign (an empty field clears it), QTH locator, Country (the country you operate from, "-" for none, the default; the names in the screen's language, from the Unicode CLDR; the MFK goes down the list to the last one, its lines a little closer together than in a short list, where up to v0.3.13 it stopped scrolling at Suriname, issue #310; the band plan's Auto takes its region when the GPS and the locator do not tell, see [Band plan](#band-plan); the [CB](#cb) app takes its plan until one is chosen there), Band plan (Auto, Region 1, 2 or 3, US Extra, Advanced, General or Technician: see [Band plan](#band-plan)), Weather from (where APP > Weather, its notices and the web Weather page ask the weather for: Auto, the default, where the radio is; Locator, the QTH locator whatever the GPS says; Typed, the Weather place below), Weather place (degrees, "50.85, 4.35" or "34.9S 56.16W", or a locator, typed with the keyboard; typing one sets Weather from to Typed, an empty field clears it and Weather from goes back to Auto; see [Weather](#weather)), Units (Per app, the default, Metric or US: the whole radio's distances, speeds and heights, see [Units](#units)), Weather units (Metric, the default, or US: °F, mph, inHg, inches and miles in APP > Weather, its notices and the web Weather page, which sets it too, while Units is Per app; see [Weather](#weather)), Mode from band plan (the knob turned into another band plan segment sets its mode: CW in a CW segment, the band's sideband in a phone segment; SSB and CW only), Independent VFOs (VFO A and VFO B each keep their own band, frequency and mode: a band key moves the VFO you are on only, the VFO key brings the other one's band back, A=B copies everything to the other VFO; off, a band key brings both VFOs of that band, and a VFO tuned into another band leaves the other as it was, see [Band keys](#band-keys)), RTTY, WeFax, NavTex on current dial (see [Opening a mode](#opening-a-mode)) |
 | DATE / TIME | date, time, time zone, 12-hour clock (the clock at the top right as `1:05:30 PM`, off as `13:05:30`, the default; VISION shows `1:05 PM`, Ops Room's digits the hours 1 to 12 without AM or PM; Field Ops' clock and its QSO times and Walkie Talkie's clock follow it, `1:05 PM`; the logs, FT8 and the other digital modes stay on UTC; #54) |
+| NETWORK GPS | GPS from network and NMEA TCP port (50000 by default). Takes the phone's position for this session. See [GPS / Clock](#gps--clock). |
 | CONTROLS | Freq acceleration, Accel. onset, Charger (Off, On, Shadow), Per band S-meter cal, TX shift of the band the radio is on (see [TX shift](#tx-shift)), Walkie Talkie (see [Walkie Talkie mode](#walkie-talkie-mode)) |
 | TRANSVERTERS | two transverters: from, to, shift in MHz; a shift of 0 is off, the default on both radios (see [Amateur bands only](#amateur-bands-only) and [WR12 receiver](#wr12-receiver-x6200)); TX power limit, W: Off, or 0.1 W up to the radio's top (see [Transverter TX power limit](#transverter-tx-power-limit)) |
+| QO-100 | Satellite frequencies (off by default), RX IF of 10489.500 and TX IF of 2400.000, MHz: the satellite's frequencies on the screen and in the log, the radio on the converters' IF (see [QO-100](#qo-100)) |
 | WR12 RECEIVER | the X6200 only: WR12 on HOST (see [WR12 receiver](#wr12-receiver-x6200)) |
 | TCI SERVER | on/off, Port / Status (the port, "connected" while a client is), Connected from (the address of each client connected), Clients (Operate or Listen only), Ask before TX (on by default) and Allowed with Forget all (see [TCI server](#tci-server)) |
+| WFVIEW SERVER | [wfview](#wfview-server) switch, user name and password. Off by default |
+| HAMLIB NET RIGCTL | Dial and mode enables [Hamlib NET rigctl](#hamlib-net-rigctl) on TCP port 4533. Off by default |
+| SVXLINK REPEATER | Repeater (Off, the default, Transmit, Receive or Simplex), Status, Reflector, Reflector's CA, Node callsign, Talkgroup, Password, TX time limit, CW ID and CTCSS tone: the radio as a node on an SvxLink reflector (see [SvxLink repeater](#svxlink-repeater)) |
 | TEXT LOG | Keyboard modes (on by default), Size limit (1-100 MB, 10 MB by default): what PSK, Olivia, Contestia, JTTY and RTTY receive and send, on the card (see [Text log of the keyboard modes](#text-log-of-the-keyboard-modes)) |
 
 #### Units
@@ -2089,8 +2523,7 @@ Whether the base charges: External on the [Info tab](#info-tab), for example
 "12.1 V  charging".
 
 From a key, without opening Settings: give a key "Charger Off/On/Shadow" in
-Settings > Keys (the long press of GEN, APP, KEY, MSG, DFN, DFL or FST, or a
-hand mic F key). Each use takes the setting to its next state, Off, On,
+[Settings > Keys](#keys-tab). Each use takes the setting to its next state, Off, On,
 Shadow and round to Off, tells the base at once as the row in Settings does,
 and says the new state on the screen, "Charger: Shadow" (issue #276).
 
@@ -2108,16 +2541,13 @@ sign and a time to full for its first minute on the supply, then the plug,
 issue #108.)
 
 Zone. Where: Settings > General > DATE / TIME > Zone. The change applies at
-once; summer time follows by itself where the zone has it. 24 zones, UTC then
-west to east: UTC, Pacific/Honolulu (HST), America/Anchorage (AKST/AKDT),
-America/Los_Angeles (PST/PDT), America/Denver (MST/MDT), America/Chicago
-(CST/CDT), America/New_York (EST/EDT), America/Sao_Paulo (BRT),
-America/Buenos_Aires (ART), Europe/London (GMT/BST), Europe/Lisbon, Canary
-(WET/WEST), Europe/Rome (CET/CEST), Europe/Athens (EET/EEST),
-Africa/Johannesburg (SAST), Europe/Moscow (MSK), Asia/Kolkata (IST),
-Asia/Singapore (SGT), Asia/Shanghai (CST), Australia/Perth (AWST), Asia/Seoul
-(KST), Asia/Tokyo (JST), Australia/Brisbane (AEST), Australia/Sydney
-(AEST/AEDT), Pacific/Auckland (NZST/NZDT).
+once; summer time follows by itself where the zone has it. The list has a zone
+for every clock in use, UTC then west to east, each by a city and its letters,
+or its hours from UTC where it has none: America/Denver (MST/MDT),
+America/Phoenix (MST, Arizona: no summer time), Asia/Dubai (UTC+4). Not your
+city in it? Take one that keeps the same time. The list comes from the time
+zone database; when a country changes its rules, the zone you chose follows
+with the update that has them.
 
 Per band S-meter cal: see [S-meter](#s-meter). TCI SERVER: see
 [TCI server](#tci-server).
@@ -2129,7 +2559,7 @@ Per band S-meter cal: see [S-meter](#s-meter). TCI SERVER: see
 | BACKLIGHT | Timeout (0 off), Brightness (see below), buttons brightness (Always Off, Always On, Temporarily On), Screensaver (None, Matrix rain), Screensaver (min) (with a screensaver: 1-120 minutes without use), Rain speed (Normal, Slow, Very slow), Screen off (min) (minutes without use, 0 never; the key that wakes it does nothing else), Screen always off (the screen stays dark for a radio run from the VFO-Knob or a browser, no screensaver; POWER shows it for the blank time, a minute at least); see [Screensaver](#screensaver); Panel stripes fix (off by default; see [Panel stripes fix](#panel-stripes-fix)) |
 | SPECTRUM | Spectrum; with it on Fill, Peaks, Fill gradient, Fill by level, Filter colour, Filter shade, Shaded part, Height (see [Waterfall](#waterfall)) |
 | WATERFALL | see [Waterfall](#waterfall) |
-| MAIN SCREEN | Band plan, Cluster spots, Cluster column, Broadcast names, S-meter type, S-meter colours, Needle lamp, Birdies (see [Birdie Cal](#birdie-cal)), Zoom and step per mode, Step per zoom, Tuning steps from, to (see [Waterfall](#waterfall)), Power display (% + time, Volts, Alternate, % + V; see [battery time](#battery-time)), Callsign (see below), CW tune and WPM (Spectrum, Frequency strip; see [CW decoder](#cw-decoder)) |
+| MAIN SCREEN | Band plan, Calling marks, Custom markers, Edit markers, Hold VOL to mark, Memory channels, Cluster spots, Cluster column, Broadcast names, Band name from list, S-meter type, S-meter colours, Needle lamp, Birdies (see [Birdie Cal](#birdie-cal)), Zoom and step per mode, Step per zoom, Tuning steps from, to (see [Waterfall](#waterfall)), Power display (% + time, Volts, Alternate, % + V; see [battery time](#battery-time)), Low external voltage (Off by default), Callsign (see below), CW tune and WPM (Spectrum, Frequency strip), [CW bar position](#cw-decoder) (Top, Middle, Bottom) |
 | INTERFACE | Popups Freq/Info/TX, Icon menus, Knob info, Hide buttons (Off, After 3 s, After 5 s, After 10 s), Keep knob lines, Knob press: next control, Theme, Font, Language, Decoder text, FT8/FT4 info |
 
 - Timeout (0 off), Brightness: the seconds without a key or a knob before
@@ -2170,9 +2600,11 @@ Per band S-meter cal: see [S-meter](#s-meter). TCI SERVER: see
   stay on the screen when the buttons hide.
 - Knob press: next control (Off by default): a short press of VOL or the
   MFK takes the next control on its list, a long one chooses or changes
-  (see [Buttons and knobs](#buttons-and-knobs)).
+  (see [Controls](#controls)). When [Hold VOL to mark](#waterfall) is
+  enabled, holding VOL on the receiving main screen opens the marker
+  prompt instead. The short press keeps its usual action.
 - Theme: see [Themes](#themes). A new theme applies at once, without a restart.
-- Font: Sony Sketch, Roboto or DejaVu (default). A new font applies at once.
+- **Font** offers Hack (default), Roboto or DejaVu. A new font applies at once.
   Themes with their own font (Classic, Black Metal, Total Black, 1bit,
   Amber Trey, a theme file that sets one) keep it.
 - Language: English (default), Español, Français, Nederlands, 简体中文; see
@@ -2181,6 +2613,9 @@ Per band S-meter cal: see [S-meter](#s-meter). TCI SERVER: see
   the frequency strip shows "BC <station name>" in a light blue box instead
   of the band name. The names come from the broadcast list (see the
   [Info tab](#info-tab)).
+- **Band name from list** (off by default) shows the first matching name
+  from the web Bands page in the upper left, even for an unticked band,
+  and keeps the usual label when no band covers the tuned frequency.
 - Callsign (off by default, from v0.3.13; issue #292): your callsign
   (Settings > General > STATION, a CB call too) small on the main screen,
   in the theme's dim text colour: a reminder of the call you use, portable
@@ -2235,6 +2670,10 @@ Per band S-meter cal: see [S-meter](#s-meter). TCI SERVER: see
   keeps them over the spectrum or the waterfall, as before. Frequency strip
   puts them in the strip between the band and the frequency; see
   [CW decoder](#cw-decoder).
+- If the trace covers the tuning bars, use CW bar position to move them.
+  With the spectrum on and CW tune and WPM set to Spectrum, choose Top
+  (the default), Middle or Bottom. The radio remembers your choice when
+  you switch to Frequency strip and back. The WPM reading stays in place.
 
 All these options are also on the web configurator's Display page.
 
@@ -2316,8 +2755,10 @@ minutes, the screen dark after 30).
   radio either. In CW a keyboard's paddle keys (`[`, `]`) key as always:
   the TX then ends the screensaver. On a screen dark by Screen off the
   first key only lights it, as before; a knob turned lights it and turns.
-- The POWER key on the screensaver brings the screen back, as any key; on
-  the lit screen it turns it dark, as before.
+- A tap on POWER brings the screen back from the screensaver. On a lit
+  screen it turns the screen off and the radio keeps running. Hold POWER
+  to switch the radio off. On the X6200 the GUI turns the backlight off
+  before it asks the base to shut down.
 - APP > Mail's Listen (Winlink P2P calls answered) goes on under the
   screensaver, and ends when the screen goes dark (see
   [Listening for P2P calls](#listening-for-p2p-calls)).
@@ -2462,7 +2903,8 @@ the X6200 a screen recording does not raise it (see
 
 | Card | Options |
 |---|---|
-| WIFI | power, status, IP, networks |
+| WIFI | power, [hotspot](#wifi-hotspot), status, IP, networks |
+| WIFI IP SETTINGS | DHCP or a static address for each saved WiFi network |
 | NETWORK NAME | the radio's name on the LAN, `x6100` by default (`x6200` on an X6200): reachable as `<name>.local` (see [Network name](#network-name)) |
 | TAILSCALE | on/off, status, the radio's name and address on your tailnet, Funnel on/off with Public (the Panel's address on the internet, or what Funnel waits for), the login or the link that allows Funnel as a code to scan, Log out (see [Tailscale](#tailscale) and [Tailscale Funnel](#tailscale-funnel)) |
 | ETHERNET | a USB Ethernet adapter: DHCP or a static address (see [Ethernet](#ethernet)) |
@@ -2474,7 +2916,38 @@ If the chip drops off under the radio (its USB link reset), the status says
 Starting until it is back, then the radio joins again; up to v0.3.13 it kept
 saying Connected.
 
-Joining a network:
+#### WiFi hotspot
+
+On the X6100 and X6200 you can connect a phone or computer directly to the
+radio, even without cell service or a router.
+
+1. In **Settings > Wireless > WIFI**, turn on **WiFi/BT power**, then
+   **Hotspot**. The radio leaves its current WiFi network. An Ethernet
+   connection with a gateway holds WiFi off until you unplug it.
+2. Wait for **hotspot** and the network name to appear. On your phone or
+   computer, join the displayed `OpenX6X00-xxxx` network using the password
+   on the radio. Keep the connection if the device warns about no internet.
+3. Open **http://10.42.0.1** for the radio's web pages. The radio assigns
+   your device an address automatically. Use this network for local access
+   to the radio, including the Panel and Winlink mailbox.
+4. Switch **Hotspot** off to resume scanning and joining saved networks.
+   The radio keeps their passwords and IP settings.
+
+Hotspot starts off. Each activation gets a fresh name and WPA2 password.
+Turning WiFi power off or restarting the radio ends the session.
+
+You can also start or stop the hotspot from **System > Network > WiFi**
+in the web configurator. Changing modes can disconnect the browser. Read
+the new network name and password on the radio under **Settings > Wireless**.
+
+#### Joining an existing network
+
+To set a fixed address, press a saved network and choose IP settings, or
+select it under WIFI IP SETTINGS even when out of range. On the web, use
+System > Network > WiFi. Choose Static, enter the IP address and netmask
+(for example, `255.255.255.0` or `/24`) and press Apply. Gateway and DNS are
+optional. Applying a change to the current network reconnects the radio.
+To use the network's automatic settings again, choose DHCP and press Apply.
 
 - Press a network, then Connect. A network with a lock asks for its password
   (8 to 63 characters); an open one joins at once. The digits, the dot and CE
@@ -2574,9 +3047,10 @@ by itself. The 20 MHz and channel 12 and 13 settings in `x6100-wifi.conf` are
 
 | Card | Options |
 |---|---|
-| ADAPTER | Bluetooth (power), Status, Address, USB dongle (X6100), Pairing (3 min) |
-| DEVICES | Scan (headphones and keyboards, 16 s), Activity, the device list |
-| HEADPHONES | RX to headphones, Volume, Mute speaker, Mic and Mic gain (X6100) |
+| ADAPTER | Bluetooth (power), Status, Address, USB dongle, Pairing (3 min) |
+| DEVICES | Scan (headphones, keyboards and serial receivers, 16 s), Activity, the device list |
+| HEADPHONES | RX to headphones, Volume, Mute speaker, Mic, Mic gain, Auto gain |
+| BUTTON PTT | Call or PTT button, PTT on play/pause, PTT on fast-forward / rewind, Safety stop, Last press |
 | BLUETOOTH CAT | Clients connected, Port |
 
 - Status: *on* and hidden (paired devices connect, nobody else can pair),
@@ -2585,18 +3059,21 @@ by itself. The 20 MHz and channel 12 and 13 settings in `x6100-wifi.conf` are
   stops it says that too, and the page picks it up again when it is back.
 - Pairing (3 min): the radio is visible and pairable for 3 minutes, the label
   counts down. Outside the window every pairing request is refused.
-- USB dongle, Mic and Mic gain (X6100, off by default): a USB Bluetooth
-  dongle in place of the radio's own, for a headset's mic on the air; see
+- USB dongle (off by default), Mic, Mic gain and BUTTON PTT: a USB Bluetooth
+  dongle in place of the radio's own, for a headset's or a
+  speaker-microphone's mic and button on the air; see
   [A headset's mic on the air](#a-headsets-mic-on-the-air).
 - The list: paired devices first, then what Scan found. Tags: *headphones*,
-  *keyboard*, *phone*, *CAT* (a PC or other CAT client), *new* (not paired
-  yet), *connected*. When a scan moves the devices around, the MFK stays on
-  the device it was on.
+  *TX mic* (a headset or speaker-microphone in use hands-free: its mic is the
+  one that goes on the air), *keyboard*, *phone*, *Serial* (such as a GPS),
+  *CAT* (a PC or other CAT client), *new* (not paired yet), *connected*. When a scan moves the devices
+  around, the MFK stays on the device it was on.
 - MFK press on a *new* device: pair and connect (headphones in pairing mode;
   for a keyboard press its pairing key). A keyboard that never sends its
   name shows as *Keyboard* and its address. Activity says what is going on:
   the code to type on a keyboard (then Enter), or "not found - is it in
   pairing mode?".
+- Pair a serial GPS here, then select and connect it in [GPS / Clock](#gps--clock).
 - MFK press on a paired device: a menu with Connect or Disconnect, Connect at
   startup (headphones) and Forget. Forget asks again (Cancel is first); after
   it the device has to be paired again.
@@ -2606,10 +3083,17 @@ by itself. The 20 MHz and channel 12 and 13 settings in `x6100-wifi.conf` are
 
 ### Keys tab
 
+**Settings > Keys** on the X6100 and X6200 and **System > Keys** in the
+browser share the same assignments. Changes take effect immediately.
+See [Buttons and knobs](#buttons-and-knobs) for the action list and defaults.
+
 | Card | Options |
 |---|---|
+| TOP/SIDE KEYS, SHORT PRESS | FST, ATU, A/B, BAND UP, BAND DOWN, AM, CW and SSB. POWER and PTT stay fixed |
+| MAIN SCREEN SOFTKEYS | F1 through F5 on the first GEN page. Each label follows its action |
 | FRONT KEYS, LONG PRESS | the long-press action of GEN, APP, KEY, MSG, DFN, DFL and FST (see [Buttons and knobs](#buttons-and-knobs)) |
 | HAND MIC KEYS | Hand mic UP/DOWN (Channels, the default: UP and DOWN recall the channels; Tune: they move the frequency a step, as the main knob), F1, F2, F1 long, F2 long; on the X6200 F3 and F3 long too, for the H-22's F3 (see [Hand mic](#hand-mic)) |
+| KEY ASSIGNMENTS | Reset defaults restores the four groups above in one step |
 | PADDLE | USB paddles: Connected, the dit/dah of each kind, Learn dit and dah, Swap dit and dah, Serial port (see [USB paddle](#usb-paddle)) |
 | KEYBOARD | Layout of a USB or Bluetooth keyboard: US by default, UK, German, French and others (see [Keyboard](#keyboard)) |
 
@@ -2629,7 +3113,7 @@ What they do: see [DX Cluster](#dx-cluster).
 |---|---|
 | TX CALIBRATION | IQ offsets, band output gain, codec gain |
 | CESSB | on, level |
-| TX PROTECTION | SWR protection, TX ranges (Ham bands, South Korea, Own list), Own list file (Read again), TX outside ham bands (see [Amateur bands only](#amateur-bands-only)) |
+| TX PROTECTION | SWR protection, [Digital power cap](#digital-mode-tx-level), TX ranges (Ham bands, South Korea, Own list), Own list file (Read again), TX outside ham bands (see [Amateur bands only](#amateur-bands-only)) |
 | EXTERNAL TUNER | TUNE power, W; TUNE time limit, s (see [TUNE for an external tuner](#tune-for-an-external-tuner)) |
 | S-METER | Preamp, Attenuator (X6200: on supply, on battery), RF gain a step, Measure |
 
@@ -2950,19 +3434,18 @@ the settings are kept, nothing is spoken.
 | APP MENU | Hidden apps: Show all; a switch for each app of the APP menu |
 
 Which apps the APP key shows (issue #351). Every app of the APP grid and of
-the APP button pages has a switch, in the grid's order: Modes, Cluster, Field
-Ops, Bands, Propagation, Channels, Scanner, SWR Scan, Recorder, CW Trainer,
-CW Keyboard, Mail, GPS / Clock, Screen Rec, Walkie, Birdie Cal, Web radio
-(the Internet radio), Zello, SVXConnect, DMR, Flights, HF Air Band, CB and
-Weather. All are on by default.
+the APP button pages has a switch, in the grid's order: Modes, Cluster, xOTA Hunter,
+Field Ops, Bands, Propagation, Channels, Scanner, SWR Scan, Recorder, CW Trainer,
+Mic Shy, CW Console, CW Keyboard, Mail, GPS / Clock, Screen Rec, Walkie, Birdie Cal, Web radio
+(the Internet radio), Zello, SVXConnect, AllStarLink, EchoLink, DMR, D-Star/Fusion, Flights, HF Air Band, HFDL, CB,
+Weather and SWL list. All are on by default.
 
 - A switch off takes its app out of the APP grid and off the APP button
   pages, at once. The others close up, in the order they had: no empty tile
   and no empty button in between, and a page fewer when a page's worth is
-  hidden (23 apps on six pages; 19 on five, `APP 1:5` to `APP 5:5`).
-- Only the menus change. A key you gave to the app in Settings > Keys (the
-  long press of a front key, a hand mic key) still opens it, and so does
-  anything else that opens it directly. An app that is running goes on, and
+  hidden (32 buttons on eight pages, 28 on seven, 24 on six, 20 on five, `APP 1:5` to `APP 5:5`).
+- Only the menus change. A key you gave to the app in Settings > Keys
+  still opens it, and so does anything else that opens it directly. An app that is running goes on, and
   so does what it has under way: a recording, a screen recording, Winlink
   switched on. Screen rec also stays on MFK 3:4, and Walkie Talkie in
   Settings > General and Settings > Walkie.
@@ -2979,24 +3462,45 @@ its Apps card; a change there shows on the radio at once.
 
 ## Transmitting
 
-TX power (PWR) goes from 0.1 W to 10 W on the X6100, and to 8 W on the X6200:
-its rating on an external supply. The Power knob control, TX power on WLK 1,
+On an external supply, TX power (PWR) goes from 0.1 W to 10 W on the X6100
+and to 8 W on the X6200. The Power knob control, TX power on WLK 1,
 the browser panel's PWR, TCI's `drive` (100 % is the radio's top: 10 W, or 8 W on the X6200) and CAT stop there.
 Up to v0.3.6 the X6200 also went up to 10 W and asked its base for that
 (issue #53). A setting saved above 8 W comes back as 8 W. The TX meter keeps
 its 0-10 W scale on both radios, so it shows what the radio measures.
 
-On battery both radios stop at 5 W: the X6200 as Xiegu's own firmware (1.0.8)
-does, the X6100 as Xiegu rates it on its battery (up to v0.3.12 the X6100 had
-no battery limit and went up to 10 W on its pack, #258). The radio follows
+By default both radios stop at 5 W on battery. This matches Xiegu's firmware
+(1.0.8) on the X6200 and the X6100's battery rating. Up to v0.3.12 the X6100
+had no battery limit and went up to 10 W on its pack (#258). The radio follows
 the supply once it has been steady for 5 seconds (and once the battery
 readings count after power-on, see [low battery](#low-battery)). With
 PWR above 5 W when the supply goes, PWR comes down to 5 W and the radio says
 "TX power 5 W on battery". When the supply comes back PWR stays at 5 W: the
 top goes back to 10 W on the X6100 and 8 W on the X6200, turn it up yourself.
-On battery every way of setting PWR stops at 5 W: TCI's `drive` gives 5 W from
+The 5 W battery limit applies to every control. TCI's `drive` gives 5 W from
 50 % up on the X6100 and from 62 % up on the X6200, and the browser panel's PWR
 goes back to 5 W.
+
+**Only use this setting with a modified battery pack.** In Settings >
+General > CONTROLS, **10 W - modified pack only** lets you set PWR up to
+10 W on battery on either radio. The switch is off by default. Choose
+**Enable 10 W** at the warning to save the setting, or **Cancel** to leave
+it off. Turning it off on battery brings PWR above 5 W back to 5 W with
+the same message. External limits stay the same. If PWR is above 8 W
+when you plug in the X6200, it comes down to 8 W.
+
+### Logged power with an amplifier
+
+The radio cannot read the amplifier's output. Hold **TX power** on VOL 1:2
+or **Power** in a digital app, enter the amplifier's output in watts and
+press the tick or Enter. For example, with 2.5 W driving the amplifier and
+100 W out, enter **100**. The button shows **LOG 100 W** above **2.5 W**.
+**LOG 100 W** stays beside the frequency even on pages without the button.
+
+Every new contact uses that power in the log and in ADIF `TX_PWR`. The
+radio's output, power limits, ALC and amplifier controls stay as they were.
+Hold the button again to clear it. An empty entry also clears it. Changing
+band or mode or restarting the radio clears it automatically.
 
 ### Amateur bands only
 
@@ -3042,7 +3546,9 @@ of a transverter you turned on, and never on the X6200's receive-only ranges
   the amateur bands. What they send to the internet follows TX outside ham
   bands: what the radio receives inside this table or a transverter's range
   goes to a Zello channel or a talkgroup; CB, aeronautical or broadcast audio
-  only with TX outside ham bands on (MARS, CAP), and then with a warning.
+  only with TX outside ham bands on (MARS, CAP), and then with a warning. The
+  [SvxLink repeater](#svxlink-repeater) works on 10 m, 8 m, 6 m and 4 m only,
+  both ways, whatever the switch says.
 
 TX outside ham bands. Where: Settings > TX Cal > TX PROTECTION > TX outside
 ham bands (also on the web Display page, Transmitter card). Off by default,
@@ -3146,11 +3652,11 @@ bands (Settings > TX Cal)". What is refused:
   remote sessions (the page shows the reason, see
   [Transmitting from the browser](#transmitting-from-the-browser)).
 - The digital apps (FT8, FT4, FT2, JS8, WSPR, PSK, Olivia, JTTY, RTTY, SSTV,
-  WeFax), the voice messages, Winlink with ARDOP, Mercury or XARA (its page
+  WeFax), the voice messages, Winlink with ARDOP, Mercury, XARA or VerityRF (its page
   says why, see [Winlink](#winlink)).
 - CW: the CW messages and beacons (not started there; one moved out stops),
-  QRSS3, the CW keyboard, the USB paddle, the PTT key in CW, Field Ops' test
-  beacon.
+  QRSS, Opera, the CW keyboard, the USB paddle, the PTT key in CW, Field
+  Ops' test beacon.
 - The radio's tuner (in split checked on both VFOs, at its start and while
   it tunes. On the X6200, base 1.0.8, its carrier goes out on the VFO in
   use, A or B, measured by ea4iln, #201; on the X6100 not known), TUNE for an external tuner, the SWR scan (its sweep
@@ -3317,14 +3823,14 @@ the [amateur bands](#amateur-bands-only) refuse outside them:
   remote sessions (the page shows the reason, "no data from the base", see
   [Transmitting from the browser](#transmitting-from-the-browser)).
 - The digital apps (FT8, FT4, FT2, JS8, WSPR, PSK, Olivia, JTTY, RTTY, SSTV,
-  WeFax), the voice messages, Winlink with ARDOP, Mercury or XARA.
-- CW: the CW messages and beacons, QRSS3, the CW keyboard, the USB paddle,
-  the PTT key in CW, Field Ops' test beacon. A message, a beacon and QRSS3
-  are not started. The test beacon says "Test beacon on 20m: no data from
-  the base" at the first press, and "Test beacon stopped: no data from the
-  base" if the data stops before the second press sends. Each element is a
-  key of its own: one under way stops at its next element once the data has
-  been gone for 3 s.
+  WeFax), the voice messages, Winlink with ARDOP, Mercury, XARA or VerityRF.
+- CW: the CW messages and beacons, QRSS, Opera, the CW keyboard, the USB
+  paddle, the PTT key in CW, Field Ops' test beacon. A message, a beacon,
+  QRSS and Opera are not started. The test beacon says "Test beacon on 20m:
+  no data from the base" at the first press, and "Test beacon stopped: no
+  data from the base" if the data stops before the second press sends. Each
+  element is a key of its own: one under way stops at its next element once
+  the data has been gone for 3 s.
 - The radio's tuner, the SWR scan, TUNE for an external tuner ("No tune: no
   data from the base"; the Panel's TUNE gives the same reason).
 - The [CW Trainer](#cw-trainer) keeps sounding its sidetone at 0 W; its PTT
@@ -3355,7 +3861,7 @@ repeater's input, or a QO-100 station whose receive and transmit converters
 put the satellite at two different frequencies. Where: Settings > General >
 CONTROLS > TX shift <band>, kHz (the band the radio is on; not shown on a band
 the radio cannot transmit on), or the web configurator's Bands page, TX shift
-column. 0 is off; up to 10 MHz up or down (9999 kHz in Settings).
+column. The offset can be up to 10 MHz up or down (9999 kHz in Settings).
 
 - With a shift, split comes on and VFO B stays at VFO A + the shift, in A's
   mode: tune A anywhere (the knob, a memory, the band keys, CAT, TCI, the
@@ -3366,8 +3872,14 @@ column. 0 is off; up to 10 MHz up or down (9999 kHz in Settings).
 - The VFO key gives the reverse: on VFO B the radio listens on the
   repeater's input (A = B - the shift) and transmits on its output; the
   status bar reads REV. The VFO key again goes back.
-- Split off (AGC held) pauses the shift: simplex on A, the shift kept for when
-  split comes on again. A shift of 0 turns split off too.
+- In Settings, turn off the switch next to the offset to transmit on the
+  receive frequency. Turn it back on to use the saved offset again. The
+  switch controls split. Entering a new nonzero offset turns it on.
+  Setting the offset to 0 clears it and turns split off. At 0 the switch
+  is disabled so it leaves ordinary split alone.
+- To pause or resume a stored shift on the X6200, hold **AGC** (F2 on the
+  MFK 2:4 page). A tap still changes AGC. On the X6100, hold the physical
+  AGC key. In Walkie Talkie mode, hold AGC on WLK 3.
 - The shift belongs to the band: another band has its own, or none. For
   repeaters in part of a band only, give them a band of their own on the web
   Bands page (for example 10m ending at 29.520 MHz and a "10m FM" from 29.520
@@ -3435,12 +3947,154 @@ Two examples:
   narrowband transponder's lower beacon (10489.500 MHz) at 28.500 MHz, the
   transmit one taking 2400.000 MHz (which comes down at 10489.500) from
   28.000 MHz: a shift of -500 kHz on 10 m. Tune the downlink and the uplink
-  follows.
+  follows. The screen and the log then have the 28 MHz frequencies: with
+  [QO-100](#qo-100) set up they have the satellite's, and need no shift.
 
 Not tried on the air yet. The hand mic's PTT and the paddle go to the base
 directly, without the GUI's check: what the base does with a VFO B it cannot
 transmit on is its own TX permit. Outside the amateur bands the radio holds
 the base at 0 W for them (see [Amateur bands only](#amateur-bands-only)).
+
+### QO-100
+
+For the narrowband transponder of the QO-100 satellite through converters:
+the screen and the log have the satellite's frequencies, the radio itself
+stays on the converters' IF (#394). Where: Settings > General > QO-100, or
+type a satellite frequency in the frequency box, which turns it on. Off by
+default, and then the dial, the log and a [TX shift](#tx-shift) are as
+without it.
+
+The transponder is 500 kHz wide and does not invert: what goes up on 2400.000
+to 2400.500 MHz comes down on 10489.500 to 10490.000 MHz.
+
+| Row | What to set |
+|---|---|
+| Satellite frequencies | on: the satellite's frequencies on the screen and in the log while the dial is on it. Beside the switch stands where the dial then has the transponder ("Dial 50.500 to 51.000 MHz"), or why this radio cannot do the IFs you set |
+| RX IF of 10489.500, MHz | where your receive converter or LNB puts 10489.500 MHz, in steps of 10 Hz; 50.500 by default |
+| TX IF of 2400.000, MHz | what your transmit converter sends up on 2400.000 MHz, in steps of 10 Hz; 50.500 by default |
+
+Two examples, both 245 kHz up the transponder:
+
+| | One IF both ways | Two IFs |
+|---|---|---|
+| Station | a DX Patrol Groundstation 2, 50.500 MHz both ways | an LNB with a 9750 MHz oscillator, received with the [WR12](#wr12-receiver-x6200), and a transmit converter that takes 51.000 MHz for 2400.000 |
+| Radio | X6100 or X6200 | X6200 |
+| RX IF | 050.50000 | 739.50000 |
+| TX IF | 050.50000 | 051.00000 |
+| The dial (the VFO, CAT) | 50.745 MHz | 739.745 MHz |
+| The screen, downlink | 10489.745.000 | 10489.745.000 |
+| The screen, uplink | TX A 2400.245.000 | TX A 2400.245.000 |
+| The radio transmits on | 50.745 MHz | 51.245 MHz |
+
+A QSO in SSB there is in the log, with either setup, as
+
+```
+<BAND:4>13cm <FREQ:11>2400.245000 <BAND_RX:3>3cm <FREQ_RX:12>10489.745000 <PROP_MODE:3>SAT <SAT_NAME:6>QO-100 <MODE:3>SSB
+```
+
+(An example for the numbers only: from 10489.745 to 10489.755 MHz is the
+satellite's middle beacon with its guard bands. Do not call there.)
+
+Setting it up:
+
+1. Set PWR to what the transmit converter takes, before you connect it. PWR
+   is one setting for all bands, and the
+   [limit of a transverter](#transverter-tx-power-limit) is not for QO-100:
+   the power you use on HF goes into the converter. TUNE for an external
+   tuner, WSPR and RADE have a power of their own, whatever PWR is.
+2. Set the two IFs and turn Satellite frequencies on. For an RX IF above
+   54 MHz turn on WR12 on HOST too. A TX shift you gave the band for QO-100
+   goes back to 0: it would move the uplink besides.
+3. Go there: type the downlink or the uplink in the frequency box (F-INP),
+   10489.6 and 2400.1 are the same place on the dial. A channel you save there
+   brings you back. With Satellite frequencies still off, typing one turns it
+   on with the two IFs as they are set, 50.500 MHz both ways until you change
+   them, and the radio says "QO-100 on, dial 50.600 MHz" and "Settings >
+   General > QO-100". So a Groundstation 2 on 50.500 MHz needs steps 1 and 3
+   only. Up to v0.3.19 the box said "Incorrect freq" until it was on.
+4. Listen to the lower beacon, CW on 10489.500 MHz. If it comes in on
+   10489.503 your LNB is 3 kHz off: raise the RX IF by 3 kHz. On an X6200
+   with one IF both ways keep the two IFs the same and take the error with
+   RIT, up to 1.5 kHz: two IFs that differ, by however little, cost it what
+   the table below says.
+
+On the satellite:
+
+- The dial counts as on the satellite from 1 MHz below the transponder to
+  1 MHz above it; the strip then has QO-100 where the band stands. Everywhere
+  else the radio is as without it. With an IF on 6 m, turn Satellite
+  frequencies off to use that part of 6 m itself.
+- The frequency is the downlink. Beside it stand the VFO that transmits, TX A
+  or TX B, and the uplink: under the frequency in VISION, at the top right in
+  Black Metal and Total Black, on the small display in Amber Trey. A red "No
+  TX" in place of TX A means that the radio does not or may not transmit
+  there. The waterfall's scale has the downlink, the TX panel the uplink, and
+  the [speech](#speech) says both. The IF's band plan, DX spots and calling
+  marks are not shown there.
+- Split works as on any band. Both VFOs are on the RX IF, and TX B has the
+  uplink of VFO B's dial: with A on 10489.700 and B on 10489.705 you
+  transmit on 2400.205.
+- The radio transmits on the transponder only. Off it PTT, the apps, CW and
+  TUNE are refused: "No TX on 2400.620 MHz", then "QO-100: 2400.000-2400.500
+  MHz". The IF it transmits on goes by the rules of any frequency besides
+  (see [Amateur bands only](#amateur-bands-only)).
+- The radio's tuner and the SWR scan are refused ("No tuner on QO-100", "No
+  SWR scan on QO-100"): their carrier would go into the converter, and up.
+- A digital mode opened on the satellite stays where the dial is, and so does
+  a change of mode in it: FT8, FT4, FT2, JS8, WSPR, PSK, Olivia, JTTY and Feld
+  Hell go to USB-D, RTTY, SSTV and RADE keep the mode the radio is in (USB
+  there). The band keys in it leave the satellite for the presets of the other
+  bands. Opened on another band it goes to the frequency it had, as always.
+  Freq in FT8 and JS8 takes a downlink or an uplink too. ALE goes to its own
+  channels.
+- The log has the uplink as FREQ, the downlink as FREQ_RX, and SAT_NAME
+  QO-100, for the QSO log, Field Ops and every digital mode; the CSV of the
+  web Logs page has the uplink alone. Your spots (Field Ops, JS8, FreeDV
+  Reporter) carry the downlink. Nothing goes to PSK Reporter or WSPRnet from
+  there: what the radio has is the IF, a false spot on another band.
+- CAT, TCI, Hamlib, Wavelog's live link, the browser Panel, and the text log
+  of the keyboard modes keep the IF, 50.745 MHz: set the converters' offset in
+  the program there.
+
+What each radio can do. An IF it cannot tune or transmit on is refused, by
+name, beside the switch and when you press PTT:
+
+| | X6100 | X6200 |
+|---|---|---|
+| One IF both ways, up to 55 MHz | every key and app | every key and app |
+| Two IFs up to 55 MHz (RX 50.500, TX 28.500) | every key and app | what the radio's software keys: the PTT key on its side, CAT, TCI, the browser Panel, the voice messages, the digital modes |
+| An RX IF above 55 MHz (an LNB on 739.500) | no: "X6100 receives only to 55 MHz" | with the WR12, up to 1 GHz; TX as the line above |
+| A TX IF above 55 MHz (144 or 432 MHz) that no transverter covers | no: "X6100 transmits only to 55 MHz" | no: "X6200 transmits only to 55 MHz" |
+
+- With one IF and split on the X6200, the hand mic PTT, VOX, KEY jack and
+  the radio's CW key use the receive dial. If that dial is outside the
+  transponder, the radio holds those inputs at 0 W and refuses CW. The
+  side PTT key and apps can still use a valid transmit VFO.
+- With two IFs on the X6100, a change to IF shift during an app's
+  transmission takes effect when the radio returns to the dial.
+- With two IFs the X6200's **hand mic PTT, VOX, KEY jack** and the CW the
+  radio keys itself (messages, the CW keyboard, a USB paddle) do not work: its
+  base keys those on the frequency it listens on, whatever split says (#201),
+  and that is your receive converter. The radio holds them at 0 W, or refuses
+  them, and says "QO-100 with two IFs", "Use the radio's PTT key". Only a
+  change of the base firmware could do more. The X6100's base honours split:
+  everything works there.
+- With the WR12 the antenna connector is one for both. The radio puts the
+  WR12 in its bypass before it transmits, and the TX IF (51.245 MHz) then
+  leaves by the WR12's ANT, where the LNB's 739 MHz comes in: put a diplexer
+  there, so that your power does not go into the LNB and its supply. PTT and
+  the apps start a few tenths of a second later than on HF, the time the WR12
+  takes to change over.
+
+What the radio does not do for you. It does not receive while it transmits,
+and AMSAT-DL asks every station on QO-100 to listen to its own downlink while
+it transmits: use a second receiver. Nor does it keep you off the beacons and
+their guard bands, or tell you how strong you come down: no louder than the
+beacons, and no FM. See
+[AMSAT-DL's band plan and guidelines](https://amsat-dl.org/en/p4-a-nb-transponder-bandplan-and-operating-guidelines/).
+
+Not tried on a radio with converters, nor through the satellite: checked on
+the PC build and in the host test (`make -C tools/radio_wr12 qo100`).
 
 ### Transverter TX power limit
 
@@ -3454,7 +4108,7 @@ second), under the transverter's from, to and shift: Off, the default, or
 - While the radio is tuned through that transverter (the dial in its range,
   or the frequency it transmits on: split's other VFO, a TX shift), nothing
   goes out above the limit. PWR stops there whichever way it is set (the
-  Power knob control, TX power on WLK 1, the digital apps' Power button, the
+  Power knob control, TX power on WLK 1, the digital apps' power control, the
   browser panel's PWR, TCI's `drive`, CAT), and the base is held to it
   whatever asks for more: the digital apps, WSPR's own power, TUNE for an
   external tuner, TCI's audio, Winlink, CW, the voice messages, the SWR scan.
@@ -3489,21 +4143,19 @@ second), under the transverter's from, to and shift: Off, the default, or
   tune" action): its carrier is the base's own, at a power the radio does
   not set. It says "No tuner: 0.5 W transverter". TUNE for an external
   tuner tunes, at its TUNE power or the limit, whichever is lower.
-- On battery the 5 W top stays: off the transverter PWR comes back to 5 W
-  at most.
+- When you leave a transverter band, the [supply limit](#transmitting)
+  still applies to the restored PWR (5 W by default on battery).
 - The Winlink page's Power row says when the limit is what holds Winlink.
 
 Not tried on a radio with a transverter yet: checked on the PC build.
 
 ### SWR scan and the tuner
 
-SWR scan: APP 1:6 > SWR Scan. It transmits a carrier (AM on the X6100, FM on
+SWR scan: APP 2:8 > SWR Scan. It transmits a carrier (AM on the X6100, FM on
 the X6200) and sweeps it across the span around the frequency the radio
-transmits on (the other VFO in split), drawing the SWR as it goes. The carrier
-is 1 W: on the X6200 also when PWR is set lower, as the stock firmware does
-(PWR comes back when the scan ends); on the X6100 less when PWR is lower. Up to
-v0.3.9 the X6200 scanned at PWR when it was under 1 W, and at 0.1 W the curve
-lay flat at 1.0 on the green band, as if nothing had been drawn.
+transmits on (the other VFO in split), drawing the SWR as it goes. The scan
+opens at 1 W on both radios. A lower PWR setting still limits the carrier.
+At very low power the bridge can read low even with RF present.
 
 - The SWR it shows is a guide, not a measurement: the base's SWR bridge has
   diode detectors, which read low at 1 W. On an X6200, an antenna with SWR 4
@@ -3513,22 +4165,27 @@ lay flat at 1.0 on the green band, as if nothing had been drawn.
   scan.
 
 - Run starts the sweep and the button turns into Stop. Stop, or closing the
-  window, ends it and puts the VFO and the mode back.
-- The carrier stays at 1 W while the scan runs, also when PWR is changed
-  meanwhile (by a TCI program, the browser Panel, or the X6200 going onto its
-  battery).
+  window, ends it and puts the VFO and the mode back. The band beside
+  SWR Scan follows the sweep. The large frequency digits stay on the VFO.
+- The scan ignores packets without TX or measured output power, even if the
+  base reports SWR 1.0. If those packets keep coming for 3 seconds at one
+  point, All bands and Calibrate leave that reading blank and continue.
+  Only measured points count toward calibration. A band with no readings
+  keeps its previous calibration. VFO, Band and Segment stop if there is
+  no measured power for 3 seconds.
+- Stop saves the last complete VFO, Band or Segment
+  sweep. All bands and Calibrate save at the end of the pass. CSV files in
+  `/mnt/swr` include frequency in Hz, band, SWR and measured power in watts.
 - On the X6200 each reading waits until the power is up. On some radios the
   base (1.0.8) reads no SWR in its own sweep mode (a flat 1.0 in FM and AM,
   jumps far under the true SWR in USB, with the stock firmware too), so the
   radio keys a plain FM carrier, the way the digital apps key (the
   microphones stay out), and after each step the base brings the power up
-  from 0 in about a second; then it averages three readings. A sweep of 25
-  points takes about half a minute, one of 100 points (1000 kHz and up) about
-  two; it reads the ends and a few points first and then fills the gaps, so
-  the whole width shows within seconds. A thin line marks the point being
-  read. On the X6100 a sweep takes a few seconds. Up to v0.3.8 the X6200 used
-  the base's sweep, and on some radios the curve stayed at 1.0 whatever the
-  antenna.
+  from 0 in about a second. The scan averages three readings at each
+  point and uses the first settled average at the start of each band.
+  A thin line marks the point being read. On the X6100 a sweep takes a
+  few seconds. Up to v0.3.8 the X6200 used the base's sweep, and on some
+  radios the curve stayed at 1.0 whatever the antenna.
 - Sweep (X6200 only, not while scanning): Carrier, the plain FM carrier
   above (the default), or Quick, the base's own sweep as up to v0.3.8: in
   AM, a reading at each step, 50 points from the low edge up, a sweep in a
@@ -3544,7 +4201,7 @@ lay flat at 1.0 on the green band, as if nothing had been drawn.
     7.200 MHz, 30 m 50 kHz at most; the frequencies on the plot show the
     sweep, the Span button the span asked. Up to v0.3.8 a wide span sent the
     carrier outside the band, as the stock firmware's sweep does.
-  - All bands: one pass at 1 W over every amateur band the radio may transmit
+  - All bands: one pass over every amateur band the radio may transmit
     on, 160 to 6 m, 32 readings each, drawn side by side with each band's
     best SWR and where. MFK moves the cursor over the bands; a press (or the
     Zoom button) opens the band chosen in the Band range, a second press goes
@@ -3560,9 +4217,10 @@ lay flat at 1.0 on the green band, as if nothing had been drawn.
     `/mnt/swr_cal.tsv` and taken off the readings after (the reflection
     coefficient's), "cal" on the plot; a band that reads over 1.5 has no load
     on it (an antenna, an open socket) and keeps what it had.
-- The bands are the widest any licence has (`cfg/ham_bands.c`: 40 m to 7.3,
-  80 m to 4.0, 60 m 5.25 to 5.45, 6 m to 54 MHz), for the radio taken on
-  expeditions: what the licence of the day covers is the operator's to know.
+- With TX outside ham bands off, Band, All bands and Calibrate follow the
+  same band list edges as VFO. For example, the default 80 m sweep ends at
+  3.800 MHz in Region 1 and 4.000 MHz in Region 2. With the switch on,
+  these ranges use the full amateur bands. TX range limits still apply.
 - Between two bands the carrier stops, and comes back 0.4 s later on the next:
   the filter relays never switch under power.
 - The carrier steps over the NCDXF beacons, the WSPR windows and the 10 m and
@@ -3571,10 +4229,10 @@ lay flat at 1.0 on the green band, as if nothing had been drawn.
   under the new one: an antenna trimmed shows at once. The plot gives the best
   SWR and its frequency (the middle of a flat bottom: the base reads in
   tenths) and how wide the antenna is under 2:1.
-- Power (VFO, Band, Segment): 1 W, or 2, 3 or 5 W for a closer look (PWR
-  lower still wins); All bands stays at 1 W, and the power is back to 1 W at
-  every opening. Over 1 W, three readings over 3 in a row bring the power back
-  to 1 W ("SWR over 3: power back to 1 W") and the sweep goes on there.
+- Power selects a ceiling of 1, 2, 3, 4 or 5 W for any range. The radio's
+  power limits still apply throughout the scan. Above 1 W, three consecutive
+  SWR readings over 3 reduce the ceiling to 1 W. During calibration they
+  stop the pass instead, leaving the previous calibration in place.
 - Scale: Log or Linear.
 - With Settings > TX Cal > TX outside ham bands on, the VFO range goes on
   across the bands, up to +/-5000 kHz. The plot says OUT OF BAND TX; outside
@@ -3685,13 +4343,11 @@ What goes on the air:
 - At the TUNE power, 1.0 W by default, whatever PWR is set to, higher or
   lower; while it tunes the power never goes above it, PWR turned up
   meanwhile included. Where: Settings > TX Cal > EXTERNAL TUNER > TUNE power,
-  W: 0.1 W up to the radio's PWR top, 10 W on the X6100 and 8 W on the X6200,
-  for a tuner that needs about 9 W to match (#87). In a digital app too:
-  the apps' 7 W cap is for their own transmissions, not for the tune. On
-  battery either radio stops at its 5 W as always, a tune under way too once the
-  radio has gone onto its battery (unplugged, after the 5 s it waits for the
-  supply to settle), and on a transverter's band at its
-  [TX power limit](#transverter-tx-power-limit).
+  W, from 0.1 W up to the radio's PWR top, for a tuner that needs about
+  9 W to match (#87). The digital power cap leaves TUNE power unchanged.
+  A tune already under way follows the [supply limit](#transmitting)
+  once the supply has been steady for 5 seconds. On a transverter's band its
+  [TX power limit](#transverter-tx-power-limit) also applies.
 - Above 1 W the radio's own ATU goes off first, on both radios, so the tuner
   at the antenna matches alone. The screen says so ("TUNE 5.0 W, 15 s, ATU
   off"), and the ATU stays off after the tune: a press of the ATU key (or the
@@ -3774,7 +4430,8 @@ WeFax) set their audio level by themselves.
 - The level found is kept for the next transmission. Not from a WSPR beacon,
   which has its own power (0.2 W by default): its level would pull the one
   FT8 starts from down.
-- On the X6200 the ALC reading does not follow the audio level, so the level
+- On the X6200, with Xiegu's base and gdyuldin's up to 1.2.4-rfg7, the ALC
+  reading does not follow the audio level, so the level
   goes up until the power reaches the setting and stays there. The ALC it
   reads changes nothing. After the key the X6200's power comes up from 0 by
   itself; while it is still coming up the level waits. Steps up that bring
@@ -3782,6 +4439,25 @@ WeFax) set their audio level by themselves.
   0.1 W steps and wobbles, and taken one by one it let the level creep up a
   little each transmission where the power reads around or under the
   setting.
+- On the X6200 the modes that send at one constant level (FT8, FT4, FT2,
+  JS8, JTTY, RTTY, SSTV, WeFax) do not climb (issue #591). The radio reads
+  the power until it is steady, about 2.5 s into the transmission, makes up
+  what is missing in one step of at most 6 dB and reads it again. A step that
+  brought no more power goes back about 2 s later. FT8 finds its level in one
+  transmission, FT4 in two, and the next ones start with it. PSK, Olivia and
+  the Winlink modems, whose level varies, still go up slowly.
+- From 1.2.4-rfg8 on, gdyuldin's base takes the apps' audio 8 dB louder, and
+  its ALC reading does follow the level. The default level (0 dB) usually
+  gives the setting there. With the power at the setting nothing goes up, and
+  an ALC of 1 or more that stays for about a second takes the level down a
+  little, and again until the ALC reads under 1. The level kept is then
+  usually a little under 0 dB. The power can read a little under the setting
+  (0.9 W of 1 W, 6.8 W of 7 W): within 3 % of it the base leaves it alone.
+- On the X6200 the level belongs to the version of the base's firmware.
+  gdyuldin's base up to 1.2.4-rfg7 needs about 7 dB more than Xiegu's for the
+  same power (measured on one radio at 2 W). After a change of the base's
+  firmware, and once after an update from a version that did not keep this, a
+  level over the default (0 dB) is not used: it is found again.
 - The level never goes so high that the audio would be clipped. Up to
   v0.3.8 the X6200's could climb there over many transmissions (seen:
   33.4 dB, the audio a square wave 14 dB over the default); since then every
@@ -3816,15 +4492,30 @@ the X6100 a screen recording still takes them.
 
 TX power while a digital app is open:
 
-- The power is capped at 7 W. With a higher setting the app says so
-  ("Power is limited to 7W"), and the setting comes back when you close it.
-  A TUNE in the app (its Ext tune button, the key) is not held to it: it
-  goes at its own TUNE power, up to the radio's PWR top (see
+- In **Settings > TX Cal > TX PROTECTION > Digital power cap**, choose
+  **5 W**, **7 W** (the default on both radios) or **10 W**. This ceiling
+  applies to Winlink too. Choosing 5 W or 7 W takes effect immediately.
+- **10 W exceeds the usual digital cap and the radio can overheat.** The
+  first time you select it, choose **Enable 10 W** to accept the warning.
+  **Cancel** keeps your previous choice. The radio remembers both your
+  choice and your confirmation across restarts.
+- Raising the ceiling leaves PWR unchanged. The radio still uses the
+  lowest of PWR, the digital cap and the supply and transverter limits.
+  For example, the X6200 on external power still stops at 8 W.
+  When you leave the app, the digital cap no longer applies.
+- A TUNE in the app uses its own TUNE power, up to the radio's PWR top (see
   [TUNE for an external tuner](#tune-for-an-external-tuner)).
-- The Power button in the apps sets the power: 0.1, 0.2, 0.5, 1, 2, 3, 5,
-  7 W. WSPR's Power button is its own and leaves the radio's power alone (see
-  [WSPR](#wspr)).
-- Digital apps reopen on their last frequency and mode.
+- On the X6200 in FT8 (including FT4 and FT2), JS8, RTTY, SSTV and WeFax,
+  turn the inner MFK ring (outer with MFK rings set to Swapped) on any page.
+  Each click changes TX power by 0.1 W, from 0.1 W up to the digital cap
+  or the lower supply or transverter limit. The knob line at lower left shows the power
+  as you turn, or the message line with Knob info off. A tap on Power leaves
+  the value alone. A change stays when you leave the app.
+- On the X6100 the Power button in those apps still steps through 0.1, 0.2,
+  0.5, 1, 2, 3, 5, 7 and 10 W up to the applicable limit, then back to 0.1 W.
+- On either radio, hold Power in those apps to [log an amplifier's output](#logged-power-with-an-amplifier).
+- [WSPR](#wspr) has its own Power button and leaves the radio's power alone.
+- Digital apps normally reopen on their last frequency and mode (see [Opening a mode](#opening-a-mode)).
 
 ### ALC in CW
 
@@ -3911,13 +4602,20 @@ it, and the X6100 is not changed.
 
 ### Opening a mode
 
-APP (page 1) > Modes opens a menu: RTTY, PSK31, PSK63, FT8, FT4, FT2, WSPR, Olivia
-(Contestia too, from the Olivia window's Mode), JTTY, JS8, SSTV, WeFax, NavTex, RADE. Turn the MFK to choose, press to open; the last used mode is marked.
-Pressing Modes again closes the menu.
+**APP > Modes** (page 1) lists the radio's HF modes. Choose RTTY, JTTY,
+PSK31, PSK63, Feld Hell, FT8, FT4, FT2, WSPR, Olivia, JS8, SSTV, WeFax,
+NavTex, RADE or ALE. Olivia's Mode button also offers Contestia. Turn the
+MFK to choose and press to open. The menu marks the last mode used.
+Press Modes again to leave the menu.
 
 - Callsign and QTH: Settings > General > STATION.
-- The apps reopen on their last frequency and mode.
-- Power is capped at 7 W while an app is open (see
+- The apps normally reopen on their last frequency and mode. To open RTTY,
+  WeFax and NavTex where you are listening, enable **RTTY, WeFax, NavTex on
+  current dial** under Settings > General > STATION. This keeps the dial and
+  mode when you open one of the three. A channel recall and the GhostNet
+  RTTY shortcut still tune their chosen frequency. WeFax Auto Plan can
+  subsequently tune a scheduled station.
+- The digital power cap applies while an app is open (see
   [Digital-mode TX level](#digital-mode-tx-level)).
 
 ### FT8 and FT4
@@ -3930,26 +4628,53 @@ fade out while it turns, to show the waterfall under them. The lane, the
 tiles, the slot lines and the CQs' look in the list are F4OLI's redesign
 (OlivLoze's fork).
 
-Buttons:
+**F1** is Page on all five pages. Tap it to go forward or hold it to go
+back. Hold **F1** on page 1 to go straight to page 5.
 
-| Page | Buttons |
-|---|---|
-| 1 operate | TX CQ, TX Call, Show: All / CQ (held: the For you strip on / off), View: Traffic / Tiles |
-| 2 the QSO | Auto, Hold Freq, Retries, Force QSO save |
-| 3 the band | Mode: FT8 / FT4 / FT2, Freq: Preset / 14.091, Hound: Off / On, Power |
-| 4 tools | CQ Modifier, Time Sync, Live Map (held: the Log Map), Ext tune (see [TUNE for an external tuner](#tune-for-an-external-tuner)) |
-| 5 | Log Map, For you, CQ rows: Edge / Filled |
+| Page | F1 | F2 | F3 | F4 | F5 |
+|---|---|---|---|---|---|
+| 1 operate | Page | AA CQ (tap to answer the strongest CQ once, hold for auto, tap to stop) | TX CQ (tap to call once, hold for auto, tap to stop) | Show: All / CQ (hold for the For you strip) | TX Call (hold to type a callsign) |
+| 2 the QSO | Page | Auto (hold for Gatherer) | Hold Freq | Retries | Force QSO save |
+| 3 the band | Page | Mode: FT8 / FT4 / FT2 | Freq: Preset / 14.091 | Hound: Off / On | Power |
+| 4 tools | Page | CQ Modifier | Time Sync | Live Map (hold for Log Map) | [Ext tune](#tune-for-an-external-tuner) |
+| 5 | Page | View: Traffic / Tiles | For you | CQ rows: Edge / Filled | CQ limit |
 
 - Show: CQ shows the CQs and the messages to you; All shows all traffic. It
   filters the tiles and the lane as it does the list: a station seen in
   another QSO under All goes from them at once.
 - View: the traffic (the list) or the tiles, below. The radio keeps your
   choice until it restarts; it starts on the traffic.
-- TX CQ calls CQ. A band key, Freq or Mode ends the CQ: TX CQ goes to
-  Disabled (after a band key or Freq the radio also says "CQ off: press TX
-  CQ to call on this frequency"), and one press calls again there. A reply,
-  yours or Auto's, takes the CQ's place and turns it off too. TX Call allows
-  or stops transmitting; stopping cuts a transmission in progress.
+- **F2 — AA CQ (Auto Answer)**. With **TX Call** enabled and no CQ, QSO, Hound or
+  Gatherer active, **tap once** to answer one remote CQ. The radio waits for
+  the next receive slot with an eligible CQ and answers the strongest by
+  SNR in the opposite slot, just like pressing the row. It skips your own
+  call and takes the first decode on a tie. A tap uses **Retries** on page 2
+  and stops when the contact ends. **Hold F2** to keep answering one station
+  at a time with the same retries. Tap F2 to stop. AA CQ never calls CQ itself.
+  If a station doesn't reply through the retries or the exchange times out,
+  AA CQ skips that call for 30 minutes from the failed attempt. The screen
+  briefly shows “AA skipped G4ABC”, for example. You can still press the
+  station's row to answer it. Completed contacts stay eligible. Changing
+  band or leaving the app clears the list.
+- **F3 — TX CQ**. **Tap once** to send one CQ, regardless of Retries.
+  **Hold F3** to keep calling CQ and resume after each contact or timeout.
+  Tap F3 once to stop. TX CQ ignores other stations' CQs. With **Auto**
+  on page 2 enabled, the radio works a caller automatically. With Auto off,
+  press the caller's rows to reply.
+- Both buttons start with auto off each time you open the app. Only
+  continuous operation highlights the button. On RF.Guru, **AA CQ is amber**
+  and **TX CQ is green**. Traffic shows a line before and after each exchange,
+  for example "Start QSO with G4ABC" and "End QSO with G4ABC". Tiles shows
+  these as popups. Hold Freq and Retries apply to each contact. These controls
+  are for FT8 and FT4. FT2 keeps its usual finite CQ retries.
+- **F5 — TX Call** on page 1 enables or stops transmission. Turning it off
+  interrupts a transmission and ends either run. Changing band, dial
+  frequency or mode, entering Hound, leaving the app or a high-SWR stop
+  also ends the run. Typing a callsign or choosing another station's CQ
+  takes over. Your saved Auto setting stays as it was.
+- If high SWR stops an FT8 or FT4 transmission, TX Call and TX CQ both switch
+  off and the interrupted message is cleared. Even with Auto on, the radio waits
+  for you to press TX Call, press TX CQ or select a call before sending again.
 - An FT8 or FT4 transmission starts 0.5 s into its slot, as WSJT-X sends.
   One that can only start later (a press up to 1.5 s into the slot, 1.0 s
   in FT4; an answer after a long last decode; a message waiting for the
@@ -3965,7 +4690,7 @@ Buttons:
 - Hold Freq: your TX offset does not move to the station you answer.
 - Auto: the next message of the QSO is sent by itself, and a station that
   calls you gets an answer, also while you call CQ (what other programs call
-  "Res"). It never calls a CQ on its own. If several stations call you in the
+  "Res"). Auto alone never answers a CQ. If several stations call you in the
   same slot and one is a POTA activator, that one is answered first. Once
   your RR73 or 73 has gone out, the next station that calls you is answered
   at once; if the other station sends again in that slot (it missed your
@@ -3973,6 +4698,21 @@ Buttons:
   nothing moves on by itself: press the station's row for each next message
   (its report, its RR73). Until then the message queued goes out again, up
   to its Retries, and the other station may give up.
+- **Gatherer** (FT8 and FT4 only). Hold **Auto** on page 2 to select it,
+  then press **TX CQ** on page 1 once to start. Gatherer keeps calling CQ
+  until someone answers. It takes the first caller in decode order, carries
+  the QSO through and logs it as usual. After your RR73 or 73 it listens
+  for another message. If nobody calls, it sends your CQ again in your
+  next slot. If a caller goes quiet, the usual Retries apply to your
+  report before CQ resumes. Gatherer never answers other stations' CQs.
+- Set **CQ limit** on page 5 before starting. The choices are 5, 10, 15
+  (default), 30 or 60 minutes and **Off** for unlimited operation. The
+  clock starts at TX CQ and runs across contacts. At the limit the radio
+  stops transmitting and disarms TX. Press **Stop** in place of TX CQ,
+  turn TX Call off or press Auto to end the run early. Choosing a station
+  by hand takes over from Gatherer. Changing band, dial frequency or mode,
+  switching to Hound or leaving the app ends the run too. The radio keeps
+  your limit and ordinary Auto setting. Gatherer starts off each time.
 - Retries: how many times a message goes out with no answer before the QSO is
   dropped (its late RR73 still logs it, see Log). Each press steps 3, 4, 5, 6,
   8, 10, 12, 15 and back to 3; 6 by default.
@@ -4103,6 +4843,14 @@ go on. A row with no call in it (free text, shown with Show: All, or a call
 shown as `<...>`, see below) has no station to answer: the radio says "No
 call to answer in that message" and sends nothing.
 
+Calling by callsign. To call a station before you decode its CQ, set your
+TX offset with the main knob, hold **TX Call** on page 1, type the other
+station's callsign and press Enter or the tick. The radio turns TX Call on,
+replaces any queued CQ and sends the usual CQ answer at your offset in the
+first available slot. Auto and Retries work as for a reply from the list.
+If the call doesn't fit, the editor stays open for correction and no new
+message is queued. Esc cancels. In Hound mode, select the Fox's CQ instead.
+
 The "For you" strip. Stations that call you stay pinned in a strip under the
 list, so they do not scroll away.
 
@@ -4138,7 +4886,7 @@ second entry.
   retries ran out, or the QSO you went on to has ended: logged, and your RR73
   or 73 gone out), a late R+report makes its QSO the one in progress
   again, and with Auto it gets your RR73, so that the other station can log
-  the QSO too; that ends the CQ, as any answer of Auto's does. In Hound mode
+  the QSO too. TX CQ resumes afterwards if you started it with a hold. In Hound mode
   no late message is answered, and the Fox's QSO is logged by Hound alone.
 - A call from that station, or a press on its row, takes the same QSO up
   again, and it goes on as any QSO does.
@@ -4219,9 +4967,9 @@ QSO with a CB call on either side goes to Wavelog. Transmitting on 11 m goes
 by the radio's rule, as anywhere outside the amateur bands: refused unless
 TX outside ham bands is on (see [CB](#cb)).
 
-Log Map. Page 5 > Log Map, or Live Map held (page 4), shows the logged stations on a world map centred on you:
-great-circle paths, a dot and the callsign for each station. Calls and dots
-are larger since v0.119. ESC or Log Map closes it.
+Log Map. Hold Live Map on page 4 to see logged stations on a world map
+centred on you, with great-circle paths, a dot and the callsign for each
+station. Calls and dots are larger since v0.119. ESC or Live Map closes it.
 
 Live Map. Page 4 > Live Map puts on the same map every station decoded in
 the last 15 minutes that sent a grid (a CQ or a reply with its 4-character
@@ -4231,6 +4979,13 @@ last minute have a bigger, ringed dot and their call first; a call is left out
 where it would cover another. A band change empties it. Your own position is
 the centre of your 4-character square, the red dot. ESC or Live Map closes it;
 the map is a snapshot, open it again to refresh.
+
+For finer coastlines and lake outlines from 4× zoom, copy
+[`coast50.bin`](../tools/coast/coast50.bin) (314 KiB) to the top level
+of the DATA partition (`/mnt/coast50.bin`). Reopen Live Map, Log Map,
+JS8 or the DMR map to see the change. The world view, including
+Propagation, and 2× keep the built-in coastline. Without the file the
+built-in coastline works at every zoom.
 
 PSK Reporter. Settings > Cluster > PSK REPORTER > Report decodes (on by default)
 sends what you decode in FT8, FT4, FT2 and JS8 to pskreporter.info, the way
@@ -4268,14 +5023,14 @@ log program's WSJT-X input) gets the phone and CW QSOs too. `enabled=0` turns
 all of it off.
 
 Custom frequency. DXpeditions often work away from 14.074, e.g. H49A on
-14.091. Page 4 > Freq lists the mode's preset frequencies, one per band: pick
+14.091. Page 3 > Freq lists the mode's preset frequencies, one per band: pick
 one with the knob and press. Hold Freq for the keyboard: type the dial frequency in kHz
 (14091) or MHz (14.091) and press Enter. The radio goes there in USB-D, the
 rows say "RX FT8 Custom 14.091" and the button shows 14.091. It is kept for
 the next time. An empty entry, a band key or a Mode change goes back to the
 preset list. Range 1800 - 54000 kHz. The web remote's "base" reports it.
 
-Hound mode. For an FT8 DXpedition in Fox and Hound mode (FT8 only). Page 4 >
+Hound mode. For an FT8 DXpedition in Fox and Hound mode (FT8 only). Page 3 >
 Hound: On, then select the Fox's CQ and press. The rules are WSJT-X's (K1JT
 and the WSJT-X team, GPL v3):
 
@@ -4318,7 +5073,7 @@ First steps:
 3. APP > Modes > JS8. The radio tunes the nearest JS8 frequency; the band
    keys step through JS8Call's (or GhostNet's) frequencies, or type your own
    (Settings..., Freq). While JS8 is open the RX filter is 200-3000 Hz, noise
-   reduction, noise blanker and notch are off, and power is capped at 7 W;
+   reduction, noise blanker and notch are off, and the digital power cap applies;
    all go back when you leave.
 4. The board shows the stations of the band as cards. Heartbeat (page 1)
    tells them you are here; those that hear you answer and come first,
@@ -4342,9 +5097,11 @@ Buttons (the first one of each row turns the page, hold to go back):
 
 The board, the main view: a card for each station of the band, nine a page,
 those that heard you first (a heartbeat answered, a call), then the others,
-newest first. A card shows the flag, the call, the signal as you hear it,
+newest first. A card shows the flag, the call and a tag on its top line, and
 the country and distance (from their locator, else from their country's
-middle, "~"), and a tag: "2 new" (messages for you not read; a heartbeat's
+middle, "~") with the signal as you hear it, as bars, on its bottom line
+(the bars above the tag where the tag has no room beside the call). The
+tag: "2 new" (messages for you not read; a heartbeat's
 answer, the SNR report, is not one), "heard you
 -12" (their report, in grey), else what they sent last (CQ, HB, X6100). A card is red for a
 minute after a message to you, or until the MFK selects it or you open its
@@ -4355,6 +5112,10 @@ conversations. On the right of the TX line: the stations heard and "HB:
 say you're here", then after a heartbeat its time and how many heard it,
 and the board's page. View (page 2) goes to the list of messages, then the
 table of stations, then back to the board.
+
+Turn the main knob to move the TX offset. As you turn, the board or list
+steps aside to show the TX band on the waterfall, then returns about a
+second after you stop.
 
 The conversations: on the left every station you are talking with (a
 message for you, one of yours to them, a heartbeat of yours they heard),
@@ -4378,6 +5139,21 @@ its tag, and the rows of the list of stations are as tall as the list lets
 them be. VISION, whose type is larger already, keeps its sizes and takes the
 colours.
 
+Settings..., Small text: Normal / Larger (issue #345). Larger draws those
+small texts one font size larger again, and with them a card's tag and the
+calls in the lane over the waterfall (those two not in VISION, where they
+fill their place as they are); it is kept. The cards and the rows stay as
+many and as large as they are, so a long country and distance may end in dots
+("Shetland Islands 1031..."). Normal is the default.
+
+Up to v0.3.17 a card's tag was at its bottom right and the signal bars at its
+top right, and the country and distance ended in dots where the tag began
+("Netherlands ~1121..." beside "heard you -1"). Now the tag is beside the
+callsign and the bars are at the bottom right, so the country and distance
+have the bottom line up to the bars. Where the callsign leaves no room for
+its tag beside it (a long one as MM0VIK/P with "heard you -12", and VISION's
+larger type with any "heard you"), that card is as it was.
+
 The message window (Reply, Send..., Write...): Enter sends. ESC, the MFK
 held (with a keyboard), the on-screen keyboard's keyboard key, or the same
 button again closes it without sending; what you typed is kept ("Not sent:
@@ -4397,7 +5173,8 @@ Show: No HB / Directed / All, Speed and the selected station's speed,
 Decode: All speeds / My speed, Freq: JS8 / GhostNet / kHz (and
 GhostNet's nets, reminder and RTTY),
 Activation: Off / POTA / SOTA and its reference, Log prompt, Log QSO, a
-heartbeat now, Alerts, APRS, Groups / INFO / STATUS / Relay, and Clear the
+heartbeat now, Alerts, APRS, Groups / INFO / STATUS / Relay, Small text:
+Normal / Larger, and Clear the
 list. A switch shows its new value on its row; ESC or Settings... closes it.
 
 The screen: over the waterfall a lane of the calls heard in the last 3
@@ -4419,6 +5196,12 @@ What it does:
 - One-press messages (SNR?, GRID?, INFO?, STATUS?, HEARING?, AGN?, RR, 73),
   an Inbox for `MSG` messages, relays and store-and-forward like desktop
   JS8Call.
+- Saved messages (page 2, Query >, Saved messages >): ten texts of your own. The
+  MFK's press sends one, holding it edits it. They are separate from INFO and
+  STATUS: words typed into one stay as they are when you change INFO. Put
+  `<MYINFO>` or `<MYSTATUS>` in it instead and it sends the INFO or STATUS set
+  at that moment. The list shows these filled in, so hold the MFK on a message
+  to see which it has. They are edited on the radio only, not on the web pages.
 - Log: the Log popup (Settings..., Log QSO, or when a QSO ends with 73/SK) saves to
   `js8call_log.adi` in desktop JS8Call's ADIF format, with POTA/SOTA
   activation fields. FT8 keeps its own `ft_log.adi`.
@@ -4602,14 +5385,15 @@ or NTP).
   it for SSB and the other apps too.
 - A standard beacon sends the callsign, the first 4 characters of the
   locator and the power. For a compound call such as `XX0/XX0XXX`, the
-  first beacon on each band sends the full call and power (Type 2). With
-  a 6-character locator, the next beacon on that band sends the locator,
-  a hash of the full call and the power (Type 3). The two alternate.
-  TX next still sends one beacon per press. With a 4-character locator,
-  each compound beacon sends the full call and power only.
+  first beacon on each band sends the full call and power (Type 2). The
+  next beacon on that band sends the 4- or 6-character locator, a hash
+  of the full call and the power (Type 3). The two alternate. TX next
+  still sends one beacon per press.
 - If WSPR cannot encode the callsign or locator, TX next and TX % show
-  an error and stay off. Check Settings > General > STATION. A GPS fix
-  when WSPR opens also supplies the locator.
+  an error and stay off. Check Settings > General > STATION. WSPR checks
+  the locator before each beacon and for each batch of received spots.
+  A current GPS fix takes priority. Without one, WSPR uses the latest
+  saved QTH, even if you changed it while WSPR was open.
 - The main knob moves the TX audio offset (1410-1590 Hz).
 - Upload: the spots of each cycle go to WSPRnet (plain HTTP over WiFi). The
   status line counts what was sent and what failed. Each cycle's spots go
@@ -4903,7 +5687,7 @@ and its colours; the next press transmits.
   leave the frequency, band and mode as they are, as in FT8. Freq. (page 2)
   is off from TX setup to the end of TX: choose the calling frequency
   before TX.
-- TX goes through the same player as FT8 and WSPR: power at most 7 W, level
+- TX goes through the same player as FT8 and WSPR: the digital power cap, level
   set from the ALC and the power.
 - Pictures are in `/mnt/sstv/tx_pics`, text templates in
   `/mnt/sstv/tx_text`; the default ones are copied there at the first start.
@@ -5029,6 +5813,12 @@ Frequency and mode come back when the app closes.
   or 5 Hz (Olivia) steps.
 - Received text in the panel under the waterfall, sent text in the TX
   colour; the size follows Settings > Display > Decoder text, as RTTY and CW.
+- Hold **Free Text** (F2 on page 1) or tap the text panel to scroll with
+  the MFK. Turn left for older lines and right for newer ones. The panel
+  keeps up to 24 lines, including the one being written. New text keeps
+  coming in while you read. Hold **Free Text** again, tap the panel or
+  leave the MFK idle for eight seconds to see the newest text and return
+  to fine tuning. Reopening the window starts at the newest line.
 - Mode (page 1): PSK31 (31.25 Bd) or PSK63 (62.5 Bd), same Varicode; Olivia
   8/250 (default), 16/500 or 32/1000, then Contestia (CT on the button) 4/250,
   8/250, 4/500, 8/500, 16/500, 8/1000, 16/1000 or 32/1000. Contestia is Olivia
@@ -5057,8 +5847,10 @@ Frequency and mode come back when the app closes.
   text deletes). Page 6: Ext tune, a carrier at the TX frequency for an
   external tuner. Tokens `<MYCALL>`, `<CALL>`, `<RST>`, `<RSTR>`. Stop TX ends
   with a short carrier tail (PSK) or after the current block (Olivia, Contestia). Nothing is sent on
-  opening. TX goes through the same path as FT8: power capped at 7 W, ALC
+  opening. TX goes through the same path as FT8: the digital power cap, ALC
   levelling, SWR protection, the TX strip.
+- In PSK macros, `<QTH>` inserts the QTH locator saved in Settings >
+  General > STATION. A macro that uses it needs a saved locator.
 - Files: `/mnt/psk_macros.txt`, `/mnt/olivia_macros.txt`, `/mnt/psk.conf`
   (squelch).
 - The macros can also be edited on the web configurator's Macros page.
@@ -5072,6 +5864,26 @@ Frequency and mode come back when the app closes.
 - The [browser panel](#browser-panel) Log tab also records the mode of
   the open app, including Olivia and Contestia.
 
+### Feld Hell
+
+Open **APP > Modes > Feld Hell**. The first time, it uses the current dial
+in USB-D. The next time, it returns to the last Feld Hell dial. Turn the
+main knob to center the signal in the shaded band at 1500 Hz. The MFK
+tunes in 10 Hz steps.
+
+Read the print below the waterfall from left to right. The newest dots
+appear at the lower right. Each line prints twice so that you can read
+letters that cross the edge of a line. **Hold Print** freezes the view.
+Press it again to see the latest print. **Clear** wipes the display.
+
+Press **Free Text**, type `HELLO` and press Enter or tap the check mark
+to send. The radio returns to receive after the word. **Stop TX** ends
+the transmission early. **Exit** restores the previous dial and mode.
+
+Plain Feld Hell runs at 122.5 baud, about 25 words per minute. A message
+can contain up to 64 characters. Letters go out in capitals. You can also
+send digits, spaces, `+`, `-`, `?` and `/`.
+
 ### JTTY
 
 The keyboard mode added in WSJT-X 3.2 by K1JT and the WSJT-X team (ported
@@ -5080,7 +5892,11 @@ frequency of the band in USB-D (14.090 on 20 m; WSJT-X's list, or yours, see
 [Frequencies of PSK, Olivia and JTTY](#frequencies-of-psk-olivia-and-jtty)).
 The layout is the same as
 RTTY and PSK: received text in the panel under the waterfall, sent text in
-the TX colour. Each received line starts with its report, the signal-to-noise
+the TX colour. Hold **Free Text** (F2 on page 1) or tap the text panel,
+then turn the MFK left for older lines or right for newer ones. Hold
+**Free Text** again, tap the panel or leave the MFK idle for eight seconds
+to return to the newest line and fine tuning.
+Each received line starts with its report, the signal-to-noise
 in 2500 Hz in dB, averaged over the message's frames as the text log has it
 (`-12 dB  CQ PA3XYZ JO21`); a line from outside the RX window has its audio
 frequency in front of that. F1-F8 (pages 2 and 3) are macros: press sends, hold edits
@@ -5091,10 +5907,50 @@ By default they are the WSJT-X contest keys. In the text, `%M` is your call,
 `%H` the DX call, `%E` "599" and the serial number, sent as one frame. Up to
 80 characters, kept in `/mnt/jtty_macros.txt`, also on the web configurator's
 Macros page. Page 5: Ext tune, a carrier at the TX frequency for an external
-tuner. Decoded stations go to PSK Reporter when it is on. TX goes through the same path as FT8 (7 W cap, ALC, SWR
+tuner. Decoded stations go to PSK Reporter when it is on. TX goes through the same path as FT8 (digital power cap, ALC, SWR
 protection). I haven't made a QSO with it yet, so reports are welcome. A
 QSO logged from the browser panel's Log tab while JTTY is open goes into the
 log as JTTY (ADIF 3.1.8: mode MFSK, submode JTTY).
+
+### ALE
+
+2G ALE (MIL-STD-188-141D, Appendix A) calls a station on the channel where the
+two of you hear each other best. When it answers there is a link, and you talk
+there in USB. It is made to work with the stations of HFLink (hflink.com). It
+has been tried on a PC only, not on the air yet, so reports are welcome.
+
+APP > Modes > ALE turns it on, and leaving the window turns it off. It goes to
+the channel of its list nearest to the dial and listens there for calls. It
+transmits only what you ask for: a call, the answer to a call, the end of a
+link. It never answers by itself, and scanning does not transmit. Your PTT, or
+a turn of the main knob, ends a call and the scan. ALE widens a narrow SSB
+receive filter to pass 600–2700 Hz. It restores your filter for voice, when
+you leave ALE and when you switch the radio off.
+
+- **Scan** (page 1) goes round the channels marked "scan", two a second, with
+  the speaker quiet. It stops when a call for you comes in.
+- **Call** asks for the address: a callsign, one of your nets (`HFL`), a
+  pattern with `?` for any character (`ON6???`), or `@@?` for anybody. Press
+  the MFK on a station of the list to have its address filled in. The channel
+  you hear that station best on goes first, then the others. A channel in use
+  is left for the next one.
+- **Answer** takes the call, also while it is still coming in. One you missed
+  can be called back for five minutes with the same button.
+- **End link** tells the other station that you are leaving. During a call the
+  button is Stop call or Ignore.
+- Page 2: the list (the stations heard, the log, the channels), **All call**
+  (hold it: every station that hears it stops to listen), whether calls go out
+  on the best channel or on this one only, and whether it listens before it
+  calls.
+- Page 3: the channels. The MFK tunes to one. HFLink's for your region are
+  built in; your own list is kept in `/mnt/ale_channels.txt`.
+- Page 4: your address (made of your callsign), your nets with their slot
+  (`HFL:2/5` is the second of five), how long a call goes on, and after how long
+  an unused link is over.
+- Page 5: Reports asks how the other station hears you (HFLink does not use
+  it). Their tuner is the time it may need to tune before it answers.
+
+Split and XIT have to be off. The digital power cap holds for your voice in a link too.
 
 ### Frequencies of PSK, Olivia and JTTY
 
@@ -5176,8 +6032,8 @@ the text.
   while the card's DATA partition is not mounted.
 - The web configurator's Logs page lists the days under the QSOs: read one
   in the browser, download it, or delete it.
-- To log a contact, press Log QSO on page 6 in RTTY or PSK, or use the
-  [browser panel](#browser-panel) Log tab in any of these modes.
+- To log a contact, press Log QSO on page 7 in RTTY or page 6 in PSK, or use
+  the [browser panel](#browser-panel) Log tab in any of these modes.
 
 ### RTTY
 
@@ -5185,10 +6041,27 @@ APP > Modes > RTTY. RTTY has no window of its own: it decodes on the main
 screen, into the panel over the waterfall, with a tuning scope at the
 panel's right (mark across, space up: two thin ellipses at right angles
 when tuned, the tones' offset under them) and the mark and space as two
-lines on the spectrum. It opens on its last frequency and mode; the ones
-you were on come back when it closes (GEN). Held DFL puts the text over the
-whole screen, and again brings the normal screen back (see Full-screen text
-under [Waterfall](#waterfall)).
+lines on the spectrum. It opens on its last frequency and mode by default
+(see [Opening a mode](#opening-a-mode) for the current-dial option). GEN
+closes it and restores the dial and mode you were on.
+
+**Full screen.** Hold DFL to fill the screen with received text. Hold it
+again or press F1 to F5 once to return to the panel. If you changed the
+key assignment, use the key assigned to **WF full screen on/off** in
+Settings > Keys (see [Waterfall](#waterfall)).
+
+**Session file.** The first decoded character starts a plain text file
+in the `rtty` folder on the card's DATA partition. Both views show the
+filename, for example `DATA/rtty/20270101-141530.txt`. The time is when
+you opened RTTY, in UTC. The file keeps the received spaces and line
+breaks. Changing views, clearing the panel or crossing midnight leaves
+the same file open. GEN finishes it, including any partial line. An
+empty session leaves no file.
+
+Settings > General > TEXT LOG > Keyboard modes controls both the session
+copy and the [daily log](#text-log-of-the-keyboard-modes). It is on by
+default. The size limit and the web Logs page apply to the daily log.
+You can copy or delete session files directly on DATA.
 
 | Page | Buttons |
 |---|---|
@@ -5197,9 +6070,11 @@ under [Waterfall](#waterfall)).
 | 3 macros | CQ, Answer, Report, Stop TX |
 | 4 macros | TNX, 73, QRZ, Stop TX |
 | 5 | Power, Ext tune, Clear, Preset |
-| 6 logging | DX call, RST snt, RST rcv, Log QSO |
+| 6 | Dial |
+| 7 logging | DX call, RST snt, RST rcv, Log QSO |
 
-Up to v0.3.13 RTTY had two pages: the decoder's and Power.
+Up to v0.3.13 RTTY had two pages: the decoder's and Power. Up to v0.3.16 it
+had six, logging on page 6.
 
 - Amateur RTTY is Rate 45.45, Shift 170 and Reverse Off, in LSB (the usual)
   or USB: press Preset (page 5) until it shows Ham. With Reverse off the
@@ -5214,6 +6089,19 @@ Up to v0.3.13 RTTY had two pages: the decoder's and Power.
   gives Ham. Center stays where it is. The decoder follows at once, the
   transmitter from the next transmission, and the three are kept as when
   turned with the knob.
+- Center (page 1) goes from 800 to 2470 Hz, up to v0.3.16 to 1600. On 2210
+  in LSB, with Shift 170 and Reverse Off, the tones are mark 2125 and space
+  2295 Hz, and the dial shows the LSB carrier.
+- Dial (page 6) sets what the dial shows. Carrier, the default: the carrier,
+  as in SSB; the log gets the middle of mark and space. Mark: the mark's
+  radio frequency, which the log gets too. The radio then tunes the mark's
+  tone below the dial in USB and above it in LSB, and Center, Shift, Reverse
+  and Preset leave the mark where it is. A press keeps the number on the
+  dial and moves the radio, so tune the station in again. The setting is
+  kept. It counts only in RTTY, in LSB and USB: closing RTTY or another mode
+  puts the radio back on the dial. Channels hold the carrier with either.
+  With Mark the radio's own tuner does not tune where its carrier, the
+  mark's tone from the dial, falls outside the bands.
 - Send... (page 2) opens a line to type, up to 199 characters; Enter (or
   the on-screen keyboard's tick) sends it and, with nothing typed, only
   closes it. Esc, or the on-screen keyboard's keyboard key (bottom left),
@@ -5245,23 +6133,24 @@ Up to v0.3.13 RTTY had two pages: the decoder's and Power.
 - Macros (pages 3 and 4; CapsLock+1 to CapsLock+6 on a keyboard): press
   sends, hold edits the name and then the text (an empty text deletes, the
   ones after move up). `<MYCALL>` is your callsign (Settings > General >
-  STATION), `<CALL>` the DX call, `<RST>` the report you send and `<RSTR>`
-  the report you receive. A macro with `<CALL>` needs a DX call. PSK and
-  Olivia share the same call and reports. RTTY reads `/mnt/rtty_macros.txt`
+  STATION), `<QTH>` your saved locator, `<CALL>` the DX call,
+  `<RST>` the report you send and `<RSTR>` the report you receive.
+  A macro with `<CALL>` needs a DX call. PSK and Olivia share the same call
+  and reports. RTTY reads `/mnt/rtty_macros.txt`
   each time it opens. You can also edit it on the web configurator's
   Macros page.
-- DX call on pages 2 and 6 opens a box for typing the call. A decoded
+- DX call on pages 2 and 7 opens a box for typing the call. A decoded
   call such as `9A7B` in `CQ TEST 9A7B 9A7B` fills an empty box. A call
   after `DE` replaces the current call. Hold DX call to clear the call
   and reset both reports.
 - Press RST snt or RST rcv to edit all three digits with the on-screen
   or external keyboard. For example, enter `579` for strength 7. Hold
   the button to reset that report to `599`.
-- Hold F1 on page 1 to reach page 6. Check DX call and both reports,
+- Hold F1 on page 1 to reach page 7. Check DX call and both reports,
   then press Log QSO. Both your station callsign and DX call are
   required. The contact goes into the active Field Ops log or the day's
   log, and the worked list.
-- TX goes through the same path as FT8 and PSK: power capped at 7 W (Power,
+- TX goes through the same path as FT8 and PSK: the digital power cap (Power,
   page 5), the ALC levelling (see
   [Digital-mode TX level](#digital-mode-tx-level)), the SWR protection,
   in LSB-D or USB-D for the transmission and back to LSB or USB after. Outside the amateur bands it is refused as any TX (see
@@ -5302,6 +6191,12 @@ Iambic is B by default (up to v0.3.9, A).
   and dahs, and when you let go of both, A ends with the element being sent,
   B sends one more of the other contact. If you learned to squeeze on A,
   set A.
+- Ultimatic does not alternate: a squeeze repeats the contact pressed last; the
+  other one, pressed during an element, keys it once. Iambic offers it only on
+  an X6200 with gdyuldin's base firmware 1.1.0 or later, whose keyer has it, so
+  also with [OpenX6X00's own base](#openx6x00s-own-x6200-base). On an X6200 with
+  another base Iambic shows B if Ultimatic is still set, and every paddle keys
+  B: in the KEY jack, on USB or on a keyboard's `[` and `]`.
 - The update puts a radio that was on A on B, unless its Iambic was set
   to B and back to A before: only a changed setting is saved, and A was
   the default. If you want A, set it again after the update and it stays A.
@@ -5326,13 +6221,68 @@ Train is for practice: the key, the paddle, the CW messages and the
 
 ### CW decoder
 
-In CW mode the decoder buttons are on the CW pages: CW 1:2 has ZAP, CW
-peak, CW peak Q and Log QSO (the [quick QSO log](#quick-qso-log)), CW 2:2 Decoder on/off, Tuner (tuning
-indicator), Dec SNR and Parse. On an X6200 the CW peak and its Q are there with
-[OpenX6X00's own base](#openx6x00s-own-x6200-base) only. Text and speed (WPM) appear in the panel
-over the waterfall, or over the whole screen: held DFL once for the
+Press KEY until the page reads CW 1:2. It has ZAP, CW peak, **DX call**
+(F4) and [Log QSO](#quick-qso-log) (F5). Tap CW peak to switch the filter
+on or off. Hold it to adjust Q with the MFK. On an X6200 the filter requires
+[OpenX6X00's own base](#openx6x00s-own-x6200-base).
+
+DX call shows the last call the decoder confirmed, or `---` if there is
+none. Press F4 to correct it or enter a call with the keyboard. Press
+Enter or tap the tick to save, or Esc to cancel. Both `{HIS}` in CW
+messages and Log QSO use the displayed call. A saved correction stays
+in place as new text arrives. Hold F4 or save an empty field to follow
+the decoder again. Leaving CW and CW-R clears the correction.
+
+CW 2:2 has Decoder (DeepCW, Classic, Off), Tuner (tuning indicator), Dec
+SNR and Parse. Text and speed (WPM) appear in the panel over the waterfall
+or over the whole screen. Hold DFL once for the
 full-screen waterfall, again for the text (see Full-screen text under
 [Waterfall](#waterfall)).
+
+Who reads the text: DeepCW, a neural decoder, is the default. To go back to
+the classic decoder, press CW 2:2 > Decoder once: it reads Classic. The
+next press switches the decoder Off, the one after that is DeepCW again.
+The choice is kept, and it is the [CW Console](#cw-console)'s too: one
+setting for both screens. Up to v0.3.17 there was only the classic decoder;
+after an update DeepCW reads, and a decoder that was off stays off. The key
+action CW decoder on/off goes between Off and the one chosen.
+
+- DeepCW (e04's, [Credits](../CREDITS.md)) is a small neural network that
+  the radio itself runs. It listens to a band of 37.5 Hz around the
+  station's tone and reads the last 8 s again every second, so it reads
+  through noise where the classic decoder gives up. The price is time: a
+  letter shows 2 to 3 s after it was sent. It knows A to Z, 0 to 9 and
+  , . / ? only: no prosigns, no "=", no Å Ä Ö.
+- Classic shows each letter as it ends, the prosigns and the letters below
+  too.
+- In a test on the PC with 200 keyed stations in noise (12 to 35 WPM, -5
+  to 20 dB SNR in 2.5 kHz) DeepCW read 198 without an error and the classic
+  decoder 140: it often missed a station's first letters. Of 200 between -9
+  and -4 dB DeepCW read 162 and the classic decoder none. Hand keying and
+  fading were not tested.
+
+With DeepCW:
+
+- The classic decoder works along: the tuning bars, ZAP and the WPM are
+  its, and so is the tone DeepCW reads at. That is the station the bars
+  follow, or your key tone while none is followed. Where that tone is
+  silent, a station up to 50 Hz beside it is read, as the one that answers
+  a little off. Dec SNR is the classic decoder's; DeepCW has no such
+  setting.
+- What you key while the radio shows ON AIR is read by the classic decoder,
+  off the sidetone, and shown after what the station sent before it. It is
+  not read aloud ([Speech](#speech)).
+- After a small turn of the dial what was heard before it is still shown.
+  After a jump of more than 1.5 kHz (another band, a channel), and when you
+  change the decoder, the last 2 to 3 s are dropped.
+- It takes at most half of one of the processor's cores. If a radio needs
+  longer for it, the text comes later, in bigger pieces; if that is too
+  slow, use Classic. The console was tried on an X6200; neither the main
+  screen's DeepCW nor an X6100 with it was tried yet.
+- Without its weight file on the card (`/usr/share/x6100/deepcw/narrow.bin`)
+  the classic decoder reads, and the button says Classic.
+
+The classic decoder:
 
 - The receiver comes from gdyuldin x6100_gui 1.0.1: a coherent tone tracker
   that follows the station inside the CW filter, a detector with a noise
@@ -5353,16 +6303,21 @@ full-screen waterfall, again for the text (see Full-screen text under
   nothing is decoded. A key-down longer than 8 dots (tune-up) is ignored.
 - Upstream bugs fixed here: a strong station slightly off tune was never
   decoded, and a dash cut by a retune came out as a dot.
-- Your own keying: while the radio keys in CW, with KEY Train on or on the
-  air, the base cuts the receiver's audio and puts its sidetone there
-  instead, so the decoder shows what you send and the
-  [CW Trainer](#cw-trainer) reads your answers from it. The X6100's base
-  puts it in at full scale. The X6200's base puts it in at the KEY Volume's
+- The decoder hears your own CW through the sidetone. The
+  [CW Trainer](#cw-trainer) reads answers from the KEY jack that way.
+  The X6100's base puts it in at full scale. Xiegu's X6200 base cuts the
+  receiver audio while keying and puts the sidetone in at the KEY Volume's
   level, far under a band's: about -89 dBFS at Volume 10 (the default),
   -66 at 40 and -48 at 63, the Moni level not counting (measured on base
   1.0.8). While the X6200 keys in CW the decoder's audio is raised to make
   up for it. Up to v0.3.9 its decoder read nothing of your keying at the
-  usual Volumes, and the trainer missed dits (#198, #199).
+  usual Volumes, and the trainer missed dits (#198, #199). Up to v0.3.17
+  the band's noise between your characters came through in the trainer
+  too, and good answers were read as T or E (#718).
+- The open X6200 base mixes a louder sidetone with receive audio in
+  KEY Train. The trainer checks the level for that base (#763). Keep
+  KEY Volume above zero when using the KEY jack. If a station near the
+  key tone interferes, try a quiet frequency.
 - Your speed: the first key-down of a transmission, after 2 s or more
   without one, sets the decoder to the KEY Speed (KEY > Speed), on both
   radios. Before that it went on at the band's speed, or at whatever speed
@@ -5374,7 +6329,15 @@ In CW and CW-R a station on the dial sounds at the key tone (KEY > Tone),
 on the X6100 and the X6200 alike, and the waterfall, the spectrum and the
 browser Panel draw it on the VFO line, in the middle of the passband. Up to
 v0.3.8 the X6200 drew it a key tone off the line, below it in CW and above
-it in CW-R, and in CW its ZAP and Tuner went the wrong way (#115).
+it in CW-R, and in CW its ZAP and Tuner went the wrong way (#115). Up to
+v0.3.16 they still did in CW with
+[OpenX6X00's own base](#openx6x00s-own-x6200-base), and in v0.3.16 the Tuner
+and the decoder could stay dead with CW PEAK on and a wide CW filter (#606).
+Up to v0.3.17 the CW filter, and the S-meter with it, was off by the key tone
+with that base: with a 500 Hz filter at a key tone of 700 Hz a station on the
+dial was cut off, and came in with the dial 450 Hz or more below it (#606).
+However wide you set it, the CW filter goes no further there than from 100 Hz
+to just under twice the key tone: 100-1399 Hz at 700.
 
 - ZAP tunes to the station the decoder follows, to 10 Hz: it then sounds at
   the key tone. The decoder follows keyed signals, not a steady carrier.
@@ -5384,12 +6347,17 @@ it in CW-R, and in CW its ZAP and Tuner went the wrong way (#115).
   dial: turn the dial towards it. In CW-R it is the other way round. The lit
   bar is solid, on the waterfall too: it stays lit a second after the last
   tone and fades back to the others in half a second. The others stay
-  faint, so the waterfall still shows through them. Up to v0.3.9 the lit bar was see-through as well, and on the
+  faint. Up to v0.3.9 the lit bar was see-through as well, and on the
   waterfall it hardly showed (#232).
-- Where the bars are: with the spectrum off, at the top of the waterfall,
-  under the band plan (under the frequency scale with the band plan off);
-  with the spectrum on, at the top of the spectrum. They start right of the
-  decoder's WPM, clear of it. VISION has them on the decoder panel's top
+- With the spectrum on, the bars start at the top. To move them, go to
+  Settings > Display > MAIN SCREEN > CW bar position and choose Middle
+  or Bottom. With the spectrum off they stay at the top of the waterfall,
+  under the band plan or, if that is off, under the frequency scale.
+  Up to v0.3.17 the bars sat 14 px below the current Top position on the
+  spectrum, and their box was half see-through. On a busy band the fill
+  covered them because it has the same colour as the bars at rest (#606).
+  The box is now nearly solid, so the bars show on the fill too. They sit
+  to the right of the WPM reading. VISION has them on the decoder panel's top
   line while the decoder is on; with it off, at the top of the waterfall or
   the spectrum, at the left. Amber Trey shows them as CWT on its bar graph.
   Up to v0.3.9, with the spectrum off, they were drawn over the frequency
@@ -5441,7 +6409,12 @@ while the spectrum had it on the line (#191; not run on a 1.1.9 base
 either). The faint
 stripe of the radio's own noise is where the base is tuned: on the line in
 USB and LSB, a key tone below it in CW and above it in CW-R; an IF shift
-moves it as far the other way (+1000 Hz: 1 kHz lower).
+moves it as far the other way (+1000 Hz: 1 kHz lower). Up to v0.3.17, with
+an IF shift you had set, the digital apps (FT8 and the others that send
+audio) transmitted that far above the frequency they showed, and after the
+VFO key you listened that far above the other VFO until you turned the dial.
+Both are on it now. That comes from the code and from that base transmitting
+its IF shift above what it is sent (#191), not from a radio of ours.
 
 Parse. Where: CW 2:2 > Parse (on by default). The decoder often runs words
 together when the spacing is tight: "CQCQDEON6UREK". With Parse on, each
@@ -5537,6 +6510,137 @@ default. The same setting drives the CW line of the main screen (above).
   the air.
 
 
+### CW Console
+
+The CW Console is a CW QSO on one screen, the same on the X6100 and the
+X6200: what the station sends is read and shown as it comes, how well it is
+tuned and read stands over it, and what you send is typed or picked from
+ready messages and keyed. Where: APP > CW Console (APP 7:8 with all apps
+visible); a long press can open it too (Settings > Keys > FRONT KEYS, LONG
+PRESS: APP CW Console). New: tried on an X6200, not yet on an X6100; see
+the limits at the end.
+
+The idea comes from YO2CR CW, the Windows program of Liviu Robert
+Corseanschi YO2CR (<https://yo2cr.ro>): one CW screen with a neural decoder,
+the station's call and report picked out of the text, and QSO messages
+filled in with them. None of its code is used (it is not published), and
+its own decoder, which YO2CR trained further, is not what runs here.
+
+| | |
+|---|---|
+| ![CW Console: a CQ being read](screenshots/cw_console.png) | ![CW Console: the Call message on the key](screenshots/cw_console_tx.png) |
+
+(The PC build, with keyed CW played as its receive audio: left a CQ as it
+is read, the last letters still grey; right the Call message on the key.)
+
+The screen, from the top:
+
+- The head: CW CONSOLE and your keyer speed; the reader in use with its
+  load, the station's speed and how well it is read ("DeepCW 20%  RX 24
+  WPM  good 21 dB": good from 20 dB, fair from 12 dB, weak below); the
+  tuning bar. The bar's middle is your key tone and the mark is the
+  station, on the side the main screen's Tuner bars light: green within
+  10 Hz ("on tone"), yellow within 20 Hz, red further off ("35 Hz off").
+  No mark and "no tone" while no station is followed.
+- The text, the newest at the bottom, each turn on a line of its own: the
+  station's in white with callsigns in the accent colour, reports bright
+  and the usual words (CQ, DE, UR, 73) dim; yours behind ">" in the TX
+  colour. The line on the key is bright up to the key and highlighted
+  after it, lines that wait are grey. With DeepCW the last second or two
+  of the station's text stands grey at the end: read once, it can still
+  change until it turns white. A station that was silent for 4 s starts a
+  new line.
+- DX, RST and rcvd: the station you work, the report you send, and the
+  last report heard ("5NN" is shown as 599). After them the other calls
+  heard, the newest first, grey while they came only once.
+- The line you type, and READY, ON AIR or NOT CW.
+
+Reading. The Decoder button (page 3) chooses who reads the station, DeepCW
+(the default) or Classic. It is the main screen's setting: see
+[CW decoder](#cw-decoder) for what each one does. Here:
+
+- The console reads also while the main screen's decoder is Off.
+- With DeepCW the text shows grey about a second after it was sent, and
+  white 2 to 3 s after: until then what follows can still correct it.
+- With Classic it comes letter by letter, with that decoder's squelch and
+  Parse's word splitting.
+- Your own keying is shown as yours, in the TX colour, when you send by
+  hand.
+- Tune as on the main screen: the station near your key tone, a CW filter
+  that leaves it in.
+- While the radio transmits DeepCW does not listen; what the station sent
+  up to there is still shown.
+
+The console sends only the lines and messages you choose. Decoded text
+never starts a send.
+
+- Type the line; Enter (or Send, or a press of the MFK) keys it. Lines
+  sent while one is on the key wait in a queue. Backspace corrects. Esc or
+  Stop stops what is on the key and drops what waits; the text then shows
+  only what went out. Esc with nothing to stop closes the console.
+- Without a keyboard: Send or an MFK press with the line empty opens the
+  on-screen keyboard; OK keys the line.
+- On a USB or Bluetooth keyboard, hold CapsLock and press 1 to 8 to send
+  the corresponding MSG > CW message from any console page. Your typed
+  draft stays in place. An empty slot does nothing, and the shortcuts
+  are inactive while a text box is open.
+- It keys in CW or CW-R only: in another mode the box reads NOT CW,
+  "Set CW mode to transmit", and the line stays. Everything else is the
+  keyer's and the radio's as for the [CW Keyboard](#cw-keyboard): where
+  the radio may not transmit nothing is keyed, KEY > Train keys the
+  sidetone only.
+- Turning the MFK (or the arrow keys) sets your speed, 5 to 60 WPM, as
+  KEY > Speed.
+
+The buttons:
+
+| Page | Buttons |
+|---|---|
+| CONSOLE 1 | Send; Stop; Zero; DX |
+| CONSOLE 2 | CQ; Call; Report; 73 |
+| CONSOLE 3 | RST; Log QSO; Decoder; Clear |
+| CONSOLE 4, 5 | the MSG > CW messages, up to eight |
+
+- Zero moves the dial onto the station that is followed, so that it sounds
+  at your key tone (the same as [CW ZAP](#cw-decoder)); "No tone to zero
+  on" without one.
+- DX sets the station you work. A station that signs after DE ("... DE
+  DL1ABC") is taken by itself while none is set. With a callsign typed on
+  the line, DX takes that one; otherwise each press takes the next of the
+  calls heard, and after the last one none.
+- CQ, Call, Report and 73 key "CQ CQ DE {CALL} {CALL} K", "{DX} DE {CALL}
+  {CALL} K", "{DX} DE {CALL} UR {RST} {RST} BK" and "{DX} TU 73 DE {CALL}
+  E E": {CALL} is your callsign, {DX} the station, {RST} your report with
+  9 sent as N. A message with {DX} is not sent while no station is set
+  ("Set the DX call first"), and none with {CALL} while the radio has no
+  callsign.
+- RST: each press takes the strength of the report you send a step down
+  (599, 589 ... 519, then 599 again); held, 599.
+- Log QSO opens the log box with the station, your report and the one
+  heard ("DL1ABC 599 579") to look over, change and save, as the [quick QSO log](#quick-qso-log)
+  takes it. Nothing is logged before you save. If the on-screen keyboard
+  is open for Send, Log QSO leaves your draft alone. Close the keyboard
+  before opening the log.
+- The MSG > CW messages are keyed as typed lines; in them {HIS} is the
+  console's station. `{LOG}` saves that station and the reports shown by
+  Log QSO without opening the box. In CW Console and CW Keyboard, logging
+  waits for the radio to accept the first key down. After a successful
+  save, DX returns to `none` unless you already chose another station.
+  A refused send or failed save leaves DX in place.
+- Clear empties the text, the station, the calls heard and the line.
+
+Limits, as of this version:
+
+- Tried on an X6200, not yet on an X6100. How much of the processor DeepCW
+  takes on a radio is not measured; the head shows it (the share of one of
+  the processor's cores).
+- In tests with keyed CW in noise DeepCW read a QSO's text without an
+  error at 15, 22 and 32 WPM down to 0 dB (signal over the noise in
+  2.5 kHz), with at most one wrong character at -4 dB, and gave nothing on
+  noise alone; the classic decoder read the same audio to about -4 dB and
+  lost the first letters of a transmission. Hand keying, fading and two
+  stations on one tone were not tested.
+
 ### TinyMIDI / Bluetooth paddle
 
 The N6ARA TinyMIDI paddle works as a Bluetooth keyboard.
@@ -5546,7 +6650,7 @@ The N6ARA TinyMIDI paddle works as a Bluetooth keyboard.
   finds it as *keyboard*.
 - In CW or CW-R the dit contact (the `[` key) and the dah contact (`]`) key
   the radio. Out of CW they are the volume keys again.
-- It follows the KEY settings: Speed, Iambic A or B, the dit:dah ratio and
+- It follows the KEY settings: Speed, Iambic A, B or Ultimatic, the dit:dah ratio and
   the key mode: Manual makes the dit contact a straight key, Auto-R swaps
   the contacts. Train keys only the sidetone, as with a wired paddle.
 - A touch of the paddle stops a CW message or line on the air, as a break.
@@ -5572,10 +6676,12 @@ kinds:
   [WR12 receiver](#wr12-receiver-x6200)).
 
 In CW or CW-R the contacts key the radio; out of CW they do nothing. The
-keyer follows the KEY buttons in CW (mode, iambic A/B, speed, ratio).
+keyer follows the KEY buttons in CW (mode, iambic A, B or Ultimatic, speed, ratio).
 
 - Iambic A: letting go of a squeeze (both contacts) ends with the element
   being sent. Iambic B sends one more of the other contact.
+- Ultimatic: a squeeze repeats the contact pressed last; the other one, pressed
+  during an element, keys it once.
 - A contact pressed during an element and still held when the other one is
   let go is a press of its own, sent in both modes. K keyed dah, dit, dah
   with the dit down just before the dah is let go stays a K (Iambic A sent M).
@@ -5677,7 +6783,8 @@ works by any name, as the configurator's pages do.
 ### CW messages
 
 The MSG > CW messages are sent with TX or as a beacon. Page 1: TX, New,
-Edit; page 2: Beacon, Delete, QRSS3; page 3: Start, Until, Freq.
+Edit; page 2: Beacon, Delete, QRSS or Opera; page 3: Start, Until, Freq (in
+Opera its speed).
 
 - Edit them on the radio (MSG > CW) or on the web configurator's CW messages
   page (Operating menu): add, edit, delete, 1-64 characters each. The radio
@@ -5685,9 +6792,18 @@ Edit; page 2: Beacon, Delete, QRSS3; page 3: Start, Until, Freq.
 - While a message or beacon is sent, the break-in delay is raised (one word
   space plus 150 ms, at most 1 s), so the transmitter stays keyed through
   the gaps instead of clicking the relay. It goes back to your setting between
-  beacons and when the message ends. Not in [QRSS3](#qrss3).
-- `{CALL}` is your callsign and `{HIS}` the other station's: the last call
-  the decoder confirmed (the one Log QSO offers), e.g. `{HIS} UR 599 599 BK`.
+  beacons and when the message ends. Not in [QRSS](#qrss); for
+  [Opera](#opera) see there.
+- `{CALL}` is your callsign. In a message such as `{HIS} UR 599 599 BK`,
+  `{HIS}` uses [DX call on CW 1:2](#cw-decoder). It expands to nothing
+  when the button shows `---`.
+- `{LOG}` saves one QSO with `{HIS}` when the send starts, using the same
+  frequency, mode and reports as Log QSO. It sends no Morse. For example,
+  `{HIS} TU 73 {LOG} CQ POTA de {CALL} pse k` logs the contact and calls CQ.
+  Once the contact is saved, DX call shows `---` and `{HIS}` is empty.
+  A different call selected while the message was waiting stays in place.
+  An empty `{HIS}` skips logging. Repeating `{LOG}` in the same message or
+  repeating the message as a beacon adds no further entries.
 - The side panel shows how long the message takes as sent (`{CALL}` filled
   in), whether the beacon is on, and its start and end.
 
@@ -5733,20 +6849,28 @@ Edit; page 2: Beacon, Delete, QRSS3; page 3: Start, Until, Freq.
   and in the line at the bottom while it waits and runs), so a day of
   beacon is never a surprise.
 - With Beacon off, Start and Until do nothing: TX sends once, at once.
-- After a restart Beacon (and QRSS3) are off, so a restart never starts a
-  beacon by itself. The pause, Start, Until and the QRSS3 frequencies are
-  kept.
+- After a restart Beacon (and QRSS or Opera) are off, so a restart never
+  starts a beacon by itself. The pause, Start, Until and the QRSS frequencies
+  are kept.
 
-#### QRSS3
+#### QRSS
 
-QRSS3 is very slow CW for receivers that draw a long, narrow waterfall (the
-"grabbers" on the web), read by eye: a dot 3 s, a dash 9 s, 3 s between the
-elements of a character, 9 s between characters, 21 s between words. A
-callsign takes about 3 minutes, `CQ CQ DE {CALL} {CALL} K` about 11; the
-hint counts down the send.
+QRSS is very slow CW for receivers that draw a long, narrow waterfall (the
+"grabbers" on the web), read by eye. The number is the length of a dot in
+seconds, 3 or 6:
 
-- Page 2, QRSS3 On: TX and Beacon send the message in QRSS3 instead of at
-  the keyer's speed. The beacon's pause, start and end work as above.
+| | Dot | Dash | Between elements | Between characters | Between words | A callsign | `CQ CQ DE {CALL} {CALL} K` |
+|---|---|---|---|---|---|---|---|
+| QRSS3 | 3 s | 9 s | 3 s | 9 s | 21 s | about 3 minutes | about 11 minutes |
+| QRSS6 | 6 s | 18 s | 6 s | 18 s | 42 s | about 6 minutes | about 22 minutes |
+
+The side panel shows how long the message takes, the hint counts down the
+send.
+
+- Page 2, QRSS: each press goes to the next of Off, QRSS3, QRSS6 and
+  [Opera](#opera). In QRSS3 or QRSS6 TX and Beacon send the message in it
+  instead of at the keyer's speed. The beacon's pause, start and end work as
+  above.
 - In CW or CW-R, on 30 m or 80 m. TX moves the radio onto the band's QRSS
   frequency; in CW the carrier goes out on the frequency shown.
 
@@ -5764,21 +6888,60 @@ hint counts down the send.
   may not transmit, and while the base sends no data.
 - The radio times every element itself (the base's keyer does not go that
   slow) and keeps your break-in delay: it receives in every gap (3 s at
-  least), with the CW decoder if it is on.
+  least, 6 s in QRSS6), with the CW decoder if it is on.
 - It stops on TX (Stop), ESC or closing MSG > CW, the front PTT key, the
   SWR protection, any transmission between the elements (the mic's PTT,
   CAT, TCI, the Panel), and a change of frequency, band, mode, VFO, split,
   TX shift or XIT (the knob, the band keys, CAT, TCI, the Panel). The screen
   says why: "QRSS3 stopped: tuned away".
-- Its TX time limit: no key-down may last over 10 s (the longest element is
-  a 9 s dash). Past that the radio lets go of the key and QRSS3 stops ("QRSS3
-  stopped: key held 10 s").
+- Its TX time limit: no key-down may last over 10 s. Only the dash of QRSS6,
+  18 s, may last longer: 19 s, for that dash alone; as soon as the key is up
+  the limit is 10 s again. Past its limit the radio lets go of the key and
+  the send stops ("QRSS3 stopped: key held 10 s", "QRSS6 stopped: key held
+  19 s").
 - Should the radio's program end while the key is down (a crash in the
   middle of a dash), the key is let go as soon as it has ended, before it
   starts again.
-- It sends at PWR and keys about half of the time: on a long beacon mind
-  the radio's heat. QRSS is usually sent at low power.
-- QRSS3 only, for now: not QRSS10 or slower, DFCW or FSK-CW.
+- It sends at PWR and keys about half of the time, a QRSS6 dash 18 s without
+  a break: on a long beacon mind the radio's heat. QRSS is usually sent at
+  low power.
+- QRSS3 and QRSS6 only: not QRSS10 or slower, DFCW or FSK-CW.
+
+#### Opera
+
+Opera sends a callsign as a carrier keyed on and off, read by the Opera
+program on a PC. The radio sends it, it does not read it.
+
+- Page 2: press QRSS until it says Opera On. TX and Beacon then send your
+  callsign (Settings > General > STATION) and nothing else: the message
+  chosen does not go out. The beacon's pause, start and end work as above.
+- The callsign has 4 to 6 characters: one or two letters or digits, a digit,
+  two or three letters (ON6URE, W1AW, 9A1AA). Opera cannot send /P or a
+  prefix with a /.
+- Page 3, Opera: its speed, the next one at each press; OP2 after a restart.
+
+  | | A send takes | Longest key-down |
+  |---|---|---|
+  | OP1 | 1 minute | 0.5 s |
+  | OP2 | 2 minutes | 1 s |
+  | OP4 | 4 minutes | 2 s |
+  | OP8 | 8 minutes | 4 s |
+
+- In CW or CW-R, on the frequency shown: TX does not move the radio. Carrier
+  frequencies published for Opera (the manual of QRP Labs' Ultimate3S): 1.8375
+  MHz in OP4; 3.5485, 7.0395, 10.1365, 14.0635 and 18.1065 MHz in OP2;
+  21.0755, 24.9265, 28.0715 and 50.0715 MHz in OP1. Listen first: 10.1365,
+  18.1065 and 21.0755 MHz are now among the FT8 or FT4 signals.
+- Refused as QRSS is, except that any band will do where the radio may
+  transmit. It stops as QRSS does, with the same TX time limit of 10 s.
+- In OP4 and OP8 the radio receives in the gaps. In OP1 and OP2 the
+  transmitter stays keyed through gaps of up to 0.5 s, as in a CW message, and
+  the radio receives in the beacon's pause. A transmission from elsewhere (the
+  mic's PTT, CAT, TCI, the Panel) stops those two in the pause only.
+- It sends at PWR and keys about half of the time: on a long beacon mind the
+  radio's heat.
+- Written from a published description, "Opera Protocol Specification" by
+  Guido PE1NNZ (2012).
 
 ### CW Trainer
 
@@ -5805,9 +6968,16 @@ its TX power held at 0 W in every key mode, Manual too (see [CW](#cw)).
   less and less over its first 20 tries; after that it comes up as often as
   the others. Weak and little tried characters come up more often (Stats
   shows the last 20 tries of each).
-- Learn and Calls check your answer with the CW decoder, which hears the
-  radio's group too. The trainer tells the radio's own characters from
-  yours by their dits and dahs, at any speed, and the decoder starts at the
+- With a [USB paddle](#usb-paddle), keyboard paddle or [SmartCW](#smartcw)
+  over MIDI, Learn, Calls and Practice read the key directly (#749).
+  You can answer as soon as the prompt ends. KEY Volume and QSK time
+  have no effect on the score. For a straight key or an external keyer,
+  set KEY Speed close to your sending speed. The first press selects
+  direct reading for that answer, or in Practice until Clear or a mode change.
+- A key or paddle in the **KEY jack** goes to the base, which doesn't
+  report individual dits and dahs. Here the trainer still uses the CW
+  decoder, which hears the radio's group too. The trainer tells the radio's
+  own characters from yours by their dits and dahs, and the decoder starts at the
   key speed. Let the group end before you answer: a character begun less
   than two dots after the group's last element runs into it and goes with
   it (in a group of one "Your turn" stays: key it again). Up to v0.3.8 the
@@ -5821,8 +6991,8 @@ its TX power held at 0 W in every key mode, Manual too (see [CW](#cw)).
   second (from 14 WPM down), with KEY Ratio over 3 more (37.5 dots at
   4.5), in dots of the key speed or of the speed the decoder hears,
   whichever is slower (a straight key slower than KEY Speed is waited for
-  too). The decoder gives a character out when the next one starts, the
-  last one about 8 dots after it ends. Up to v0.3.8 it was 3 s at every
+  too). For the KEY jack the decoder gives a character out when the next
+  one starts, the last one about 8 dots after it ends. Up to v0.3.8 it was 3 s at every
   speed: at 10 WPM, when the group ended in 0 1 9 , or . the answer's last
   character came out later, the answer was a character short and counted
   wrong (slower, more of them).
@@ -5830,19 +7000,25 @@ its TX power held at 0 W in every key mode, Manual too (see [CW](#cw)).
   space there does not end the answer, and the spaces are left out when it
   is checked. Up to v0.3.9 the space ended it and the call counted wrong
   (issue #202).
-- Calls keys a callsign and you key it back. Right: the next call comes
-  1 WPM faster. Wrong: 1 WPM slower. 50 calls make a run. TX speed (page 2,
-  in Calls) sets what your own keying does meanwhile (issue #270):
-  - Follows (the default, as before): KEY Speed goes up and down with the
-    calls, so your paddle speeds up and slows down with them. Leaving Calls
-    puts it back.
-  - Fixed: KEY Speed stays at your own sending speed, and only the calls go
-    up and down. The run starts at your speed. Turning the MFK (or the
-    arrow keys) sets it in Calls too; before the run's first call the calls
-    start from the new speed as well. The hint line shows it ("Key back the
+- Calls keys a callsign and you key it back. 50 calls make a run. **Speed**
+  (page 3) controls the incoming calls, from 10 to 50 WPM.
+  - **Adaptive** (the default) makes the next call 1 WPM faster after a
+    right answer and 1 WPM slower after a wrong one.
+  - **Held** keeps the speed steady. Use **WPM +** and **WPM -** on page 3
+    to change it by 1 WPM at a time. Changes apply to the next call.
+    Replay and scoring use the speed you heard.
+  - The trainer remembers Adaptive or Held. Each time you enter Calls the
+    speed starts at KEY Speed, with a minimum of 10 WPM. Starting another
+    run while still in Calls keeps the held speed.
+- **TX speed** (page 2 in Calls) controls your own keying (issue #270).
+  - **Follows** (the default) sets KEY Speed to each call's speed.
+    Leaving Calls puts it back.
+  - **Fixed** keeps your own sending speed. Turn the MFK or use the arrow
+    keys to change it. Before the first call, this also sets the starting
+    speed in Adaptive. The hint line shows your speed ("Key back the
     callsign at your 20 WPM").
-  - The decoder listens for each call at the slower of the two speeds,
-    and for your answer at yours. A call more than four times faster than
+  - For the KEY jack the decoder listens for each call at the slower of
+    the two speeds, and for your answer at yours. A call more than four times faster than
     you can cost your answer its first character.
   - The choice is kept for the next time.
 - Start, and Replay (in Learn while it waits for your answer, and in
@@ -5925,6 +7101,37 @@ group is not shown until your answer is in.
 
 
 ## Apps
+
+### Mic Shy
+
+APP (page 2) > **Mic Shy** lets you practise a voice contact on either
+radio. **Use only the PTT on the side of the radio. Keep your finger off
+the hand mic's PTT.** The base handles that button directly and it can
+transmit. This still needs a dummy-load check on both radios.
+
+1. Open Mic Shy while receiving, with any voice link stopped. Listen to the
+   station or read its line. **Repeat** plays that line again. If a voice link
+   is running, Mic Shy asks you to stop it and reopen the window. An active
+   relay keeps its receiver audio until the squelch closes.
+2. Hold the radio's PTT, say the line beside **You** into the hand mic,
+   then let go. Use your own words if you like. M0ABC is an example call.
+3. **Listen** plays your reply. Hold the radio's PTT again to replace it,
+   or choose **Next** to hear the next line. Only the current reply is
+   kept, up to 20 seconds in memory. Moving on or closing discards it.
+
+**Contact** switches exercises. First exchange calls, reports and 73.
+Then give a name and town. In the third contact you call CQ first.
+Next at the end of a contact starts the next one.
+
+The other station uses the English voice selected in Settings > Voice,
+even with spoken feedback off. On a card without [Speech](#speech) the
+lines still appear and you can record and replay your reply. There is no
+score, speech recognition or internet connection required.
+
+While the window is open the radio PTT goes to practice. The GUI blocks
+keying, requests 0 W, disables VOX and turns on KEY Train. Receiver audio
+to recorders, TCI, wfview and Winlink pauses during practice. **Close** or
+Esc leaves the window and restores the normal controls.
 
 ### DX Cluster
 
@@ -6086,9 +7293,37 @@ DB0SUE, GB7DJK, AE5E, HamQTH, IZ7AUH, ON0DXK, N2WQ). The default is DXFUN, `dxfu
 remove servers from the [web configurator](#web-configurator) or in the file
 ([format](#files-on-mnt)).
 
+### xOTA Hunter
+
+Open **APP > xOTA Hunter** (APP 7:8 with all apps visible) on the X6100 or
+X6200. The newest activations appear first, across all bands. Hunter uses
+the spots already in [DX Cluster](#dx-cluster), including the sites that
+feed it. The status line shows the shared connection. If the list is empty,
+check the link, your callsign and **Settings > Cluster > CLUSTER FILTERS**.
+
+Each row shows the programme, callsign, reference (such as `US-23235`),
+frequency in MHz, tuning mode and age in minutes. A dash means the spot
+names a programme without a recognised reference. Hunter recognises the
+Cluster activities POTA, SOTA, WWBOTA, HOTA and WWFF. It also reads Field
+Ops spots tagged LLOTA, TOTA, WCA, MOTA, LH or ARLHS, TILES and GMA when
+they include a matching reference.
+
+- Tap a row, or turn the MFK and press it or **Tune**. The radio sets the
+  frequency and mode and keeps the list open. The mode comes from the
+  comment or the band plan, as in Cluster. Digital spots tune to USB-D.
+  Use PTT as usual where the radio can transmit. Grey spots need a
+  transverter or a suitable receive option.
+- **Band** switches between all bands and the current band. **Mode**
+  cycles through All, CW, SSB and DIG. Both choices apply for this visit
+  only. The saved Cluster filters still apply.
+- **Log QSO** opens the [quick log](#quick-qso-log) for the station on the
+  dial. Check the call, add reports if needed and confirm to save to the
+  day's log. When the call matches the tuned spot, the log takes its
+  reference too. Save or cancel to continue browsing.
+
 ### Field Ops (SOTA / POTA)
 
-A full-screen interface for portable activations: APP (page 2) > Field Ops,
+A full-screen interface for portable activations: APP (page 8) > Field Ops,
 or a long-press action. GEN or Radio goes back to the normal screen.
 
 - Everything (the reference, the activation running, its log, the screen you
@@ -6107,11 +7342,14 @@ or a long-press action. GEN or Radio goes back to the normal screen.
 | **Logbook** | |
 | ![Field Ops logbook](screenshots/field_log.png) | |
 
-Home: a row of fifteen tiles, LOG first, then NOTA, SOTA, POTA, WWBOTA, HOTA,
-WWFF, TOTA, WCA, MOTA, LH, Tiles, LLOTA, XOTA and Bands. Six and a half fit on the screen (five and a half
-with VISION): the row scrolls along as the MFK moves, and Bands is one MFK
+Home: a row of eighteen tiles, LOG first, then NOTA, SOTA, GMA, POTA, WWBOTA, HOTA,
+WWFF, TOTA, WCA, MOTA, LH, Tiles, LLOTA, XOTA, Bands, Maps and Competitions. Six and a half fit on the screen (five and a half
+with VISION): the row scrolls along as the MFK moves, and Competitions is one MFK
 step left of LOG. A press opens. On the PC a drag scrolls the row and a click
 opens a tile.
+
+In **Field Ops > Competitions**, press **Sync** while online to save the [WA7BNM Contest Calendar](https://www.contestcalendar.com/)
+and browse the next eight days offline, including contests in progress and all start and end times in UTC.
 
 SOTA / POTA, before the activation:
 
@@ -6129,12 +7367,12 @@ SOTA / POTA, before the activation:
 - Update list (page 2) downloads the reference lists of all the programmes; then it
   works offline. Also from the web configurator's Field Ops page. The radio
   says "Downloading the reference lists: up to half an hour on a slow WiFi",
-  then each list with its progress, "Updating POTA (1/10): x.x / y.y MB" up
-  to LLOTA (10/10),
+  then each list with its progress, "Updating POTA (1/11): x.x / y.y MB" up
+  to GMA (11/11),
   and "reading it..." once it is downloaded. A download that stops goes on
   from where it stopped, up to 5 tries ("retry 2 of 5"). At the end:
-  "Lists: N POTA, N SOTA, N WWBOTA, N HOTA, N WWFF, N TOTA, N WCA, N MOTA,
-  N LH, N LLOTA". A list
+  "Lists: N POTA N SOTA N WWBOTA N HOTA N WWFF N TOTA N WCA N MOTA N LH
+  N LLOTA N GMA". A list
   that could not be fetched keeps its previous entries and is named after:
   "Not updated, kept as it was: <list>: <reason>". A run that hangs (a
   connection that never answers) ends after 45 minutes with "timed out".
@@ -6215,12 +7453,28 @@ the start and the last call.
 - Spot: a POTA self-spot on pota.app with the frequency and mode of the radio
   (WiFi needed). The first press shows what will be posted and the button
   reads Spot?; press again within 4 s to post.
+- **SOTAmat** works without phone coverage or WiFi. On page 3 of a SOTA or
+  POTA activation, press **SOTAmat Text** and copy the message shown by the
+  phone app. Enter exactly 13 characters, including spaces. FT8 free text
+  accepts A–Z, digits, spaces and `+ - . / ?`. OK keeps the text for this
+  activation. Get a new message from the app if the spot frequency or mode
+  changes.
+- **FT8 Band** steps through the radio's FT8 presets, starting on 20 m.
+  Hold it to step back. Choose a band your antenna can transmit on. The
+  spot frequency is in the message and can be on a different band.
+  Check the clock first, using GPS or Time Sync in the FT8 app if needed.
+- Only **Send 3x** starts transmission. The radio switches to USB-D, sends
+  the text in three 15-second FT8 slots at the TX power setting up to the
+  digital power cap, then returns to the activation frequency and mode. **Stop** or
+  leaving page 3 cancels the send and returns to the activation. The count
+  shows transmissions. A monitoring station still has to hear the message
+  for the spot to appear.
 - In POTA the radio also spots by itself: when the activation starts, and
   after a QSY (1 kHz or more away, or another mode) once you have transmitted
   there and stayed a minute. Tuning around and listening doesn't spot. At most one automatic spot in 5 minutes; pota.app keeps
   only your latest spot, so the old frequency goes away. These QSY spots go
   to pota.app only: a DX cluster spot can't be withdrawn.
-- SOTAwatch spots are not available yet (they need an API client approved by
+- Direct SOTAwatch spots are not available yet (they need an API client approved by
   SOTA): post an alert on SOTAwatch and call CQ in CW, RBNHole spots you from
   the Reverse Beacon Network.
 - End (page 2), pressed twice, ends the activation. In POTA, if the
@@ -6454,6 +7708,30 @@ has its own tile too, a light blue lake with reeds.
 - The log goes to llota.app (your profile, ADIF upload, within 30 days of
   the activation). Download it from the web configurator's Field Ops page.
 
+GMA (Global Mountain Activity, gma.rocks) has its own tile too, next to SOTA:
+two mountains with a mast.
+
+- Update list downloads GMA's mountains (gma.rocks) with the other lists,
+  some 35,000; the list heading says PEAK. A mountain is `DA/NI-001`, or
+  `CEM-001` in Chile.
+- They are the mountains SOTA does not have. A SOTA summit counts for GMA
+  too, by its SOTA reference, and is not in this list: activate it with the
+  SOTA tile, and upload the same log to GMA as well.
+- A valid activation: QSOs with 4 different stations, portable, with no
+  part of the station connected to a vehicle and no mains or generator
+  power. QSOs through repeaters and with others on the same summit don't
+  count. The activation screen counts `CALLS / 4`; it can't tell those apart.
+- The log has `MY_SIG GMA` and `MY_SIG_INFO DA/NI-001`. A QSO with another
+  GMA mountain (its reference typed after the call) logs theirs as `SIG GMA`
+  and `SIG_INFO`, and the log shows S2S. Most GMA references look like a
+  SOTA summit's: the radio knows them by the list, so without the list it
+  takes `DA/NI-001` for a SOTA summit.
+- Spot posts `GMA DA/NI-001 SSB` on the DX cluster. If you enable
+  [GMA live logging](#gma-live-logging), GMA can also show the QSOs on
+  its spotting services.
+- To upload by hand, download the ADIF log from the web configurator's
+  Field Ops page and type the reference in GMA's upload form.
+
 XOTA has its own tile too, a concrete bunker with a pennant: a list of
 places of your own (bunkers, ruins, remains, abandoned places, spots you
 found) that no programme lists. Nobody else knows these references, so the
@@ -6481,7 +7759,7 @@ radio never spots them.
 
 NOTA, the tile after LOG (a radar with the programmes' colours around you),
 is no programme of its own: the nearest places of every list at once,
-SOTA, POTA, WWBOTA, HOTA, WWFF, TOTA, WCA, MOTA, LH, LLOTA and XOTA, nearest
+SOTA, GMA, POTA, WWBOTA, HOTA, WWFF, TOTA, WCA, MOTA, LH, LLOTA and XOTA, nearest
 first, to find what is near wherever you are.
 
 - Each row has its programme before its name (`POTA Forest park`); the
@@ -6519,7 +7797,7 @@ to the bands, and the beacons heard here, see [Propagation](#propagation).
 
 ### Propagation
 
-APP > Propagation (APP 4:6, or a long-press action): how the bands are doing,
+APP > Propagation (APP 4:8, or a long-press action): how the bands are doing,
 on a map of the world with your QTH in the middle, night shaded and the grey
 line (dawn and dusk, when 80 and 40 m reach furthest) lit. Two views, the
 second button changes between them; ESC closes, and the radio goes back to
@@ -6608,13 +7886,46 @@ birdie and is not kept.
 
 ### GPS / Clock
 
-APP (page 3) > GPS / Clock: the GPS (fix, satellites in use and in view, the
-grid, gpsd's state) and the clock: what keeps it, what the FT8 decodes say of
-it, and a time station's minute marker. The clock part is F4OLI's (OlivLoze's
-fork, two views after his mockups), merged with FT8's Auto Sync.
+In **APP (page 3) > GPS / Clock**, use the list at the bottom of the Clock
+view to choose **USB**, **Network** or **Bluetooth**. Turn the MFK to
+move between lists, press to open one, turn to a choice and press again
+to select it. Only one receiver supplies the position at a time. Changing
+the source drops the previous position. The locator, the band plan and
+the green arrow all use the same fix.
 
-Two views, View changes between them (Listen goes to Station); the MFK steps
-the stations both ways, as Station does:
+- **USB** is selected at every start. Plug the GPS into HOST. Leave the speed
+  at **Baud: Auto** for gpsd to find it as before. For a fast receiver such as
+  a UM980, choose the baud rate its serial port already uses, up to 921600.
+  Set the speed on the receiver separately.
+  The X6200 still leaves the WR12 (0483:5740) alone.
+- **Network** takes the phone's **position only**. Start an app that serves
+  NMEA over TCP (GGA or RMC) and join the phone's WiFi hotspot on the radio.
+  The radio connects to the default gateway, the phone on its hotspot.
+  No internet is needed. Match the app's port in **Settings > General >
+  NETWORK GPS** (default 50000). Its **GPS from network** switch selects
+  Network here too. Switching it off returns to USB. The radio ignores NMEA
+  time from the phone. The [Browser panel](#browser-panel)'s GPS button is
+  separate.
+- **Bluetooth** reads NMEA from a Bluetooth Classic serial GPS (SPP).
+  Pair it first in **Settings > Bluetooth > Scan**. In GPS / Clock choose
+  Bluetooth, then pick the paired receiver by name and the last part of its
+  address. Leave Channel at 1 unless the GPS uses another RFCOMM channel.
+  The radio reconnects if the link drops. A valid RMC with a date, time and
+  checksum can supply time through gpsd. GGA alone gives position only.
+
+After a restart the radio is back on USB with automatic speed detection.
+Network and Bluetooth GPS are off and the TCP port is back to 50000.
+
+With a fix the page shows the grid and coordinates. When available it shows
+the fix type, satellites used (used/visible for USB) and HDOP. A lower HDOP
+means better satellite geometry. HDOP has no units. A bad sentence
+does not update the position or clock. FT8 Time Sync remains available when
+nothing else keeps the clock.
+
+The clock uses F4OLI's two views from OlivLoze's fork, merged with FT8's
+Auto Sync. View switches between Clock and Station. Listen goes to Station.
+In Station view the MFK steps the stations both ways. The Station button
+steps to the next station in either view.
 
 - Clock: the time in UTC, large, and the date; under it, in a framed box, what
   keeps the clock now ("NTP (WiFi)" with ntpd's estimate of its error, "GPS",
@@ -6634,25 +7945,28 @@ the stations both ways, as Station does:
   their level, "agree" when one is within 30 ms of the one before: a result;
   while NTP or the GPS keeps the clock, "delay 0.031 s": what the radio learns,
   the clock being right), and the hour as a bar, the minutes with a marker
-  green, now marked.
+  green, now marked. With WWV also what its time code says ("Time code:
+  29/12/2026 09:31, one more to agree", then "agrees").
 
 | Button | |
 |---|---|
 | View: Clock / Station | the clock and its sources, or the time station |
-| Station | RWM 4996, 9996 (the first), 14996 kHz; BPM 5000, 10000, 15000 kHz; WWV 2500, 5000, 10000, 15000, 20000 kHz; WWVH 5000, 10000, 15000 kHz |
-| Listen | tunes the station in USB and listens to its minute marker; Stop listening. Closing the page gives the frequency and mode back |
+| Station | RWM 4996, 9996 (the first), 14996 kHz; BPM 5000, 10000, 15000 kHz; WWV 2500, 5000, 10000, 15000, 20000 kHz; WWVH 5000, 10000, 15000 kHz. On an X6200 with a compatible base, also FM RDS when tuned to broadcast WFM |
+| Listen | Tunes an HF station in USB and listens for its minute marker. FM RDS stays on the tuned station. Stop listening ends the check. Closing the page restores the original frequency and mode after HF listening |
+| Set time with RDS (X6200) | On the Clock view, searches broadcast FM for the strongest station sending clock time. Stop search cancels it |
 | Set from FT8 | the clock moved by what FT8 says (its word of the last 10 minutes, the clock not moved since), as Time Sync by hand |
 | Auto Sync | On: in FT8 and FT4 the clock follows the decodes (see [FT8 and FT4](#ft8-and-ft4)). Off by default |
 
 Which source moves the clock, one rule for all, first to last:
 
-1. NTP (ntpd synchronised to a source, asked directly: the kernel's own flag
-   stays "unsynchronised" for up to 17 minutes after any step) and the GPS (a
-   fix in the last 10 s; ntpd takes the internet's servers before it, the GPS
-   at stratum 4) keep the clock. Nothing on this page moves it then; the
-   others only measure, and learn what a right clock reads by them.
-2. A time station, while it is listened to: it moves the clock to the
-   millisecond. After it FT8 moves the clock only when its word is 0.5 s or
+1. The radio asks ntpd which source it follows. It shows NTP for an
+   internet server and GPS when ntpd uses the USB or Bluetooth GPS for time.
+   A position fix alone leaves the clock available for other sources. While ntpd keeps
+   the clock, the others only measure and learn what a right clock reads.
+2. While Listen is on, an HF time station moves the clock to the
+   millisecond. WWV also sets the date. On the X6200, FM RDS can set the
+   date and time at the same priority.
+   After it FT8 moves the clock only when its word is 0.5 s or
    more off, however long since: the FT8 stations' own clocks and the receive
    path move FT8's word by a tenth of a second, a station does not; half a
    second is the crystal's drift over days away from the station, and the
@@ -6663,14 +7977,15 @@ Which source moves the clock, one rule for all, first to last:
    phone's clock (the [Browser panel](#browser-panel)'s GPS button).
 
 Every move goes into the clock chip too. Two minutes after a start with
-neither WiFi nor a GPS, if nothing set the clock, the radio says so ("Clock
+neither NTP nor GPS time, if nothing set the clock, the radio says so ("Clock
 not set since the start").
 
 #### From a time station
 
 A time station sends a marker on each minute; heard, the radio knows when
 the minute starts to a few milliseconds. The clock must already be within 30
-s (the clock chip keeps it so): which minute it is, is the clock's own.
+s (the clock chip keeps it so): which minute it is, is the clock's own. WWV
+says that too, so with it a clock that is hours or years off is set as well.
 
 - RWM (Moscow, 4996, 9996 and 14996 kHz): keys its carrier 500 ms on the
   minute in the minutes :10 to :29 and :40 to :59; in the others there is
@@ -6684,6 +7999,11 @@ s (the clock chip keeps it so): which minute it is, is the clock's own.
 - WWV (Colorado, 2.5 to 20 MHz): a 1000 Hz tone 800 ms on each minute (1500
   Hz at the hour, not taken). WWVH (Hawaii, on WWV's frequencies) sends 1200
   Hz: each is listened to on its own tone, the other one not heard.
+- WWV's time code: the date and the time in UTC, a bit a second on a 100 Hz
+  tone under its voice and tones, a whole minute for one reading. For it the
+  dial goes 500 Hz below WWV: the steady 500 Hz tone you hear is its carrier.
+  NR, NB and the notch are off while the page listens (the auto notch would
+  take the carrier out), and come back after.
 
 Two markers 1 to 5 minutes apart that agree within 30 ms move the clock
 ("Clock moved +0.031 s by RWM 9996"); within 20 ms it is right and left
@@ -6694,11 +8014,82 @@ one once at home to calibrate. CHU (Ottawa) shut down for good on 22 June
 2026 (#261). DCF77, MSF and TDF (#275) send below the
 radio's HF range; EBC and IAM are not done yet.
 
+WWV's time code goes by the same rule. Two minutes of it, each with its marker,
+that say the same of the clock set the date and the time, the seconds on WWV's
+own ("Clock set by WWV 10000, 29/12/2026 09:33 UTC"). That takes two to three
+minutes of a clear signal; one minute, or two that disagree, change nothing.
+While the code says another minute than the clock, markers alone don't move it;
+a minute whose code can't be read ("Time code: not read yet") still has its
+marker. WWVH sends the same code, not read yet. With Listen off, as it is at
+every start and when the page closes, no station moves the clock.
+
+#### From an FM station (X6200 only)
+
+Open **APP > GPS / Clock** and press **Set time with RDS** beside the
+clock. You can start on any frequency and in any mode. With the MFK,
+turn one step left from the GPS source list and press. The button is
+always there on the X6200. The search needs a base that supplies RDS
+reports. A radio on 1.2.4-rfg10 reports that RDS is unavailable.
+
+The radio measures the signal in WFM every 100 kHz from 88.0 through
+107.9 MHz. The airband begins at 108 MHz. It checks the strongest
+frequencies first, skipping those without RDS groups after two seconds.
+A station that sends a name may never send the time. The radio allows
+up to 65 seconds for a clock report on each frequency with RDS groups,
+so the search can take several minutes. **Stop search** or a search
+that finds no clock time restores the original frequency and mode at once.
+
+The radio stays on the strongest station that supplies a clock report.
+Station view shows the frequency, programme name when available, RDS
+groups and clock times received. Leave the page open in either view.
+Two different UTC minutes must agree by the same rule as WWV. The radio
+adds the elapsed milliseconds to the broadcast UTC minute and reports,
+for example, “Clock set by FM RDS Klara”. Without a name it uses the
+frequency. GPS and NTP keep priority. Leaving the page restores the
+frequency and mode you started with.
+
+To check a particular station yourself, tune it in broadcast **WFM**
+before opening **GPS / Clock**. When **Station** shows **FM RDS**,
+press **Listen**. The radio stays on that frequency.
+
+Retuning or a change of station starts the check over. **Stop listening**
+or leaving the page ends it. Even two consistent broadcasts can carry a
+wrong time if the station's own clock is wrong.
+
 ### Channels
 
-A list of named frequencies: APP (page 2) > Channels, the long-press action
-APP Channels, or the V/M key of the hand mic.
+Open **APP (page 2) > Channels**, use the long-press action APP Channels
+or press V/M on the hand mic. The title shows the active list. Your existing
+`/mnt/channels.json` starts as **Default**.
 
+**Hold F1 (Lists)** in Channels to choose the active list. Turn the MFK to
+a name and press it. The star marks the current list. Back returns without
+changing it. With more than 100 lists, use Prev page and Next page. The
+radio remembers your choice after power-off. Add, Delete, Edit and Drag
+work on this list alone. The hand mic's channel keys and the Scanner
+with **Source** set to **Channels** step through the same list.
+
+On the web configurator's **Memories** page, use **New list** and give it
+a unique name of up to 31 printable ASCII characters. Make as many lists
+as fit on the SD card, each with up to 100 channels. Choose a list to edit
+or rename it. Choosing it here leaves the radio's active list unchanged.
+To delete the active list, first choose another on the radio and reload
+the page.
+
+**Export JSON** downloads one list in the existing `channels.json` format.
+**Import JSON** replaces the channels in the selected list with those in
+one JSON file (up to 1 MiB). The list keeps its name. To keep your current
+channels, create a new list first and import into that. The Backup page
+covers the original `channels.json` only. Export additional lists separately.
+
+The name beside the main frequency appears when the frequency, mode, AGC,
+PRE and ATT match a saved channel. Tune away or change any of those settings
+and the name disappears. If several channels match, the first in the list wins.
+
+Turn on **Settings > Display > MAIN SCREEN > Memory channels** to see
+channel names at their frequencies on the waterfall and spectrum. Where
+names would overlap, a short line still marks the frequency. This switch
+starts off and has no effect on the name beside the main frequency.
 
 - The CHANNELS window has a row for each channel: the name on the left, the
   frequency and the mode on the right. A channel with no name shows as
@@ -6733,11 +8124,10 @@ APP Channels, or the V/M key of the hand mic.
   before or after the last one tuned and show its name for a moment, without
   opening the window. With an app holding the frequency or the mode they do
   not tune either; LOCK lets them through.
-- Up to 100 channels. They are the same as on the web configurator's
-  Memories page; a change made there shows on the radio within a few
-  seconds, unless the window is open. The window has the list it read when
-  it opened, and a change made in it (Add, Delete, Edit, Drop) writes that
-  list over the file: the page's changes since the window opened are lost. A
+- Changes to the active list on the Memories page show on the radio
+  within a few seconds, unless the Channels window is open. Add, Delete,
+  Edit and Drop save the copy in the window, overwriting any edits made
+  on the web since you opened it. Reopen Channels after a web edit. A
   change the radio saves while the page is writing its own is kept: the page
   makes its change again on the radio's list. The page lists them all, on
   any frequency: an entry of `channels.json` that the radio leaves out (a
@@ -6795,9 +8185,26 @@ APP Channels, or the V/M key of the hand mic.
 - The first list has NAVTEX MF and HF, SHANNON VOLMET, the DWD RTTY stations
   and the DWD and GYA WeFax stations.
 
+### SWL list
+
+Open **APP > SWL list** on the X6100 or X6200 to see which stations EiBi
+schedules for the current UTC minute. The list shows frequencies the radio
+can receive, in frequency order, with station names and UTC times. The
+highlight starts near the dial. A scheduled station may be silent.
+
+Turn the MFK to scroll or use **Page up** and **Page down**. Press the MFK
+or **Tune** to tune the highlighted frequency. You can also tap a row.
+**Auto-tune** (F2) makes the dial follow the highlight as you scroll. It
+starts off each time you open the list. ESC leaves the radio on the last
+frequency you tuned.
+
+The list refreshes each minute. It uses the same timetable as the blue BC
+name and the nearby SWL panel. Update it in **Settings > Info > Broadcast
+list > Update**.
+
 ### Scanner
 
-APP > Scanner (APP 4:6, or a long-press action): through a list of
+APP > Scanner (APP 4:8, or a long-press action): through a list of
 frequencies, a short look at each, a stop on one where something is on the
 air, and on again when it has been quiet for the hang time, as a scanner
 does. The speaker is quiet while it looks, so there is no burst of noise at
@@ -6807,7 +8214,7 @@ frequency and mode: a band key goes where it went before the scan.
 
 | Button | What |
 |---|---|
-| Source | the list: **Channels** (the [Channels](#channels) app's, with their modes; not their AGC, PRE and ATT), **Airband** (118 to 137 MHz, AM, 25 kHz steps; the X6200), **HF Air** (the [HF Air Band](#hf-air-band) app's frequencies of the area it shows, USB), **CB** (the channels of the plan the [CB](#cb) app shows, in its mode), **Segment** (the band plan segment the dial is in, in 3 kHz steps in SSB, 500 Hz in CW, 5 kHz in AM) |
+| Source | the list: **Channels** (the active list in [Channels](#channels), using each channel's mode and leaving AGC, PRE and ATT alone), **Airband** (118 to 137 MHz, AM, 25 kHz steps; the X6200), **HF Air** (the [HF Air Band](#hf-air-band) app's frequencies of the area it shows, USB), **CB** (the channels of the plan the [CB](#cb) app shows, in its mode), **Segment** (the band plan segment the dial is in, in 3 kHz steps in SSB, 500 Hz in CW, 5 kHz in AM) |
 | Start / Pause / Resume | from the channel the dial is on, else the top |
 | Skip | on to the next one, from a stop or a pause |
 | Lock out | leaves the one it is on out until the list changes (a carrier that is always there) |
@@ -6841,7 +8248,7 @@ frequency and mode: a band key goes where it went before the scan.
 
 ### HF Air Band
 
-APP > HF Air Band (APP 5:6, or a long-press action): the HF frequencies of
+APP > HF Air Band (APP 8:8, or a long-press action): the HF frequencies of
 aviation, to listen to. The VOLMET weather broadcasts, the air traffic of
 the oceanic and remote air routes (the ITU's Major World Air Route Areas,
 MWARA: NAT the North Atlantic, SAT the South Atlantic, CEP and CWP the
@@ -6881,9 +8288,40 @@ list (the carrier), as aircraft and ground stations use them.
   radio's power and SWR protection as anywhere. Transmitting there is your
   responsibility under your licence.
 
+### HFDL
+
+APP > HFDL (APP 7:8) receives HF Data Link transmissions on the X6100 and
+X6200. It runs dumphfdl on the radio. No PC, Internet connection or map
+download is needed.
+
+Tap a frequency, or turn the small knob to it and press. The radio tunes
+in USB and starts decoding that channel. The list is the 16 ground stations
+of system table 52. Some share a frequency and a station may use only a
+few of its channels at a time. If you narrowed the USB receive filter for
+voice, open it to cover about 200 to 2700 Hz.
+
+- **Stations** returns to the list while listening. Choose another frequency
+  to switch, or **Stop** to stop listening. Leaving HFDL restores the radio.
+- **ACARS log** shows the last 64 messages, newest first. Turn the small
+  knob to scroll. The frame count also includes other traffic such as
+  ground station broadcasts. With Settings > General > TEXT LOG enabled,
+  the radio also saves the messages to DATA in `digi_text/<UTC date>.txt`.
+- **Split radar** shows the [Flights](#flights) plot beside the log. It uses
+  position reports heard over HF. The centre is the radio's position or,
+  without a fix or locator, the selected ground station. North is up.
+  **Range** changes the outer ring. The count includes aircraft outside
+  the ring. Up to 64 aircraft are kept for 30 minutes from last reception.
+- Tap the plot or press **Full radar** for the whole screen. Turn the knob
+  for range and tap again to return. HF positions can be sparse or delayed.
+- On the full radar, tap **World map** or press **F4** to see aircraft
+  on the same offline map as FT8. Each dot marks the last position
+  reported by that aircraft, even outside the radar range. Flight IDs
+  appear where space allows. Press **Split radar** to return to the log
+  and radar.
+
 ### CB
 
-APP > CB (APP 5:6, or a long-press action): the 27 MHz Citizens Band
+APP > CB (APP 6:8, or a long-press action): the 27 MHz Citizens Band
 channels of a country's plan, each with its frequency, the mode it is
 tuned in and what the plan keeps it for (9 emergency, 19 the road in most
 countries).
@@ -6938,7 +8376,7 @@ as the plans number them.
 
 ### Flights
 
-APP > Flights (APP 5:6, or a long-press
+APP > Flights (APP 8:8, or a long-press
 action): the aircraft around you, from their ADS-B positions as networks of
 volunteers' receivers share them on the internet (WiFi or Ethernet). Only
 aircraft that some receiver near you picks up are there: far from one, the
@@ -6976,30 +8414,25 @@ nothing retunes it; ESC closes.
   than 1 km), else *Locator* and your QTH locator (Settings > General). A
   GPS or phone position older than 10 minutes is not taken. With none of
   the three the app asks for a locator and fetches nothing.
-- The data: [airplanes.live](https://airplanes.live/) first, and
-  [adsb.lol](https://adsb.lol/) when that one does not answer. Both are free
-  for personal, non-commercial use, without a key; adsb.lol's data are under
-  the Open Database Licence (ODbL 1.0). The bottom line always names the
-  source of what is shown, and when it was fetched.
+- [adsb.lol](https://adsb.lol/) provides the data under the Open Database
+  Licence (ODbL 1.0). Personal, non-commercial use is free without a key.
+  The bottom line shows the source and when the radio fetched the data.
 - What is sent: your position rounded to 0.1 degree (about 11 km) and the
   range, with the firmware's name and version (`OpenX6X00/0.3.12`); never
   your callsign. The distances and bearings are worked out on the radio
   from your position itself.
-- How often: when the app opens, then every 60 s, only while the app is
-  open and the screen is lit; never in the background. airplanes.live
-  allows one request a second, adsb.lol 500 a day from an address without
-  a key and answers "too many" with a time to wait, which the radio keeps.
-  A service that answers "not allowed" (HTTP 401 or 403) is not asked
-  again for an hour, then two, four and so on up to a day, until the radio
-  is switched off; the other one is used meanwhile, and when neither has an
-  answer the bottom line says *refused* with what the service said
-  ("airplanes.live: refused (Please contact us at ...)").
-  The app and the web page (below) share an answer for 50 s, so having both
-  open costs no extra requests: the one that gets the other's answer shows
-  the time it was fetched at, and asks again a minute after that time.
-- Range: a narrower one is cut from the answer kept, with no request. A
-  wider one is asked for 2 s after the last press, so stepping through the
-  ranges asks once, for the one you stop at.
+- Flights asks for aircraft when the app opens, then every 60 s while the
+  app is open and the screen is lit. The app and the web page share the
+  answer for a minute. Both show the original fetch time and ask again
+  one minute after that time.
+- adsb.lol allows 500 requests a day from an address without a key. If it
+  replies "too many requests" (HTTP 429), the radio waits as long as
+  requested. If it refuses access (HTTP 401 or 403), the bottom line shows
+  *refused* and the reason. The radio waits an hour before trying again.
+  Each consecutive refusal doubles the wait, up to a day.
+- A narrower range uses the same answer. For a wider range, the app waits
+  2 s after the last press of Range. The radio asks adsb.lol at most once
+  a minute, even when the range or centre changes.
 - The web configurator has the same as Operating > Flights: the plot and
   the list in the browser, with Range and a **Centre** box for another
   place by its locator (empty: the radio's position, as above). It asks
@@ -7009,7 +8442,7 @@ nothing retunes it; ESC closes.
 
 ### Internet radio
 
-APP > Internet radio (APP 4:6, the Web radio tile of the APP grid,
+APP > Internet radio (APP 4:8, the Web radio tile of the APP grid,
 or a long-press action): Internet radio stations on the radio's speaker, at its VOL, or on
 Bluetooth headphones while they stand in for the speaker (Mute speaker on).
 Needs WiFi or Ethernet. The station lists come from
@@ -7083,7 +8516,7 @@ Internet radio stations, which anyone can add a station to.
 
 ### Zello
 
-APP > Zello (APP 4:6, or a long-press action) puts the radio on a channel of
+APP > Zello (APP 5:8, or a long-press action) puts the radio on a channel of
 Zello, the push-to-talk voice service on the internet (the free Zello, as in
 the app on a phone). It needs
 the network (WiFi, Ethernet or USB) and goes over the internet only: talking
@@ -7137,13 +8570,13 @@ logo.
   headset's microphone. Talking through it never keys the radio either, and
   the radio's own audio stays on meanwhile. Talk says "No BT mic" (and the
   line above it "No Bluetooth mic") while none is there. A headset's
-  microphone works only on its headset profile (HSP/HFP), and the radio
-  keeps headsets on A2DP, the music profile, which has none: on the X6100
-  the headset profile's audio link gives no audio and drops the WiFi (see
-  [Bluetooth headphones](#bluetooth-headphones)). So with the radio as it is,
-  Bluetooth finds no mic and talking is from the hand mic; the setting is for
-  a radio or headset where a Bluetooth mic shows up.
+  microphone works only hands-free (HFP), which takes a USB Bluetooth dongle
+  (see [A headset's mic on the air](#a-headsets-mic-on-the-air)): on the
+  radio's own Bluetooth a headset stays on A2DP, the music profile, which has
+  no microphone.
 - While the app is open the PTT key talks on Zello and never keys the radio.
+  A headset's own button does neither: the screen says "a voice app is open,
+  use the PTT key".
   It keys the radio again the moment the app has closed. A PTT key held for
   the radio when the app opened stays the radio's until it is let go.
 - While the radio transmits for any other reason (the hand mic's PTT, CAT,
@@ -7188,7 +8621,9 @@ Its switches are on pages 2 and 3 of the app and are kept:
   and opens on a station (neither can be turned on with SQL at 0, and with
   SQL turned to 0 later they pause: the main screen says "(no SQL)"). The
   radio sees the squelch in its audio, which the baseband mutes while the
-  squelch is closed.
+  squelch is closed. Xiegu's bases for the X6100 do not in FM
+  ([FM on the X6100](#fm-on-the-x6100)): there the link takes the squelch for
+  open all the time.
 - **CW ID** (page 2): your callsign in Morse, as a tone (800 Hz, 20 WPM)
   sent the way the messages are. It goes at the end of the link's first
   transmission, then at least once each interval while the link transmits:
@@ -7209,7 +8644,8 @@ Its switches are on pages 2 and 3 of the app and are kept:
   one down; Off sits between the highest and the lowest. The 50 usual tones
   are there, 67.0 to 254.1 Hz. The tone is on from the moment the radio keys
   to the moment it unkeys, under the gaps and the CW ID too. One setting for
-  both voice apps: SVXConnect's Tone button is the same one.
+  both voice apps: SVXConnect's Tone button is the same one, and so is the
+  [SvxLink repeater](#svxlink-repeater)'s CTCSS tone.
   - **FM only**: in LSB, USB and AM no tone goes out.
   - **Only what the link transmits**: your own voice from the hand mic
     never carries the tone. Neither baseband has a tone of its own, and the
@@ -7260,8 +8696,8 @@ It keeps every TX rule of the radio:
   says (above).
 - One link at a time: while SVXConnect's Simplex repeater is on, Zello's
   switches say so and stay off (and the other way round).
-- The power is your TX power setting, at most 7 W (the cap the apps
-  transmit with) and at most what the radio allows there.
+- The digital power cap and the radio's supply and transverter limits
+  apply to your TX power setting.
 - Never over anyone: it does not key while the squelch is open, while the
   radio transmits for anything else (your PTT, an app, CAT, TCI, the
   browser's PTT, the keyer or a beacon), while you talk on Zello, or in the
@@ -7288,25 +8724,48 @@ it is off until you connect again.
 
 ### SVXConnect
 
-APP > SVXConnect (APP 5:6, the tile after Zello in the APP grid, or a
+APP > SVXConnect (APP 5:8, the tile after Zello in the APP grid, or a
 long-press action) puts the radio on the talkgroups of an SvxLink reflector,
-the servers that link repeaters and hotspots over the internet. The radio is
-a client of the reflector, as SVXConnect is on a computer: the same program
+the servers that link repeaters and hotspots over the internet. The radio is a
+client of the reflector, as SVXConnect is on a computer: the same program
 ([SVXConnect-CLI](https://github.com/Guru-RF/SVXConnect-CLI), MIT licence,
 `/usr/bin/svxconnect`), with the radio as its sound card. It logs in with a
-certificate the reflector's sysop signed and its audio is encrypted. It
-needs the network (WiFi, Ethernet or USB) and goes over the internet only:
-talking on a talkgroup never keys the radio's transmitter and never changes
-a TX setting. The one thing in the app that transmits is the
-[Simplex repeater](#svxconnect-simplex-repeater), off until you turn it on.
-Everything that is not about the reflector works as in [Zello](#zello).
+certificate the reflector's sysop signed, its audio encrypted (protocol V3),
+or with an auth key and nothing encrypted (V2, for networks whose reflector
+takes no certificates, as FM Poland and SQLink). Up to eight reflectors can be
+set up, and one is chosen on the radio. It needs the network (WiFi, Ethernet
+or USB) and goes over the internet only: talking on a talkgroup never keys the
+radio's transmitter and never changes a TX setting. The one thing in the app
+that transmits is the [Simplex repeater](#svxconnect-simplex-repeater), off
+until you turn it on. Everything that is not about the reflector works as in
+[Zello](#zello).
 
 **The settings**, on the web configurator's SVXConnect page (Operating >
 SVXConnect):
 
+- **Reflectors**: a profile for each reflector you use, 8 at most, each with
+  its own callsign, certificate or auth key, talkgroups and the rest below.
+  The list chooses the one shown on the page, Add makes a new one, Remove
+  takes the one shown off the radio with its key and certificate. Which one
+  the radio connects to is chosen on the radio (Profile, below). Up to
+  v0.3.19 there was one reflector, and V3 only (issue #773): it is the first
+  profile now, with its certificate, and needs nothing done again.
+- **Name**: what the radio calls the profile; empty, the reflector's host
+  name.
+- **Protocol**: the reflector's sysop knows which. **V3** (SvxLink 25.05 and
+  later) takes a certificate the sysop signs, and is encrypted. **V2**
+  (SvxLink before 25.05) takes an auth key the sysop gives you, and is
+  [not encrypted](#svxconnect-a-v2-reflector-is-not-encrypted).
 - Callsign, e-mail and the reflector (its host name; the port when it has no
   DNS record of its own, 5300 unless its sysop says otherwise). The
-  callsign and the e-mail go into the certificate request.
+  callsign and the e-mail go into the certificate request. V2 needs no
+  e-mail, and its callsign is written as the sysop has it, with its ending
+  when it has one (ON7ABC-1).
+- **Auth key** (V2): the password the sysop gave you for that callsign. Once
+  saved it is never shown again: the page says Set or Not set, an empty
+  field at Save keeps it, Clear auth key removes it. It is for this
+  reflector only: with another host name in Reflector, Save removes the old
+  key, and the new reflector's has to be typed.
 - **Switchable**: the talkgroups you choose in the app and talk on, as `8,
   1745, 8000`. **Monitored**: those you hear and see the talkers of, as
   `8++, 1745+, 9990`. A + gives a talkgroup priority (up to +++): a talker
@@ -7321,7 +8780,7 @@ SVXConnect):
   after which an over of yours ends by itself, 30 to 600, 120 unless you
   change it), Roger beep, and a Location shown with your callsign on the
   reflector.
-- **Certificate**: Request makes a key on the radio and sends the request
+- **Certificate** (V3): Request makes a key on the radio and sends the request
   with your callsign and e-mail to the reflector, where the sysop signs it by
   hand. That can take minutes or days: the page says "Waiting for the sysop
   to sign the request" while the radio asks again every 30 seconds. The page
@@ -7332,21 +8791,35 @@ SVXConnect):
   The reflector renews a certificate by itself once two thirds of its time
   have gone, while the app has been connected for ten minutes; the page says
   "renewal due" until then. A new callsign or another reflector needs a new
-  certificate: Remove certificate, then Request.
-- The key, the request and the certificate are kept on the radio's DATA
-  partition (`/mnt/svxconnect/pki`), readable by root only (the DATA
-  partition is FAT, which has no owners: on the radio everything runs as
-  root), never shown, never written to a log, not in a Backup and not on the
-  Files page. The settings are in `/mnt/svxconnect/svxconnect.conf`, which
-  the page writes whole at each Save; they are in the Backup's Apps' lists.
+  certificate: Remove certificate, then Request. Each profile has a key and a
+  certificate of its own: for a second reflector, Add a profile.
+- The auth keys, the keys, the requests and the certificates are kept on the
+  radio's DATA partition (`/mnt/svxconnect/pki`, from the second profile on in
+  a folder each), readable by root only (the DATA partition is FAT, which has
+  no owners: on the radio everything runs as root), never shown, never written
+  to a log, not in a Backup and not on the Files page. The settings are in
+  `/mnt/svxconnect/svxconnect.conf`, the other profiles' in
+  `svxconnect-2.conf` to `svxconnect-8.conf`, which the page writes whole at
+  each Save; they are in the Backup's Apps' lists. After a restore on a new
+  card, type the auth keys and request the certificates again.
 
 **On the radio:**
 
 - Connect (page 1) logs in to the reflector with the saved settings. The top
   line says what happens: "Connecting to the reflector", the reflector, the
-  talkgroup selected (and "locked") and how many nodes are on, or why it is
-  not connected; a missing, expired or not yet valid certificate is said
-  there too. A connection lost is tried again by itself.
+  talkgroup selected (and "locked") and how many nodes are on, with "not
+  encrypted" on a V2 reflector, or why it is not connected; a missing, expired
+  or not yet valid certificate and a missing auth key are said there too.
+  "Access denied" from a V2 reflector: the callsign or the auth key is not
+  what the sysop has, or the callsign is still logged in from somewhere else.
+  A connection lost is tried again by itself.
+- **Profile** (page 1) lists the profiles in place of the talkgroups, with
+  the callsign and V2 or V3 of each; > marks the one in use. Turn the MFK to
+  another and press it to use it; Profile again, or ESC, goes back without a
+  change. Connected, the radio leaves the one reflector and logs in to the
+  other. Not connected, press Connect. The choice stays over a restart. The
+  radio's letters are the Western European ones: Łódź in a name shows as
+  Lódz.
 - The table lists the talkgroups: > marks the selected one, + its priority,
   "listen" one that is monitored only, and on the right who talks on it and
   for how long. Turn the MFK to a switchable talkgroup and press it to select
@@ -7370,8 +8843,25 @@ SVXConnect):
   radio transmits and the connection only while the app is connected or the
   Simplex repeater is on: as in [Zello](#zello).
 - A report for a problem: `/mnt/app_logs/svxconnect.txt` (Files page), and
-  `svxconnect-enroll.txt` beside it for the last certificate request; never
-  the key.
+  `svxconnect-enroll.txt` beside it for the last certificate request
+  (`svxconnect-enroll-2.txt` for the second profile's, and so on); never a
+  key.
+
+#### SVXConnect: a V2 reflector is not encrypted
+
+Protocol V2 sends everything in the clear, and the reflector does not prove
+which server it is. With a V2 profile:
+
+- Others on the way (the owner of the WiFi, a provider) can hear the audio
+  and see your callsign and talkgroups.
+- The auth key itself never goes over the network, only an answer made with
+  it. Who records that answer can try passwords on it at leisure: a long
+  random key holds, a short word does not. Use one you use nowhere else.
+- Others on the way could put in audio of their own. So what comes from a V2
+  reflector never goes on the air under your callsign: **SVX>RF stays off**,
+  and its button says "Not on V2". Switched on for a V3 profile, it waits
+  while a V2 one is in use and works again with the V3 one. Listening,
+  talking and RF>SVX work as with V3.
 
 #### SVXConnect: Simplex repeater
 
@@ -7394,6 +8884,8 @@ turn it on. Both directions are off until you turn them on.
   them; outside them only with TX outside ham bands on, with the warning
   "RF>SVX: outside the amateur bands, check your licence" (with it off:
   "Link: amateur bands only, nothing to SVX", and RF>SVX says No ham band).
+- SVX>RF needs a V3 reflector: a V2 one
+  [is not encrypted](#svxconnect-a-v2-reflector-is-not-encrypted).
 - The talkgroup selected is the one relayed. A talker on a talkgroup of
   higher priority pulls the selection over, and its overs then go on the
   air too: Lock the talkgroup for a link that relays one talkgroup only.
@@ -7409,9 +8901,77 @@ Connect with a direction on to start it. Closing the app then keeps the
 radio on the reflector ("SVXConnect link stays on"); open the app and press
 Disconnect to stop it. Nothing starts it at power on.
 
+### Network voice apps
+
+**AllStarLink**, **EchoLink** and **D-Star/Fusion** each open directly from
+APP on the X6100 and X6200. Each starts **off**. These apps use the internet
+and never key the HF transmitter or relay received audio to RF. While one
+is open the digital power cap applies. Leaving restores the usual limit.
+
+Set your callsign in **Settings > General > STATION**. Put one line for
+each network you use in `/mnt/digital-voice.conf` on the card. Replace the
+words in angle brackets with your own settings, without the brackets.
+Use the UDP port your peer specifies where shown.
+
+```text
+allstar <host> 4569 <your-node-number> <target-node-number>
+echolink <target-node-number>
+dstar <host> 30051 <local-module> <reflector-ID> <target-module>
+ysf <host> 42000
+```
+
+1. Open the app and check the destination. If **Voice session busy** appears,
+   disconnect the active link first, including any Zello or SVXConnect link
+   left running in the background.
+2. Press **On / Off** (F4). Press and release the **radio's PTT** once to
+   connect. Nothing goes to the network before this press. The first press
+   only connects, even if you hold it down.
+3. When **Listening** appears, hold the radio's PTT to talk into the hand mic
+   and release to listen. Leave the hand mic's own PTT alone, as it can key RF.
+4. Press F4 again or **Back** (F5) to disconnect and switch off.
+
+#### AllStarLink
+
+**APP > AllStarLink** (APP 5:8, F4) connects to an analog voice node
+through a direct IAX2 call using G.711 µ-law. Use a node that accepts your
+node number and address on its `radio` account. The app does not register
+a node or handle password challenges.
+
+#### EchoLink
+
+**APP > EchoLink** (APP 5:8, F5) calls one analog voice node by number.
+Use your validated EchoLink callsign and put your password on one line in
+`/mnt/echolink/password`. Create the `echolink` folder first.
+
+EchoLink has no encryption. The password goes to its directory over the
+internet as plain text, and anyone who can read that traffic can log in as
+you. **Use a password that you use nowhere else.** It is stored as plain
+text too, so keep the card private. The web Files page blocks downloads
+from this folder.
+
+The first PTT logs in to the directory and looks up the node. The radio
+uses TCP 5200 for the directory and UDP 5198 and 5199 for GSM 06.10 voice
+and control. See [EchoLink's network setup](https://www.echolink.org/firewall_solutions.htm).
+The app accepts replies from the selected peer only. It does not answer
+incoming calls.
+
+#### D-Star/Fusion
+
+**APP > D-Star/Fusion** (APP 6:8, F4) opens the digital voice app. Choose
+**D-Star** (F1) or **Fusion** (F2) before switching on. Changing between
+them disconnects and returns the app to Off.
+
+- D-Star uses DCS, including DCS on XLX reflectors. Use single uppercase
+  letters for the modules and a base callsign of up to seven characters.
+- Fusion uses DN (V/D mode 2) on the reflector's default room, DG-ID 0.
+
+D-Star uses AMBE and Fusion DN uses AMBE+2. The radio build supplies both
+through the mbelib-neo software vocoder in the network voice helper. Neither
+needs a separate AMBE3000 or ThumbDV.
+
 ### DMR
 
-APP > DMR (APP 6:6, the tile after SVXConnect in the APP grid, or a
+APP > DMR (APP 6:8, the tile after EchoLink in the APP grid, or a
 long-press action) listens to the talkgroups of a DMR network over the
 internet. The radio logs in to one of the network's servers (its masters)
 as a hotspot does, with the MMDVM hotspot protocol, and plays what the
@@ -7560,7 +9120,8 @@ station when the pointer is on its dot.
 - The calls play on the speaker at the radio's volume (VOL), or on the
   Bluetooth headphones while they stand in for it, one call at a time: a
   second call while one is on is not heard. Between calls the speaker is the
-  receiver's. A Zello or SVXConnect message wins over a call.
+  receiver's. If **Voice session busy** appears, disconnect the active
+  voice link before starting DMR.
 - When the radio transmits (the PTT, the hand mic, VOX, the KEY jack, a
   digital mode), the call's audio stops at once; the next call plays once
   the radio has received for a second.
@@ -7568,11 +9129,11 @@ station when the pointer is on its dot.
   why they ended, the calls heard; never the password.
 
 The voice is decoded on the radio by mbelib, an independent decoder of the
-AMBE+2 voice, receive only (see the README's Licences).
+AMBE+2 voice, receive only (see [Licences](../CREDITS.md#licences)).
 
 ### Weather
 
-APP > Weather (APP 6:6, the tile before Settings in the APP grid, or a
+APP > Weather (APP 6:8, the tile before SWL list in the APP grid, or a
 long-press action): the weather where you are, five days of forecast and the warnings
 in force there, in the place's own time. It needs the internet (WiFi or
 Ethernet). Nothing is received by the radio itself, nothing retunes it and
@@ -7733,10 +9294,11 @@ pairing and connection in DEVICES, the audio switches in HEADPHONES.
 | Volume | the headphones sink volume |
 | Mute speaker | AF volume and TX monitor 0 while the headphones are connected, back to the previous values when they disconnect. The AF volume does not change the audio sent to the headphones. |
 
-- On the radio's own Bluetooth only A2DP is used: HFP/HSP (SCO) gives no
-  audio on the X6100's chip and drops the WiFi, so PulseAudio has no headset
-  backend (`rootfs/etc/pulse/system.pa.d/btaudio.pa`). A headset's mic needs
-  a USB dongle: see [A headset's mic on the air](#a-headsets-mic-on-the-air).
+- On the radio's own Bluetooth only A2DP is used, on both radios: HFP/HSP
+  (SCO) gives no audio on the X6100's chip and drops the WiFi, so PulseAudio
+  has no headset backend (`rootfs/etc/pulse/system.pa.d/btaudio.pa`). A
+  headset's mic needs a USB dongle: see
+  [A headset's mic on the air](#a-headsets-mic-on-the-air).
   The same file stops PulseAudio from looping a phone or tablet that
   connects for CAT (it also appears as an A2DP source) into the radio TX
   audio.
@@ -7755,6 +9317,11 @@ pairing and connection in DEVICES, the audio switches in HEADPHONES.
   MFK press, press the keyboard's pairing key when asked; if it asks for a
   code, the code to type (then Enter) shows on the Activity row. A keyboard
   that takes a new address at each pairing is found again by its name.
+  To reconnect at startup, press MFK on the paired keyboard and turn on
+  **Connect at startup**. The radio waits for a stable external power
+  reading before trying, whether you use the built-in Bluetooth or a USB
+  dongle. On battery you can still choose **Connect** or wake the keyboard
+  to let it reconnect by itself.
 - Pairings are kept in a backup on `/mnt` (`backups/bluetooth.tgz`) and
   restored at the first start of a new image (`S39btpairings`), so it does not
   forget them. A radio that has pairings of its own keeps them as they are.
@@ -7767,12 +9334,13 @@ pairing and connection in DEVICES, the audio switches in HEADPHONES.
 
 #### A headset's mic on the air
 
-Where: Settings > Bluetooth > ADAPTER > USB dongle, and HEADPHONES > Mic and
-Mic gain. X6100 only.
+Where: Settings > Bluetooth > ADAPTER > USB dongle, HEADPHONES > Mic and Mic
+gain, and BUTTON PTT.
 
-With a USB Bluetooth dongle in the radio's USB-A port and USB dongle on, a
-headset with a mic is used hands-free (HFP): you hear the radio in it, and
-the PTT key on the radio's side sends its mic. From OlivLoze's fork (F4OLI).
+With a USB Bluetooth dongle in the X6100's USB-A port or the X6200's HOST port
+and USB dongle on, a headset or a speaker-microphone is used hands-free (HFP):
+you hear the radio in it, and its mic goes on the air, with its own button or
+with the PTT key on the radio's side. From OlivLoze's fork (F4OLI).
 
 - USB dongle is off by default: the radio's own Bluetooth, as always,
   whatever is plugged in. On, a dongle plugged in takes over from the
@@ -7782,39 +9350,85 @@ the PTT key on the radio's side sends its mic. From OlivLoze's fork (F4OLI).
   over within seconds; unplugged, the radio's own Bluetooth comes back at
   once (`98-bt-dongle.rules`), and so it does when USB dongle is switched
   off. The note beside the switch says which one is in use: *the radio's
-  own in use*, *in use, the radio's own off*, or *not plugged in*.
+  own in use*, *in use, the radio's own off*, *not plugged in*, or *not
+  recognised, no mic*.
+- Never hands-free on the radio's own Bluetooth: that audio link gives no
+  audio on the X6100's chip and drops its WiFi. So the radio looks each time
+  at what an adapter is and where it sits:
+  - X6100: its own is the one on the processor's MUSB host, a dongle any
+    other USB one.
+  - X6200: its own is the one that is a WiFi adapter too, or that has its
+    chip's USB id (0bda:d723); a dongle is one in the HOST port that is
+    neither. So take a dongle for Bluetooth alone: one for WiFi and Bluetooth
+    counts as the radio's own (*not recognised*).
+  - What fits neither is *not recognised*, and no headset is used hands-free
+    on it. `bt-dongle list` (over SSH) says what each adapter is taken for.
 - Pairings belong to an adapter: pair each device once on the dongle. Those
   paired on the radio's own stay paired there, for when the dongle is out.
 - A headset with a mic goes hands-free by itself when it connects;
-  headphones without one stay on A2DP. Hands-free audio is 16 kHz (mSBC) at
-  best, voice quality, the RX audio in the headset too.
+  headphones without one stay on A2DP. Hands-free audio is voice quality,
+  16 kHz (mSBC) where the headset has it and 8 kHz otherwise, the RX audio in
+  the headset too. With Mute speaker on, the radio's speaker is quiet
+  meanwhile. In DEVICES it has the tag *TX mic*.
 - VOL is the headset's volume while it is connected, as for A2DP
   headphones. It does not change the mic's level on the air.
-- Mic: *hands-free* (the side PTT sends it), or why there is none: *with a
-  USB dongle only*, *no dongle plugged in*, *none: music only (A2DP)* (a
-  headset without a mic), *no headset*.
+- Mic: *hands-free*, side PTT or its button (either sends it), or why there
+  is none: *with a USB dongle only*, *no dongle plugged in*, *dongle not
+  recognised*, *none: music only (A2DP)* (a headset without a mic), *no
+  headset*.
 - Mic gain, -20 to +20 dB, -6 by default: the headset mic's level on the
   air, taken as it plays, so it can be changed while on the air. Turn it
   down if the ALC climbs: on F4OLI's radio a headset at 0 dB drove it to
   7.6 on a dummy load.
 - The PTT key on the radio's side keys the radio with the headset's mic,
-  sent as an app's audio is (the modem): the screen says `TX: MIC BT`. Let
-  go of the key and the radio is back on receive, after a long hold too. The
-  headset gone while you talk lets go as well (`PTT off: the headset is
-  gone`): its Bluetooth link down (switched off, out of reach once Bluetooth
-  gives the link up, disconnected or forgotten in Settings > Bluetooth, the
-  Bluetooth service stopped), or its audio closed while it stays connected.
-  The TX stays off when the headset comes back: a button press made before
-  keys nothing, a new one does. The radio letting go another way (the SWR
+  sent as an app's audio is (the modem): the screen says `TX: MIC BT`. The
+  radio's own mic is not used for that TX. Let go of the key and the radio is
+  back on receive, after a long hold too.
+- The headset's own buttons are a PTT beside that key (BUTTON PTT):
+  - A headset's call button: one press keys its mic, the next lets go. There
+    is no switch for it. It needs the card image that came with this function
+    (image level 5): on an older one the headset never tells the radio of it.
+  - A speaker-microphone's PTT button: on the air while you hold it, for one
+    whose Bluetooth name starts with "KST", without a switch. It presses
+    rewind as it goes down and lets go of rewind as it comes up. The radio
+    hears these over the remote control link for music, which it opens by
+    itself; no music goes over it. Its fast forward, if it sends one, keys
+    nothing.
+  - PTT on play/pause (off by default): the play/pause button does the same
+    as the call button, for a headset that has only that one.
+  - PTT on fast-forward / rewind (off by default): on any other headset, fast
+    forward keys its mic and rewind lets go; fast forward again goes on. For
+    a headset whose skip buttons you want as a PTT. The banner says *rewind
+    to stop*. While it is on, the radio keeps the remote control link of the
+    headset in use open, as for a "KST" one. Off, fast forward and rewind key
+    nothing: on most headsets and music speakers they skip music. A "KST"
+    speaker-microphone's PTT button works the same with this switch on or
+    off.
+  - Another device's buttons key nothing, such as a music speaker's beside
+    the headset. A music speaker that has a mic and is itself used hands-free
+    keys only with a switch on: its play/pause with PTT on play/pause, its
+    fast forward and rewind with PTT on fast-forward / rewind.
+  - Safety stop (30 s to 5 min, 2 min by default): a TX keyed with a button
+    lets go by itself, counted down in a banner under the TX panel.
+  - Last press shows the key the radio heard last, whether it keyed or not:
+    *call button*, *play/pause*, *fast-forward* or *rewind*. A
+    speaker-microphone's PTT button shows *rewind*; letting go of it is not a
+    press. A way to see what a headset sends without going on the air.
+  - A press always lets go of a TX a button keyed. From receive it keys
+    nothing, and the screen says why, while the headset has its mic muted, in
+    CW, without a hands-free mic, or with an internet voice app open (Zello,
+    SVXConnect). While an app is on the air (FT8) it does nothing. Several
+    presses seen at once (the screen held up for a moment) key nothing: press
+    again.
+- The headset gone while you talk lets go at once, whatever keyed it (`PTT
+  off: the headset is gone`): its Bluetooth link down (switched off, out of
+  reach once Bluetooth gives the link up, disconnected or forgotten in
+  Settings > Bluetooth, the dongle pulled out, the Bluetooth service stopped),
+  or its audio closed while it stays connected. The TX stays off when the
+  headset comes back: a press made before, or a PTT button still held, keys
+  nothing, a new press does. The radio letting go another way (the SWR
   protection, the end of the band) lets go too. A press where the radio may
   not transmit keys nothing, as for any TX.
-- BUTTON PTT (Settings > Bluetooth, off by default): the headset's own
-  play/pause button keys its mic, the next press lets go, and a safety stop
-  (30 s to 5 min, 2 min by default) lets go by itself, counted down in a
-  banner under the TX panel. Several presses seen at once (the screen held
-  up for a moment) key nothing: press again. A press always lets go of a TX
-  the button keyed, also with BUTTON PTT switched off since. In CW, without
-  a hands-free mic or while an app is on the air, a press keys nothing.
 - The hand mic's PTT keys with the hand mic, as before; so does
   CapsLock+Space on a keyboard. In CW the side key keys the carrier, as
   before. A press while a voice message plays stops it, as the PTT key does;
@@ -7823,9 +9437,9 @@ the PTT key on the radio's side sends its mic. From OlivLoze's fork (F4OLI).
 - Without a headset hands-free, or with USB dongle off, the side PTT key does
   what it always did.
 - Tried on F4OLI's radio with a dongle and a headset: clean RX audio and mic,
-  WiFi unharmed, the ALC on a dummy load as above. OpenX6X00's take of it,
-  with the USB dongle switch, has not been on a radio yet. The X6200 has it
-  off: it is not known yet which of its adapters is its own chip.
+  WiFi unharmed, the ALC on a dummy load as above. OpenX6X00's take of it
+  (the USB dongle switch, the call and PTT buttons, the fast-forward / rewind
+  switch, all of it on the X6200) has been tested on a PC only.
 
 ### Bluetooth CAT
 
@@ -7918,8 +9532,8 @@ WiFi or better on [Ethernet](#ethernet).
 
 The radio can say what it does, for blind and low-vision operators: every
 key, knob, F-key page, window, list, setting and message. It is off by
-default, and off it costs nothing: nothing is loaded and nothing runs. The
-work is Jimr9's (OpenX6X00 Speech Access).
+default. With feedback off, only [Mic Shy](#mic-shy) loads the voices for
+practice. The work is Jimr9's (OpenX6X00 Speech Access).
 
 Turning it on without seeing the screen: hold the DFN key. Each hold goes one
 step, and says which: "Speech when the screen is off", "Speech always",
@@ -7999,7 +9613,7 @@ restart.
 | Theme | Look |
 |---|---|
 | RF.Guru | default: near-black surfaces, gold for what is on, electric blue as the second accent |
-| Classic | black, grey keys, the look of a classic transceiver; Arial, its own font |
+| Classic | black, grey keys, the look of a classic transceiver with its own Hack font |
 | Outdoor | for the sun: light, black text, grey waterfall, S-meter in one grey gradient |
 | Outdoor-Negative | Outdoor with the lightness inverted: dark, white text, the hues kept |
 | VISION | for weak eyes: big type, white digits on dark grey, orange for what is on, aqua frames; the S-meter on a row of its own, always bars |
@@ -8041,9 +9655,10 @@ the current control has a red bar on the left edge. In 1bit its bar is solid
 and twice as wide. A theme file can also supply LED images. See
 [Buttons and knobs](#buttons-and-knobs) and [theme files](THEMES.md).
 
-Fonts. Sony Sketch, Roboto and DejaVu (default) are in Settings > Display >
-INTERFACE > Font. Arial is set by a theme's `font`; its LVGL sizes are
-generated with `tools/font_gen.py`.
+In Settings > Display > INTERFACE > Font, choose Hack (default), Roboto
+or DejaVu. Hack Regular is a monospaced font by Source Foundry
+([licence and notices](../src/fonts/LICENSE-Hack.txt)). Older settings
+that selected Sony Sketch or Arial now use Hack.
 
 ## Web configurator
 
@@ -8076,22 +9691,26 @@ The menu has General and six groups:
 | Remote | Panel | the radio's own controls in the browser, for a touch screen (see [Browser panel](#browser-panel)) |
 | | Screen | the radio's screen live, its keys and knobs, the audio both ways (see [Browser remote](#browser-remote)) |
 | | Tailscale | Enabled, status, Log in to Tailscale, the radio on your tailnet, Log out, and Funnel (see [Tailscale](#tailscale) and [Tailscale Funnel](#tailscale-funnel)) |
-| Apps | FT8 | the radio's FT8 app: its own waterfall with the calls of each slot, the stations on a map, the band's decodes, the QSO under way, the app's buttons and its next message (see [FT8 in the browser](#ft8-in-the-browser)); each Apps page opens its app on the radio by itself when no other digital app is open there and the browser may operate (see [Browser apps](#browser-apps)) |
+| | WireGuard | Save or remove a configuration, switch the tunnel on or off and check the last handshake (see [WireGuard](#wireguard)) |
+| Apps | FT8 | the radio's FT8 app: its own waterfall with the calls of each slot, the stations on a map, the band's decodes, the QSO under way, the app's buttons and its next message (see [FT8 in the browser](#ft8-in-the-browser)). Select **Open** to start FT8 (see [Browser apps](#browser-apps)) |
 | | JS8 | the radio's JS8 app: its own waterfall with the calls heard, the stations on a map, the band's messages or the stations heard, the conversation with a box to write, the app's buttons (see [JS8 in the browser](#js8-in-the-browser)) |
 | | WeFax | the radio's WeFax app: the chart live as it comes in, open and close, RX Auto or Cont, Auto Plan, Save now, Clear, the stations, the last charts (see [WeFax in the browser](#wefax-in-the-browser)) |
 | Frequencies | Bands | band edges, default modes and TX shifts ([TX shift](#tx-shift)); the band plan the radio uses, whose region 160m, 80m, 40m SSB and 6m follow unless edited ([Band plan](#band-plan)). A band may overlap an inactive broadcast band (80m to 4 MHz over Broadcast 75m): the radio takes the band |
 | | Digital modes | add, edit and delete the FT8/FT4, JS8, WSPR and FT2 frequencies, and your own for PSK, Olivia and JTTY in the place of their built-in ones; a card shows what the band keys of those three step through, with the band plan ([Frequencies of PSK, Olivia and JTTY](#frequencies-of-psk-olivia-and-jtty)); WSPR band hopping: Hop and each band's Off, RX or RX+TX, set live (see [Band hopping](#band-hopping)) |
-| | Memories | MEM 1-9 slots and the named channel list ([Channels](#channels)), on the frequencies the radio tunes; Opens: the app a channel opens when recalled (RTTY, WeFax, NAVTEX, SSTV) |
+| | Markers | search the current plan’s calling marks, manage personal waterfall labels and import or export CSV (see [Waterfall](#waterfall)) |
+| | Memories | MEM 1-9 slots and named [channel lists](#channels) with JSON import and export. Opens sets the app to launch on recall (RTTY, WeFax, NAVTEX, SSTV) |
 | Operating | Cluster | DX cluster servers, filters and alerts (writes `/mnt/cluster.conf`) |
-| | Field Ops | QRZ Logbook profiles (three callsigns with their API keys, the active one), Upload every QSO ([QRZ Logbook](#qrz-logbook)), [World Radio League](#world-radio-league) automatic upload and history, HOTA key, WWFF key, update the reference lists, download the activation logs |
+| | Field Ops | [GMA live logging](#gma-live-logging), QRZ Logbook profiles (three callsigns with their API keys, the active one), Upload every QSO ([QRZ Logbook](#qrz-logbook)), [World Radio League](#world-radio-league) automatic upload and history, HOTA key, WWFF key, update the reference lists, download the activation logs |
+| | [eQSL](#eqsl) | Direct upload to eQSL.cc, credentials, QTH nickname by station callsign, Test connection and Send now |
 | | Wavelog | every logged QSO to your Wavelog: URL, API key, station profile (one, or Automatic by the radio's callsign), connection test, Send now; the live link: Show the radio in Wavelog, Radio name, Tune from Wavelog, the radio's address for Wavelog, Wavelog in the browser (writes `/mnt/field/wavelog.conf`, see [Wavelog](#wavelog) and [live link](#live-link)) |
-| | Winlink | Winlink email over HF with Pat and ARDOP, or Mercury or XARA (both experimental): Enabled, callsign, locator, the Winlink password (write only, and where Pat's is set), the modem, ARDOP's, Mercury's or XARA's bandwidth, Mercury's version (Legacy 1.9.25 or Current 1.9.27), the VARA HF licence tick box (XARA's full speed; the radio does not check it), the status and Open the mailbox (Pat's page on port 8080), the radio before a connection, the last connection with what to do next, and the logs as a download (writes `/mnt/winlink.conf`, see [Winlink](#winlink)) |
+| | Winlink | Winlink email over HF with Pat and ARDOP, or Mercury, XARA or VerityRF (experimental): Enabled, callsign, locator, the Winlink password (write only, and where Pat's is set), the modem, ARDOP's, Mercury's or XARA's bandwidth, Mercury's version (Legacy 1.9.25 or Current 1.9.27), the VARA HF licence tick box (XARA's full speed; the radio does not check it), the status and Open the mailbox (Pat's page on port 8080), the radio before a connection, the last connection with what to do next, and the logs as a download (writes `/mnt/winlink.conf`, see [Winlink](#winlink)) |
 | | GhostNet | GhostNet's nets of the next 7 days in UTC and the radio's own time, the reminder and the nets it is for, the own net, the regional group, the two translation switches, the messages JS8 heard and sent there with their translations, the stations heard, a short guide (writes `/mnt/ghostnet.conf`, see [GhostNet](#ghostnet)) |
 | | CW messages | the MSG > CW messages: add, edit, delete (1-64 characters) |
 | | Macros | the PSK31, Olivia and JTTY macros (add, edit, move up, delete) and the JS8 INFO and STATUS answers (see below) |
 | | Logs | every QSO on the radio, day by day: edit, delete, export as ADIF or CSV (a QSO deleted or edited here is so in the worked-before list of FT8, FT4 and JS8 and in `ft_log.adi` or `js8call_log.adi` too); Worked before: the QSOs that list has besides (imported, or deleted by v0.3.12 or older), counted and forgotten on request; the text of the keyboard modes, a file a day: read, download, delete (see [Text log of the keyboard modes](#text-log-of-the-keyboard-modes)) |
 | | Internet radio | the [Internet radio](#internet-radio)'s favourites: add a station by its name and stream address, edit, move up, delete; whether this card image plays more than MP3 (writes `/mnt/iradio/favorites.tsv`) |
 | | Zello | the [Zello](#zello) app's account (user name, password, the developer key's Issuer and Private Key: only Set or Not set shown again, the user name as its first two characters), Clear account, Test (logs on to zello.io and off again), and the channels, one a line (writes `/mnt/zello`, for root alone; the account not in a Backup and not on the Files page, the channels in the Backup's Apps' lists) |
+| | SVXConnect | the [SVXConnect](#svxconnect) app's reflectors, 8 at most, Add and Remove: the name, the protocol, the callsign, the reflector, the auth key (V2, only Set or Not set shown again) or the certificate (V3: Request, Stop, Remove certificate), the talkgroups and the rest (writes `/mnt/svxconnect`; the auth keys, keys and certificates for root alone, not in a Backup and not on the Files page, the settings in the Backup's Apps' lists) |
 | | DMR | the [DMR](#dmr) app's network, server, DMR ID and hotspot digits, the hotspot password (only Set or Not set shown again), options and talkgroups, Test (logs in to the server and out again), and On the air (writes `/mnt/dmr`; the password for root alone, not in a Backup and not on the Files page, the settings in the Backup's Apps' lists) |
 | | Flights | the aircraft around the radio, as APP > Flights shows them: plot, list, range, a centre by locator (see [Flights](#flights)) |
 | | Weather | the weather where the radio is, as APP > Weather shows it: now, five days, the warnings, a place by its locator (see [Weather](#weather)) |
@@ -8100,9 +9719,11 @@ The menu has General and six groups:
 | | Gallery | screen recordings, voice recordings, screenshots, SSTV and WeFax pictures (see below) |
 | | Backup | download settings, memories, cluster, TCI server, QSO log, voice messages, your own boot picture, the apps' lists (GhostNet's settings and nets file, the Internet radio's favourites and country, the Zello channels, the SVXConnect settings, the DMR settings; Flights, HF Air Band and CB keep theirs in the settings) (optionally CW trainer and WiFi) as one file, and restore the parts you choose (restored WiFi networks are taken a few seconds after, no restart needed; see below) |
 | System | Display | every display option of the radio, a few station options of the other tabs (independent VFOs, the band plan, the WR12, [TX ranges, the own list and TX outside ham bands](#amateur-bands-only) in the Transmitter card), and the [boot picture](#boot-picture) (see below) |
+| | Keys | assign short presses, main screen F1 through F5, long presses and hand mic keys, or restore their defaults (see [Keys tab](#keys-tab)) |
 | | Time | local and server time; Sync sets the radio clock from the browser's, in the radio's timezone; NTP sync; timezone |
-| | Network | the radio's [network name](#network-name), its [other names](#the-radios-own-names), and the USB Ethernet adapter: state, DHCP or static address (see [Ethernet](#ethernet)) |
+| | Network | the radio's [network name](#network-name), its [other names](#the-radios-own-names), and DHCP or a static address for each [saved WiFi network](#wireless-tab) and the [USB Ethernet adapter](#ethernet) |
 | | TCI | enable the [TCI server](#tci-server), set its port |
+| | wfview | set the [wfview server](#wfview-server) login and turn the server on or off |
 | | SSH | the keys that may log in over SSH: list, add, remove (passwords are not taken, see [SSH](#ssh)) |
 | | Update | Check and Install the latest release, install a bundle file, go back to the previous version (see [Updating the firmware](#updating-the-firmware)) |
 
@@ -8151,14 +9772,14 @@ line offers Undo, which puts the entry back where it was. QSO logs and
 activation logs cannot be undone and say so, with the advice to export first.
 
 Stored secrets (the QRZ Logbook and WRL keys, the HOTA and WWFF keys, the Wavelog
-key, the Winlink password) are never sent back to the browser: not shown on
+key, the eQSL, GMA and Winlink passwords) are never sent back to the browser: not shown on
 their page, not in any answer of the radio, not on the Files page. Each row
 says only Set or Not set. A key or password typed in replaces the stored one,
 the row's Clear button takes it away, and a field left empty keeps it. What a
 server or a helper program answers (Wavelog's Test, a reference list update,
 Winlink's messages) is shown with any stored secret in it replaced by
 "(hidden)". The Files page lists the files that hold them (`field/wavelog.conf`,
-`qrz.conf`, `hota.conf`, `wwff.conf`, and `backups/`, with the copy of the WiFi
+`eqsl.conf`, `gma.conf`, `qrz.conf`, `hota.conf`, `wwff.conf`, and `backups/`, with the copy of the WiFi
 passwords, the SSH host keys and the Bluetooth pairings made at power-off), but
 does not download them; take the SD card out to copy them. The Backup download
 holds the WiFi passwords when its WiFi part is ticked, as it did: that file is
@@ -8170,12 +9791,13 @@ SSTV and WeFax received and to send) with count and size.
 
 Macros page (Operating > Macros): the macro buttons of the PSK31 and Olivia
 windows (up to 12 each, name up to 23 characters, text up to 199, tokens
-`<MYCALL>`, `<CALL>`, `<RST>`, `<RSTR>`), the JTTY F1-F8 keys (text up to 80,
-tokens `%M`, `%H`, `%E`) and the JS8 answers to INFO? and STATUS? (up to 64
-characters each). Plain ASCII only. It writes `/mnt/psk_macros.txt`,
+`<MYCALL>`, `<CALL>`, `<RST>`, `<RSTR>`, plus `<QTH>` in PSK), the JTTY F1-F8
+keys (text up to 80, tokens `%M`, `%H`, `%E`) and the JS8 answers to
+INFO? and STATUS? (up to 64 characters each). Plain ASCII only. It writes
+`/mnt/psk_macros.txt`,
 `/mnt/olivia_macros.txt`, `/mnt/jtty_macros.txt` and the INFO and STATUS lines
-of `/mnt/js8_texts.txt`. The radio reads them when the window opens, so close
-and reopen the window to see the changes.
+of `/mnt/js8_texts.txt`. JS8 picks up changes while it is open. Close and
+reopen the other windows to see their changes.
 
 
 - Multi-select (tap, checkbox, shift for a range, all/none); delete the
@@ -8206,12 +9828,12 @@ them.
 |---|---|
 | Theme | Theme (the radio's screen restarts with the new one) |
 | S-meter | S-meter type (Bars, Needle), Colours (Theme, Scale, Level), Needle lamp; with a preview |
-| Waterfall | Mode (Centered, Fixed), Jump at (40%, Passband, Line) and Jump to (Center, Other edge, Scroll), greyed unless Mode is Fixed (see [Waterfall](#waterfall)), Speed (1-5), Auto level, Auto level offset (-15 to +15 dB), Center line, Zoom, Smooth scroll, 3D, 3D colours (Strength, Waterfall, Blue), 3D depth, tilt, floor, range, peaks, glide (greyed unless 3D is on; under Amber Trey 3D off and greyed with them) |
+| Waterfall | Waterfall on/off, Mode (Centered, Fixed), Jump at (40%, Passband, Line) and Jump to (Center, Other edge, Scroll), greyed unless Mode is Fixed (see [Waterfall](#waterfall)), Speed (1-5), Auto level, Auto level offset (-15 to +15 dB), Center line, Zoom, Smooth scroll, 3D, 3D colours (Strength, Waterfall, Blue), 3D depth, tilt, floor, range, peaks, glide (greyed unless 3D is on; under Amber Trey 3D off and greyed with them) |
 | On the waterfall | Band plan, Plan (Auto or a plan, with what Auto takes and from what; see [Band plan](#band-plan)), Cluster spots, Cluster column |
 | Backlight | Brightness, Brightness when idle (greyed with Idle after Off), Idle after (Off, 5-120 s), Button lights (Always off, Always on, Temporarily on), Screensaver (None, Matrix rain), Screensaver after (1-120 min, greyed with None), Rain speed (Normal, Slow, Very slow; greyed with None), Screen off after (0-120 min), Screen always off (the screensaver's rows greyed while it is on); see [Screensaver](#screensaver); Panel stripes fix (see [Panel stripes fix](#panel-stripes-fix)) |
 | Receiver | the X6200 only: WR12 on HOST (see [WR12 receiver](#wr12-receiver-x6200)) |
 | Transmitter | TX ranges (Ham bands, South Korea, Own list), TX outside ham bands (Settings > TX Cal), and the own list as a text field: Save writes `tx_ranges.conf` and the radio reads it at once, the ranges it took and a line it could not read said under it (see [Amateur bands only](#amateur-bands-only)) |
-| Text and info | Independent VFOs, Birdies (Off, Marks, Marks + notch), Mode from band plan, Zoom and step per mode, Step per zoom, Tuning steps from, Tuning steps to (see [Waterfall](#waterfall)), Power display (% + time, Volts, Alternate, % + V; see [battery time](#battery-time)), Callsign (see [Display tab](#display-tab)), Frequency (14.074.000, 14.074000; see [Display tab](#display-tab)), CW tune and WPM (Spectrum, Frequency strip; see [CW decoder](#cw-decoder)), 12-hour clock, Icon menus, Knob info, Hide buttons (Off, 3 s, 5 s, 10 s; see [Buttons and knobs](#buttons-and-knobs)), Keep knob lines, Decoder text (Large, Compact), Magnify frequency, Magnify info, TX panel (the radio's Popups TX) |
+| Text and info | Independent VFOs, Birdies (Off, Marks, Marks + notch), Mode from band plan, Zoom and step per mode, Step per zoom, Tuning steps from, Tuning steps to (see [Waterfall](#waterfall)), Power display (% + time, Volts, Alternate, % + V; see [battery time](#battery-time)), Low external voltage (Off by default), Callsign (see [Display tab](#display-tab)), Band name from list, Frequency (14.074.000, 14.074000; see [Display tab](#display-tab)), CW tune and WPM (Spectrum, Frequency strip), [CW bar position](#cw-decoder) (Top, Middle, Bottom), 12-hour clock, Icon menus, Knob info, Hide buttons (Off, 3 s, 5 s, 10 s; see [Buttons and knobs](#buttons-and-knobs)), Keep knob lines, Decoder text (Large, Compact), Magnify frequency, Magnify info, TX panel (the radio's Popups TX) |
 | Apps | a switch for each app of the radio's APP grid and APP button pages, Show all (see [Apps tab](#apps-tab)) |
 | Boot picture | the picture the radio starts with, Upload, Default; kept by the web server, not a Settings option, so it works with the radio's screen down too (see [Boot picture](#boot-picture)) |
 
@@ -8284,19 +9906,67 @@ card. No SSH needed.
   copied over the system's own `/usr/share/x6100/bootlogo.png`, as was done
   before this card, is replaced by every update: upload it on the card.
 
+## eQSL
+
+In **Operating > eQSL**, enter your eQSL username and password. **Test connection** tries the login as typed, before you save. It sends a record without a callsign so it cannot create a card. Switch on **Upload to eQSL** and **Save**. The radio sends new contacts directly to [eQSL.cc](https://www.eqsl.cc/qslcard/ImportADIF.txt) over HTTPS. Wavelog and QRZ have their own switches.
+
+- For one QTH, enter the nickname exactly as it appears in your eQSL profile. Capitalization matters. Leave it empty to let eQSL choose by QSO date.
+- For several QTHs, choose **By the radio's callsign**. Enter one pair per line, for example `ON6URE=Home` and `ON6URE/P=Field Day`. The radio uses the station callsign logged with each QSO. If a nickname is missing or eQSL refuses it for the QSO date, that contact waits while the others go through.
+- Daily and activation logs share the same upload rules. Only contacts from the time you enable uploads go out. CB contacts stay on the radio. A contact without a mode waits until you set one on the Logs page.
+- A few seconds after logging, the display says “eQSL: DL1ABC uploaded” or “eQSL: DL1ABC was already there”. The radio remembers both results and skips that QSO on later reads, even if you edit its report.
+- Offline contacts wait in `/mnt/field/eqsl.queue`. The radio retries at the next QSO, about a minute after startup and every five minutes after a connection failure. **Send now** uses the saved settings. **Operating > QSO uploads** lists waiting, sent and refused contacts. Correct a refused record on the Logs page before trying it again.
+- The password stays in `/mnt/field/eqsl.conf` on the SD card. Files and Backup exclude it. The page shows only whether a password is set. Leave the field blank to keep it. **Clear** removes it and switches uploads off.
+
+## GMA live logging
+
+Open **Operating > Field Ops > Setup > GMA live logging**. Enter your GMA
+username and password, turn on **GMA live logging** and press **Save**.
+The switch starts off and goes off at every restart. It is available once
+the firmware has GMA's numeric software ID for OpenX6X00 (`LOGC` in
+`/etc/x6100-gma.logc`).
+
+- A few seconds after you log a QSO, the radio sends it to the GMA logbook
+  over HTTPS. GMA can show it immediately on its spotting services.
+  The [GMA logging API](https://www.gma.rocks/doc/index.php?file=logging_api_documentation.md)
+  requires your activation reference or the worked station's reference.
+  QSOs without either stay on the radio.
+- Offline QSOs wait in `/mnt/field/gma.queue`. The radio retries at the next
+  QSO and every five minutes after a connection failure. Switching off pauses
+  the queue. Switching on resumes it and starts collecting new QSOs from
+  that point. **Operating > QSO uploads** shows waiting and sent contacts.
+  If GMA refuses a QSO, it stays in the queue while the radio tries the next
+  one. Once GMA confirms a contact, editing its report does not send it again.
+- The radio stores your username and password in `/mnt/field/gma.conf`.
+  Files and Backup exclude it. The page shows only whether a password is set.
+  Leave the password blank to keep it. **Clear** removes it and turns live
+  logging off.
+
 ## Wavelog
 
 Every QSO the radio logs goes to your [Wavelog](https://github.com/wavelog/wavelog) as well, a few seconds after it is logged: FT8, FT4, FT2, JS8, voice, CW and the keyboard modes (the phone's logger, the CW keyboard) and the Field Ops activations, all that the web Logs page lists. The radio's own logs stay as they are. Where: web configurator, Operating > Wavelog.
+
+If Wavelog is on your tailnet, turn on [Tailscale](#tailscale) on the radio
+under **Remote > Tailscale > Enabled** and wait for **Connected**. In
+**Operating > Wavelog**, enter the server's full Tailscale URL, for example
+`https://log.tail1234.ts.net`, or use its Tailscale IP address. Include any
+port and path you normally use. A short name such as `log` uses the ordinary
+network. Enter the API key for that address and press **Test connection**.
+For QSOs, load the station profiles, choose one and turn on **Upload to
+Wavelog**. For the [live link](#live-link), turn on **Show the radio in
+Wavelog**. Save each section. Saving Wavelog settings leaves Tailscale as it is.
+With Tailscale off, posts to the tailnet stop and unsent QSOs wait on the card.
 
 - Set up: the Wavelog URL (the address you open Wavelog with), a read & write API key (Wavelog: your account menu, API Keys, Create a read & write key; in Wavelog 3.1 and later under Legacy API Keys (API v1)), then Load, choose the station profile and switch Upload to Wavelog on. Test connection asks Wavelog for its version and the key's rights, with what is typed, before Save: a read-only key, with which every QSO would be refused, fails the test. Test connection, Load and Send now wait for Wavelog one at a time, their buttons off meanwhile. A Wavelog that doesn't answer gives "no connection" after 20 s; a name lookup the radio's network never answers holds the radio's side longer, and Test connection or Load then says, at 40 s, "no answer in 40 s: check the URL, and that the radio can reach that address". The API tokens of Wavelog's API v2 (wl2_...) don't work yet: the page says so at Test connection, Load and Save. The saved key goes only to the server it was saved with: with the URL of another server (your Wavelog moved), type the key again for Test connection, Load and Save.
 - Station profile Automatic: each QSO goes to the Wavelog profile with the callsign the radio logged it with (Settings > General > STATION). With a profile DF8MH and one DF8MH/P in Wavelog, changing the callsign on the radio is all it takes; when several profiles have the callsign, the one Wavelog marks active. A QSO whose callsign has no profile waits, "Wavelog: no station profile for DF8MH/M, 1 QSO waiting", and the others still go; make the profile in Wavelog, then Send now.
 - From the moment it is switched on: the QSOs logged before are not sent. To send an older log, import its ADIF in Wavelog (Files, Logs page, Export).
 - A CB QSO (a CB callsign on either side, 26AT101: FT8 on 11 m) stays on the radio: Wavelog is an amateur log, with no 11 m band.
 - The display says what happened: "Wavelog: DL1ABC uploaded", "Wavelog: DL1ABC was already there" (Wavelog found it as a duplicate), "Wavelog: no connection, 2 QSOs waiting". A failure is shown once, on the QSO that met it.
+- Open **Operating > QSO uploads** or **View upload status by QSO** under Wavelog's Status. The page lists waiting, sent and refused QSOs, newest first. It shows the QSO time in UTC, the other station, band, mode and your station callsign. Wavelog remembers sent QSOs for seven days, including duplicates. Opening the page sends nothing.
 - Each QSO goes once. The radio tells QSOs apart by the other station, the date and time to the second, the band, the mode and your station callsign: two QSOs with DL1ABC in the same minute, or one as ON6URE and one as ON6URE/P, are two, and both go. Wavelog itself takes a second QSO with the same station, band and mode within 15 minutes, under the same callsign of yours, for a duplicate.
 - The mode goes as ADIF 3.1.8 has it: PSK31 and PSK63 as mode PSK with that submode, FT4, FT2, JS8 and JTTY as mode MFSK with theirs, FT8, OLIVIA, CONTESTI, RTTY, CW, SSB, AM and FM as they are. A QSO logged without a mode (by hand in USB-D or LSB-D with no app open, away from FT8 and FT4) waits on the radio: it goes once the Logs page gives it one, so Wavelog never gets it without a mode and then again with one.
 - Without a network, or behind a WiFi login page, the QSOs wait on the SD card (`/mnt/field/wavelog.queue`) and go at the next QSO, a minute after the next start, every 5 minutes while some wait, or with Send now on the web page.
 - A QSO Wavelog refuses (a record it can't take) goes to `/mnt/field/wavelog.failed.adi` and is not sent again unless it is edited on the Logs page. A refused key stops the upload until a new key is saved; the QSOs wait.
+- The Wavelog page's Status card lists the QSOs that wait and those Wavelog refused, with the reason it gave: they are saved on the radio, not accepted by Wavelog. A refused QSO corrected on the Logs page shows as waiting from the next run, and leaves the list once Wavelog takes it. The list has the last 100 refused, from this version on; `wavelog.failed.adi` has them all.
 - A QSO edited on the Logs page after it was sent goes again with the next upload. Wavelog adds QSOs and changes none it has. When the QSO's call, date, time, band, mode and own callsign are as they were (a report or a name corrected), Wavelog keeps its own copy, and the display says "Wavelog: DL1ABC was already there, edit it in Wavelog too". An edit of any of those reaches Wavelog as another QSO: it is added ("uploaded"), or, within 15 minutes of the old one with the same call, band and mode, found as a duplicate ("was already there"); either way the old one is to be corrected or deleted in Wavelog by hand. A QSO edited while it waits (no network) goes as it stands then, once; deleted while it waits, it does not go. A QSO deleted on the Logs page after it was sent stays in Wavelog.
 - HTTPS is checked against the radio's root certificates. Check the certificate off only for a Wavelog at home with a self-signed certificate.
 - The key is kept in `/mnt/field/wavelog.conf`. The Wavelog page says only Set or Not set, Clear takes the key away and stops the upload, and it is not in the Backup. Like the QRZ, HOTA and WWFF keys it is not on the Files page either (up to v0.3.10 anyone who reached the web configurator could download it there). The upload uses Wavelog's API v1 (`api/qso`, `api/station_info`, `api/version`, `api/auth`); QSOs sent through it are not uploaded on to other services by Wavelog at once and get no callbook lookup there.
@@ -8308,7 +9978,7 @@ Wavelog follows the radio, and the radio follows a click in Wavelog: two switche
 
 - Show the radio in Wavelog: the frequency, the mode and the power go to Wavelog (its `api/radio`) as you tune, so Wavelog's QSO form and band map follow the radio. In Wavelog, choose the radio in the radio list of the QSO page or of the band map. The web server sends it, not the screen program: it asks the radio what it is on twice a second, and a post that waits for Wavelog never holds up the radio.
 - When it goes: once the value has stayed the same for 1.5 s (the knob stopped), at most one post every 4 s, and the same again once a minute while nothing changes, so that Wavelog doesn't take the radio for gone (its Radio Timeout Warning, 30 minutes unless changed). That is 15 posts a minute at most while you tune, and one a minute otherwise. Wavelog limits nothing unless its admin set a rate limit (`api_rate_limits` in its `config.php`, counted per API key; its example allows 60 a minute for `api/radio` and 30 for the others), and when Wavelog answers "too many" (HTTP 429), the radio waits as long as Wavelog says, up to 5 minutes.
-- What goes: the radio's name (the model, X6100 or X6200, unless Radio name says another; Wavelog keeps a radio by its name, so two radios with one Wavelog need two names), the frequency in Hz where the radio transmits, in split the receive frequency too, the power in W as set (at most the 7 W the radio holds itself to while a digital app is open), and the mode the quick QSO log would log now: FT8, FT4 or another app's mode, CW, AM, FM, voice as USB or LSB, a data mode with no app open as USB-D or LSB-D (Wavelog shows those as USB and LSB).
+- What goes: the radio's name (the model, X6100 or X6200, unless Radio name says another; Wavelog keeps a radio by its name, so two radios with one Wavelog need two names), the frequency in Hz where the radio transmits, in split the receive frequency too, the power in W as set (up to the digital power cap while a digital app is open), and the mode the quick QSO log would log now: FT8, FT4 or another app's mode, CW, AM, FM, voice as USB or LSB, a data mode with no app open as USB-D or LSB-D (Wavelog shows those as USB and LSB).
 - The line under the switches says what was sent last: "14.074.000 MHz FT8, 5 W, sent 14:03:12". With no network, Wavelog down or a WiFi login page in the way, each post gives up after 6 s, the line says "Not sent since 14:02: no connection (...). The radio tries again", the system log gets one line (not one a post), and the radio tries again after 10, 20, 40 and 80 s, then every 2 minutes. A key Wavelog refuses, or a certificate that fails the check: "Wavelog refused it: ... Fix it, then Save"; it is tried again after a Save, or after 10 minutes.
 - Tune from Wavelog: a click on a spot in Wavelog's DX cluster or band map (with the band map's CAT connection on) tunes the radio, frequency and mode, nothing else. It never transmits. It is refused while the radio transmits, while the frequency is locked (the lock, or an app that holds the frequency) and where the radio doesn't receive now (a transverter's band with the transverter off); while an app holds the mode, only the frequency changes. The display says "Wavelog: 14.074.0 USB-D" ("- RX only" where the radio may not transmit), control comes back to you at the radio, as with a turn of the knob, from a browser remote or a TCI program, and the page shows the last tune. Tune from Wavelog needs Show the radio in Wavelog: Wavelog learns the radio's address from its posts.
 - How it works: with Tune from Wavelog on, each post carries the radio's address for Wavelog (Wavelog's `cat_url`), `<address>/cat/<secret path>`, and on a click Wavelog's page calls `<address>/cat/<secret path>/<Hz>/<mode>`. It is the browser you use Wavelog in that calls the radio, not the Wavelog server: that browser has to reach the radio, on the radio's own network, or from anywhere over Tailscale with Tailscale on that computer too.
@@ -8350,6 +10020,12 @@ gives with a paid QRZ.com subscription (XML level or higher).
   already there", "QRZ: no connection, 2 QSOs waiting". The Field Ops page
   shows how many wait, the last run's line and the QSOs sent but not
   confirmed.
+- **Operating > QSO uploads** also lists automatic QRZ uploads by QSO.
+  The same page opens from **Field Ops > Setup > QRZ Logbook**. It shows
+  30 days of QRZ history plus QSOs still in the queue or in the refused
+  and unconfirmed files. A duplicate counts as sent. A refused key leaves
+  the QSO waiting. A dash marks a mode missing from the upload history.
+  The separate Upload QRZ command in Field Ops has no entries here.
 - A QSO QRZ.com refuses (a date outside the logbook's range, a call it does
   not take) is not sent again: "QRZ: refused DL1ABC", followed by what it
   was about when the radio can tell ("the date is outside the logbook's
@@ -8459,8 +10135,10 @@ radio alone, with no computer and no internet: [Pat](https://getpat.io) is the
 mail program, and its mailbox is a web page you open on a phone, a tablet or a
 laptop on the radio's network; ARDOP is the HF modem
 ([ardopcf](https://github.com/pflarue/ardop)), working through the radio's own
-audio, or [Mercury](#mercury-experimental) or [XARA](#xara-experimental), which
-speaks VARA HF (both experimental), in its place. Pat
+audio. [Mercury](#mercury-experimental), [XARA](#xara-experimental) and
+[VerityRF](#verityrf-experimental) are experimental modem choices.
+[Data2G](#data2g-experimental) is available in Mail for testing only.
+Receive does not work yet with Data2G. Pat
 calls a Winlink RMS gateway, the radio tunes there and transmits, and your
 mail goes out while the new mail comes in. Where: web configurator,
 Operating > Winlink. Off by default; when it is off, Pat and the modem do not
@@ -8488,8 +10166,8 @@ Setting it up:
      first connection over the air needs none.
    - Modem: ARDOP (the default), Mercury (experimental, see
      [Mercury](#mercury-experimental) below) or XARA (experimental,
-     VARA-compatible, see [XARA](#xara-experimental) below). One runs at a
-     time.
+     VARA-compatible, see [XARA](#xara-experimental) below). For a temporary
+     choice, select [VerityRF](#verityrf-experimental). One runs at a time.
    - ARDOP bandwidth: the widest ARDOP may use, 200, 500 (the default), 1000
      or 2000 Hz. It counts for every connection, also with a gateway that
      Pat's gateway list shows wider: see "The ARDOP bandwidth" below. With
@@ -8524,9 +10202,9 @@ Setting it up:
      carriers: 350-2650 Hz at 2300 Hz, 120-2880 Hz at 2750 Hz, 1240-1760 Hz
      at 500 Hz. For 2750 Hz set the TX filter's low edge to 120 Hz or lower
      (Settings > Audio > TX AUDIO): its default is 160 Hz, 180 Hz on the X6200.
-   - Power: the radio's PWR, at most 7 W for Winlink; 5 W with the X6200 on
-     its battery, or a transverter's TX power limit, which the row says (see
-     [Transmitting](#transmitting)).
+   - Power shows the radio's PWR up to the [digital power cap](#digital-mode-tx-level)
+     (7 W by default). It also shows when the battery or a transverter
+     limits Winlink further (see [Transmitting](#transmitting)).
    - Apps: a digital app open (red: close it), or LOCK on (Pat's QSY is not
      made).
    - SWR hold: after high SWR stopped a Winlink transmission, the minutes
@@ -8650,10 +10328,11 @@ Connecting to a gateway:
   could still go out once the frequency cleared.
 - Pat gives the radio the gateway's dial frequency: the radio tunes there,
   switches to USB-D (unless it is in USB or USB-D already), and tunes back
-  after the session. The power is the radio's setting, at most 7 W, as for
-  the radio's other digital modes. To tune the antenna on the gateway's
-  frequency before the call, connect from [APP > Mail](#mail-on-the-radio):
-  its first press puts the radio there and transmits nothing.
+  after the session. Winlink uses the radio's PWR up to the same
+  [digital power cap](#digital-mode-tx-level) as the other digital modes.
+  To tune the antenna on the gateway's frequency before the call, connect
+  from [APP > Mail](#mail-on-the-radio). The first press puts the radio
+  there and transmits nothing.
 - A second or two after the connection the mode from before is back: LSB
   where the radio was in LSB, on the gateway's band and on the one Pat tunes
   back to, however the connection began or ended. USB-D stays only where it
@@ -8686,8 +10365,8 @@ Connecting to a gateway:
   page's SWR hold row counts the minutes down and says where, and Pat's log
   says when it ends ("OpenX6X00: high SWR stopped a Winlink transmission on
   30m: no TX there for 5 minutes, until 14:32; another band transmits").
-  A tune or an SWR scan does not end the hold: the scan's carrier is 1 W,
-  and the SWR protection watches the transmissions themselves, at their
+  A tune or an SWR scan does not end the hold: the SWR
+  protection watches the transmissions themselves, at their
   power.
 - Close the radio's digital apps first. While one is open (FT8, FT4, JS8,
   WSPR, PSK, Olivia, JTTY, RTTY, SSTV, WeFax, NavTex) it holds the radio's
@@ -8714,8 +10393,9 @@ Connecting to a gateway:
   belong to a band):
   - Split on with VFO B on another frequency, or a TX shift on: no key,
     "Winlink: no TX, split would send on 14.200.000, not 14.105.000" or
-    "Winlink: no TX, a TX shift is set on this band". Turn split off (AGC
-    held), or put B on the same frequency.
+    "Winlink: no TX, a TX shift is set on this band". Pause the
+    [TX shift](#tx-shift). For ordinary split, turn split off or put B
+    on the same frequency.
   - XIT or RIT set (the XIT and RIT buttons): no key, "Winlink: no TX, XIT is
     set (+500 Hz)" or "Winlink: no TX, RIT is set (+500 Hz)". XIT moves the
     transmission off the gateway's frequency, RIT moves what ARDOP hears. Set
@@ -8893,7 +10573,7 @@ before starting Pat. The supervisor leaves the profile intact for the operator.
 
 ### Mail on the radio
 
-Since v0.3.13 (#294). APP > Mail (the APP grid's Mail tile, APP 6:6, or a
+Since v0.3.13 (#294). APP > Mail (the APP grid's Mail tile, APP 8:8, or a
 key's long press given APP Mail in Settings > Keys) reads, writes and sends
 Winlink mail on the radio, with the touch screen, the
 MFK or a USB or Bluetooth keyboard: no phone, no laptop and no WiFi. It is
@@ -8926,9 +10606,20 @@ web mailbox.
   New.
 - Connect: Pat's gateway list for the modem chosen (the modem row on page
   4, the Modem button on page 2, or the
-  Winlink page: ARDOP, or the VARA HF gateways for Mercury and XARA), the
+  Winlink page: ARDOP, or the VARA HF gateways for Mercury, XARA and VerityRF), the
   nearest first, the ones called from the radio lately on top (`+`, on the
-  band chosen). Band goes through the bands; the MFK, the arrows or a touch
+  band chosen). The rows read the distance (km, or mi with US units,
+  Settings > Units), the predicted link quality of the radio's own path as
+  a % (issue #153: worked out on the radio by the prediction server that
+  answers Pat's VOACAP engine, at the radio's own transmit power, and left
+  out until it has an answer for that gateway). The server reads the
+  ionospheric coefficient maps from an operator-supplied folder — the
+  firmware ships none: run tools/hfcast/fetch_ccir_data.py on a PC and
+  put its hfcast/ folder on the SD card (it then reads hfcast/coeffs
+  there) or into /hfcast on the radio. Until that is done the column
+  stays hidden, and the Winlink predictions log says so once.
+  and the modes: `1150 km  42%  ARDOP200`. Band
+  goes through the bands; the MFK, the arrows or a touch
   choose a gateway. The list comes from the card: without internet Pat takes
   the one it last downloaded, or the one it comes with.
   - While Pat reads the list, the page says "Reading Pat's gateway list...".
@@ -8994,21 +10685,24 @@ web mailbox.
 - Page 2: Winlink On or Off (as the Winlink page's Enabled; Pat and the
   modem start with the radio from then on), Modem, the Winlink password
   (kept on the radio and never shown, as the Winlink page keeps it; Pat
-  starts again with it) and Refresh. Close is on pages 1, 3 and 4; page 3
-  has Listen (below), page 4 the modem row. The callsign is the
+  starts again with it) and Refresh. Close is on pages 1 and 3. Page 3
+  has Listen, HF APRS and Data2G. Page 4 has the other modem keys. The callsign is the
   radio's (Settings > General) unless the Winlink page sets another; the
   bandwidths and the VARA HF licence tick are set on the Winlink page.
 - Modem (from v0.3.14; issues #322, #323) goes through the modems on the
-  radio: ARDOP, Mercury, XARA. A press chooses the next one, as the Winlink
-  page's Modem and Save: Pat stops, the modem that runs stops, the new one
+  radio, starting with ARDOP, Mercury and XARA, then [VerityRF](#verityrf-experimental)
+  and [Data2G](#data2g-experimental). A press chooses the next one.
+  Pat stops, the modem that runs stops, the new one
   starts and Pat starts again, which takes a while. The status line
   follows it ("Modem: switching to XARA... Restarting Pat with the new
   settings...") and ends with "Modem: XARA is ready", or with why it is not
   ("Modem: XARA did not start: ...", or "XARA needs your callsign: ..."
   when XARA cannot take the one set). The gateway list is then that
-  modem's, and the Winlink page shows the same choice. With Winlink off the
-  choice is kept for when it is turned on. Not during a connection: Pat
-  restarts for it. The radio checks that itself as the press comes, so it
+  modem's. The Winlink page saves ARDOP, Mercury or XARA even with
+  Winlink off. VerityRF and Data2G last only for this visit to Mail.
+  Leaving Mail restores the saved modem after any active call.
+  Changing modems restarts Pat, so a change must wait until the connection ends.
+  The radio checks that itself as the press comes, so it
   also holds for a connection the app has not shown yet: one begun from
   the web mailbox or a call that came in a moment before, or one still
   getting ready (Pat checks the Winlink account, switches the modem and
@@ -9017,9 +10711,10 @@ web mailbox.
   changes, Pat begins no connection: a Connect then (from the web mailbox,
   say) does not call, and Pat's log says "no connection: the radio's modem
   is being changed"; connect again once the modem is ready.
-- Page 4, the modem row: ARDOP, Mercury and XARA each with its own key,
-  the choice marked `now` when settled, or the target marked `next` during a switch; a
-  modem that is not on this radio is dark, and pressing the chosen one
+- Page 4 has a key each for ARDOP, Mercury, XARA and VerityRF.
+  The Data2G key is on page 3. Each key shows its modem name,
+  with `now` beside the current choice and `next` beside the new one
+  during a switch. A missing modem is dark, and pressing the chosen one
   again changes nothing. A press there chooses that one the Modem button's
   way, with the step through them left out: the same checks, the same
   status line.
@@ -9044,17 +10739,24 @@ APP > Mail is open with Listen on. When a station calls, the radio
 transmits by itself to answer it, so **stay with the radio while Listen is
 on**, as you would during a connection you made.
 
-- APP > Mail, page 3 (MAIL 3:3), Listen, or L on a keyboard: the Listen page
+- APP > Mail, page 3 (MAIL 3:4), Listen, or L on a keyboard: the Listen page
   says what it would do ("Pat answers a station that calls N0BBB peer to peer
   (P2P) on 7101.5 kHz, ARDOP, and the radio transmits for it"). Tune there and
   set the power first, and run the antenna tuner then if it needs one.
 - Listen: Off/On turns it on. The radio stays where the dial is, in USB-D
   unless it is in USB already (as for a connection; the mode from before is
   back once Listen is off and no call is under way), and Pat listens with
-  the modem chosen (Modem, page 2): ARDOP, or VARA HF with Mercury or XARA.
+  the modem chosen (Modem, page 2): ARDOP, or VARA HF with Mercury, XARA or VerityRF.
   The page says "Listening for calls to N0BBB on 7101.5 kHz, ARDOP", the top
   right of every page of the app "Listening 7101.5", and the Winlink page's
   Session row "Listening for P2P calls on 7.101.500 (APP > Mail)".
+- With Mercury selected, **Monitor** (F3 on the Listen page) is off by
+  default. The radio remembers your choice. Turn it on to see the last two
+  stations heard while waiting for a call. "Heard: PA3AKC CALL" means
+  PA3AKC made a call. The frame does not say whom it called. "CQ" means a
+  general call. Hearing either does not connect you or key the radio.
+  The extra decoders run only while listening. Turning Monitor off clears
+  the line and leaves Listen on.
 - Listen is off each time the app opens. It goes off, and Pat stops
   listening within a second, when Listen is pressed again, the app closes
   (Close, Esc, or another app opening), the dial or the mode changes, the
@@ -9091,6 +10793,39 @@ on**, as you would during a connection you made.
 - The GUI writes `/run/winlink/listen` each second while it listens, and the
   radio's Pat listens only while that file is fresh (3 s): a GUI that hangs
   or stops cannot leave the radio answering calls.
+
+### HF APRS
+
+APP > Mail, page 3, **HF APRS** sends and receives positions on the radio
+using Mercury Legacy 1.9.25. Agree on a clear HF dial frequency with another
+Mercury DATAC3 station. Both radios use USB-D. A 300-baud packet receiver
+cannot decode these transmissions.
+
+1. Tune the dial and select USB-D. In APP > Mail turn Winlink on (page 2)
+   and select Mercury (page 4). If you changed Mercury versions, select
+   Legacy on the Winlink web page. Wait for the modem to be ready and leave
+   P2P Listen off.
+2. Open **HF APRS**. The radio listens without transmitting. The list
+   holds the last 24 stations by callsign and SSID, newest first, with the
+   time heard in UTC. Turn the MFK or use Previous and Next to see a
+   station's latitude and longitude and highlight it on the map.
+3. **Beacon** previews your station callsign (Settings > General), the
+   position source and coordinates. The radio uses a recent GPS fix, then
+   a recent phone fix, then the centre of your saved locator. Check the
+   position and listen for a clear frequency. **Beacon again within five
+   seconds transmits that position once.** Anyone listening can receive it.
+   There is no automatic beacon or acknowledgement.
+4. Back ends APRS and releases the modem for mail. A completed beacon
+   leaves no Winlink session behind. Closing Mail, changing
+   frequency or leaving USB-D also ends APRS. The heard list lasts only
+   for this visit. A Winlink connection and APRS cannot run together.
+
+The radio uses the [broadcast method documented by NeoAPRS](https://neo.oh2gba.eu/aprs-over-hf-mercury.html).
+Mercury takes AX.25 UI frames on its local KISS port (command 0) and
+supplies the DATAC3 framing and CRC. A beacon is a 36-byte AX.25 frame
+with destination APRS, no digipeaters and an uncompressed position.
+Reception covers ordinary full-precision and compressed station positions
+with or without a timestamp. This page does not relay packets to APRS-IS.
 
 ### Mercury (experimental)
 
@@ -9178,7 +10913,7 @@ The bandwidth field may stay empty: Mercury then takes the Winlink page's.
 - Mercury's keys are longer than ARDOP's: a call on its MFSK floor took 27 s
   on the PC, and a round in a session is up to 30 s on the air plus its head
   and tail. The radio stops a Mercury key after 40 s ("Winlink: TX stopped
-  after 40 s"), an ARDOP one after 30 s. The power is the same, at most 7 W,
+  after 40 s"), an ARDOP one after 30 s. The same digital power cap applies,
   and everything above holds for Mercury too: simplex, the apps, the SWR hold,
   a QSY asked during a key.
 - Mercury sends no CW ID (it takes Pat's CWID ON and sends none): the
@@ -9234,6 +10969,51 @@ changes: its TNC and broadcast ports listen on 127.0.0.1 only, and it answers
 Pat's VERSION with a VERSION line, so Pat never hangs starting it
 (`third-party/mercury/UPSTREAM.md`).
 
+### VerityRF (experimental)
+
+Choose **VerityRF** under **Operating > Winlink > Modem** and press **Save**.
+Keep that tab open and open the mailbox in a second tab. On the radio, use
+**APP > Mail** and the VerityRF key on page 4 instead. With Winlink enabled,
+wait for the modem to be ready. Choosing the modem sends nothing.
+
+Start a call in the mailbox with **Connect > VARA HF**, or use the gateway
+list in Mail. The default bandwidth is 2300 Hz unless the connection asks
+for another. XARA's licence and bandwidth controls apply only to XARA.
+The radio uses its usual Winlink power limit.
+
+Leaving the Winlink tab or exiting Mail restores your saved modem, initially
+ARDOP. An active call finishes first. If the browser stops responding, the
+temporary choice expires after 90 seconds without an update. Choosing
+VerityRF never changes which modem Pat remembers for VARA HF.
+
+[VerityRF](https://verityrf.com/) runs as a separate program. Its audio and
+keying use the same radio controls as the other Winlink modems. Testing so
+far covers host operation without RF. Radio performance and gateway
+interoperability remain unverified.
+
+### Data2G (experimental)
+
+**Transmit may work. Receive does not work yet.** The X6200 test of
+upstream Data2G exhausted one CPU core and lost receiver audio. The
+firmware build has only been tested on a PC, including under ARM
+emulation. Do not rely on it for mail delivery.
+
+1. Open **APP > Mail** on the radio. Choose **Data2G** on page 3 or
+   cycle through **Modem** on page 2. Turn Winlink on if needed.
+   Selecting it alone sends nothing.
+2. Keep Mail open. In Pat's mailbox, use **Connect > VARA HF** for a
+   test call to a known Data2G station. The two programs use the same
+   command protocol. An ordinary VARA HF gateway cannot decode Data2G.
+   The default bandwidth request is 2300 Hz. Incoming calls, Monitor
+   and HF APRS are unavailable with this modem.
+3. Leaving Mail restores the saved modem (ARDOP by default) once any
+   connection ends. The Winlink web page shows Data2G while it runs.
+   Its Modem setting still shows what will run afterwards.
+
+Data2G uses the same audio socket, PTT checks and digital power limit
+as XARA. The log download includes `/run/winlink/data2g.log`. See
+[the build and licence notes](../tools/data2g/UPSTREAM.md).
+
 ### XARA (experimental)
 
 [XARA](https://github.com/NR5P/xara) is a third HF modem for Winlink: an
@@ -9248,7 +11028,7 @@ ours: the radio's GUI is its sound card and PTT, as for ardopcf and Mercury,
 it identifies in CW with any callsign, a call you cancel ends at once, and
 its busy detector reads the noise of the radio's passband as a clear channel
 (below). Every transmission goes through the radio's own TX path, as for the
-other digital modes: the amateur bands only, simplex, at most 7 W, the SWR
+other digital modes: the amateur bands only, simplex, the digital power cap, the SWR
 hold, no TX while a digital app is open.
 
 It is experimental. Up to v0.3.9 the firmware had x0rro's 0.1.3: two
@@ -9357,7 +11137,11 @@ When it does not work:
   back all at once. XARA hears silence for that moment, drops the audio that
   came late, so its timing stays the air's, and does not count it as falling
   behind. Nor is one "falling behind" line of 100 to 300 ms: a block that took
-  long, as when XARA makes its own frame to send, and drained at once.
+  long, as when XARA makes its own frame to send, and drained at once. From
+  400 ms on, the line after it says where XARA's time went while it fell
+  behind: the processor time it had, its wait for the radio's audio, and the
+  time it did not run at all (something else had the processor). "dropped
+  unread" is receiver audio that waited 2 s and was thrown away.
 - XARA's log is `/run/winlink/xara.log` (in the logs download too), its
   settings `/run/winlink/xara.conf`, written at each start: its commands on
   127.0.0.1:8300 and its data on 8301 (which Tailscale's userspace mode also
@@ -9365,11 +11149,12 @@ When it does not work:
 
 XARA (MIT, by x0rro, carried on by NR5P) comes with the firmware built from
 NR5P's source at a pinned commit, with x0rro's 0.1.3 modem and resampler and
-four changes of ours: its sound card and PTT through the radio's GUI, its CW
-ID with any callsign, a cancelled call that ends at once, and a busy
-detector that learns the radio's passband (`tools/xara/UPSTREAM.md`). The
-Rust crates in it are MIT (some also Apache-2.0, Zlib or 0BSD) and the Rust
-standard library Apache-2.0 or MIT; their texts are on the radio in
+five changes of ours: its sound card and PTT through the radio's GUI, its CW
+ID with any callsign, a cancelled call that ends at once, a busy detector
+that learns the radio's passband, and a search for data that needs less of
+the radio's processor (`tools/xara/UPSTREAM.md`). The Rust crates in it are
+MIT (some also Apache-2.0, Zlib or 0BSD) and the Rust standard library
+Apache-2.0 or MIT; their texts are on the radio in
 `/usr/share/x6100/licenses/xara`.
 
 ## Browser panel
@@ -9422,13 +11207,21 @@ browser paired at home on any device.
   FT2, TX Hz sets the audio frequency. The QSO logs itself as always. The
   last rows are kept, so a page that opens later sees them. What the app
   does now and next is a timeline above the list, see below.
-- CW: the radio's CW decoder's text as it comes (in CW mode, Settings > CW);
+- CW: the text of the radio's [CW decoder](#cw-decoder) as it comes, DeepCW's
+  or the classic decoder's (in CW mode);
   LOG takes the last call sign in it to the Log tab.
 - Log: a QSO by hand (voice, CW, or a keyboard mode such as PSK31): call,
-  RST sent and received, a name, LOG. It goes to the day's ADIF log on the
-  radio on the radio's frequency (the web Logs page lists it), as a QSO from
-  the CW keyboard does, also during a Field Ops activation: a QSO for the
-  activation is logged with Field Ops' Log QSO. The mode is the one of the digital app open on the radio
+  RST sent and received, a name, LOG. During Field Ops the Panel shows
+  the programme, reference, station and count. LOG adds to that activation.
+  A change of activation before the radio writes the QSO cancels the entry.
+  Reopening the tab reads the activation and its last stored QSO from the radio.
+  Check the frequency, mode, UTC and reference there. Correct last QSO changes
+  the call, reports or name in place, keeping those details and the next draft.
+  Spot, automatic uploads for that contact and a manual QRZ upload of the log
+  have separate results. Check any copies already uploaded after a correction.
+  Outside an activation, and through Tailscale Funnel where the log editor
+  and Field Ops are unavailable, LOG writes the day's log.
+  The mode is the one of the digital app open on the radio
   (PSK31, PSK63, OLIVIA, CONTESTI, JTTY, RTTY, SSTV, FT8, FT4, FT2, JS8, WSPR), else
   the radio's (CW, SSB, AM, FM, and FT8 or FT4 on their frequencies). In CW
   or CW-R it is CW, also with RTTY or SSTV open (they leave the mode free).
@@ -9456,14 +11249,13 @@ browser paired at home on any device.
 - Light: a light theme for the sun. App: the panel alone, without the
   configurator's header, for a phone. Fullscreen.
 - Keyboard: left and right arrows tune (Shift: ten steps), `[` and `]` the
-  volume, Space is PTT while held. The keys are the radio's only when they
-  are meant for nothing else: not while a pop-up or the pairing and control
-  dialogs are open, not in a field or a list, and Space on a button reached
-  with Tab presses that button (Sound, Light, a tab), as anywhere on the web,
-  never PTT. Space on the PTT button itself is PTT. A click or a tap on a
-  button gives the keyboard back to the page, so Space after a click on
-  Sound is PTT, even when a field, the menu at the top or a button reached
-  with Tab had the keyboard before.
+  volume. Hold Space to talk with the PTT button focused. To use Space
+  with nothing focused too, enable "Space bar keys the radio when no control
+  has focus" in this browser's PTT options (off by default). Space on
+  another button presses that button. Radio shortcuts stay off in fields,
+  lists and dialogs.
+  Enter or Space on a key of the Keys tab is a short press of it. On a side
+  tab the arrows go to the next tab and do not tune.
 - Phone in portrait: the radio on top, the Spots, Keys and Screen tabs below.
   Tablet or PC in landscape: side by side. The page follows the screen.
 
@@ -9488,18 +11280,34 @@ the https page at `wss://<address>/ws/remote`, which the web server hands on):
 filter, the switches and the levels, whenever something changes; `lock` is 1
 while the frequency is locked by the user or held by an app, `ulock` the
 user's lock alone; `kt` the key tone, and `cwrise` 1 where CW's tone rises
-as the dial goes up, as CW-R's does, the X6200: its CW passband lies like
-CW-R's), the
+as the dial goes up, as CW-R's does, the X6200 with Xiegu's base: its CW
+passband lies like CW-R's; `carrier` the carrier's distance from the dial in Hz, from where the
+LSB or USB passband lies: 0, but in RTTY with Dial on Mark), the
 S-meter (`m <dB>`, ten a second), the TX meters (`t <W> <SWR> <ALC>`), the
 bands and the band plan (`bands`, `plan`; again when either changes: another
 plan or region, a band edited on the web page), the spots (`spots [...]`) and the
 spectrum as binary frames (16 bytes header `{u16 0xFFFF, u16 bins, u32
-centre Hz, u32 width Hz, u32 sequence}`, then one int8 dB per bin). `set NAME
+centre Hz, u32 width Hz, u32 sequence}`, then one int8 dB per bin). The
+state reports the selected width in Hz as `span`. The values `zin`, `zout`
+and `widest` give the zoom IDs for one step in, one step out and the widest
+view on this radio.
+
+`psd?`
+(no role needed) asks for the spectrum before the screen's processing: one
+binary frame, to that client only (20 bytes header `{u16 0xFFFC, u16 bins, u32
+centre Hz, u32 span Hz, u32 sequence, u8 kind, u8 flags, u8 zoom, u8 0}`, then
+an int16 a bin in tenths of a dB, -32768 for no data). Kind 1, the X6200, is
+the base's own spectrum in dBm over all it sends (192 kHz at zooms 1 and 9,
+384 kHz at zoom 10). Kind 2 on the X6100 gives the waterfall's FFT in dB
+without the zoom's lift. Flag bit 0: just
+tuned, the data may still be of the frequency before. The answer is `err psd:
+no spectrum yet` before the first one, `err psd: busy` when the client's queue
+is full, and `err unknown command psd?` on firmware without it. `set NAME
 VALUE` changes the radio: `freq`, `mode` (0-7, the order of the mode list; 8 SAM and 9 WFM on the X6200),
 `agc` (0-3), `pre`, `att`, `nb`, `nr`, `atu`, `lock` (0/1: the user's lock; an app's hold stays), `sql`, `rfg`
 (0-100), `vol` (0-55 on the X6100, 0-100 on the X6200), `pwr` (tenths of a watt: 1-100,
-1-80 on the X6200, 1-50 there on battery), `step`, `zoom` (1-8), `band`
-(+1/-1), `vfo` (toggle), `filter LO HI` (in Hz, as the radio keeps them: in CW
+1-80 on the X6200, 1-50 there on battery), `step`, `zoom` (1-8, plus 9 for 192 kHz and
+10 for 384 kHz on the X6200), `band` (+1/-1), `vfo` (toggle), `filter LO HI` (in Hz, as the radio keeps them: in CW
 centred on the key tone, the low edge no lower than 0; in AM and FM LO is
 0). A `set` the radio refuses is
 answered `err ...` (`err freq: locked (LOCK, or an app holds the
@@ -9512,9 +11320,25 @@ gets no `err`, but the whole `state` goes to every panel client. The keys
 and knobs go as on the Screen page. The apps: the FT8 list's rows come as `ft8r {...}` (id, type,
 text, call, grid, audio Hz, SNR, to me, worked, distance, country and
 `flag`, the number of its flag as the radio's list draws it, -1 for none), the app's
-state as `ft8 {...}` (open, proto, cq, tx, auto, hold, sending, txf, next),
+state as `ft8 {...}` (open, proto, cq, tx, auto, hold, sending, txf, next,
+gatherer selected, gathering while running, limit in minutes),
 the CW decoder's text as `cw "..."`; `ft8 open|close|cq|stop|auto|hold|mode`,
-`ft8 txcall`, `ft8 txfreq HZ` and `ft8 reply ID` work the app; `wefax
+`ft8 txcall`, `ft8 txfreq HZ` and `ft8 reply ID` work the app.
+In ordinary FT8 and FT4, `ft8 cq` acts like a tap on TX CQ and `ft8 cqrun`
+acts like a hold. The `cqrun` field stays 1 while TX CQ is repeating,
+including during a contact. Send `ft8 stop` to end the run and disarm TX.
+The `digmax` field gives the current digital power ceiling in tenths of a
+watt. With control, send `ft8 power N` in the same units. A queued message
+can stay in place. The radio checks RX and the power limits again before
+applying the change. Check the returned panel state for the setting.
+`ft8cap handback` tells the panel that a paired operator or admin can request
+`control handback` in RX. This takes control only from the front panel or
+when control is free. Check the returned `ctl` before acting. The same roles
+can send `ft8 stop` while the front panel has control, even during FT8 TX.
+This leaves control with the front panel and grants no TX permission.
+`ft8 gatherer 1` selects Gatherer, `ft8 cq` starts it and `ft8 gatherer 0`
+turns it off. Set `ft8 limit 0|5|10|15|30|60` before starting (0 is unlimited).
+`wefax
 open|close|auto|cont|save|clear|plan|unplan` works the WeFax app as its buttons
 do (RX Auto, RX Cont, Save, Clear, Auto Plan on and off; operate and control, `err wefax WHAT` for one it
 does not know), and the panel state's `app` names the digital app open
@@ -9558,8 +11382,8 @@ position. `clk? MS` (MS the client's time in ms since 1970) is answered
 `clk MS OURS`; `clk MS RTT` (operate), the client's time and the round trip
 it measured, sets the radio's clock to MS + RTT / 2 and is answered `clk set
 D`, D the difference in ms, or, leaving the clock alone, `clk ok D` (0.3 s
-or less off), `clk ntp D` (NTP keeps it), `clk gps D` (a GPS fix in the last
-10 s), `clk slow D` (a round trip over a second). After `size` the radio lists its keys (`keys GEN APP
+or less off), `clk ntp D` (NTP keeps it), `clk gps D` (ntpd follows
+the USB GPS), `clk slow D` (a round trip over a second). After `size` the radio lists its keys (`keys GEN APP
 ...`: the X6200 has no PRE, V/M, AGC or LOCK key) and, to a panel, `modes 8|10`
 (the X6200 adds SAM and WFM; `set mode` with one the radio has not is answered
 `err mode: not on this radio`), `volmax 55|100`, the AF volume's range, and `pwrmax 100|80`, the top of
@@ -9630,8 +11454,9 @@ connection"), or left without an answer by a reload, is asked about when the
 link is back, and the radio's answer settles it. When the radio has no
 record of it (it never saw it, restarted since, or no longer keeps the
 answer: it cannot tell which), the row says so and leaves it to the
-operator, who checks the Logs page and taps Send again or Forget. The page
-never retries by itself when a duplicate is possible.
+operator. Check again asks only for the receipt. The Panel holds another
+entry for that call until the radio answers or you choose Forget. Check
+the Logs page before doing so. Enter the QSO again only if it is missing.
 
 The number is one no other tab and no reload of the browser picks, and the
 radio's answer is bound to the QSO it was given for, so two Panel tabs open
@@ -9639,10 +11464,8 @@ side by side never take each other's "logged". The QSOs waiting for an
 answer are kept in the browser one by one, so neither tab's list overwrites
 the other's and a reloaded tab still has its own (without the browser's
 storage, as in some private windows, they live as long as the page). A
-number the radio already holds for another QSO (a tab still showing a page
-from before this update, which counted from 1) is answered "not logged: the
-radio holds another QSO under this number"; Send again sends it under a new
-number.
+number the radio already holds for another QSO shows as a receipt
+conflict. Check the Logs page as for a missing answer.
 
 ### Pairing and control
 
@@ -9701,8 +11524,10 @@ bar does at any time); the status line then says "In control", and no longer
 stays where it is until the transmission ends.
 Release gives it up without anyone taking it. The radio's own keys and knobs
 always take control back (the operator standing at the radio has the last
-word); a browser takes it again on purpose. A TCI client takes it as the
-knob always did, the moment it tunes or keys, unless someone is on the air.
+word). A browser takes it again on request or, on the
+[FT8 page](#ft8-in-the-browser), automatically in RX if you choose.
+A TCI client takes it as the knob always did, the moment it tunes or keys,
+unless someone is on the air.
 What it only asks (the frequency, the TX state: a logger through Hamlib asks
 at every poll) takes nothing, and control stays where it is.
 When it keys while it does not have control (it tuned nothing, or someone
@@ -9738,7 +11563,9 @@ shows what the radio did, never what the page hoped:
   radio's microphone is never used in its place.
 - Keying... until the radio confirms it is on the air (within 1.5 s, else
   "No TX: the radio did not key"); ON AIR with the seconds counting; on
-  release Unkeying... until the radio confirms RX.
+  release Unkeying... until the radio confirms RX. If a short press never
+  gets a TX report, the button is ready again after 1.5 s. If TX was
+  reported and RX is still unconfirmed, check the radio before trying again.
 - TX ended, when the radio ended it: the link dropped or stalled, the
   microphone went away, the page lost sight of the key (a tab switch, a call
   on the phone), the lease ran out. The operator presses again, on purpose.
@@ -9843,8 +11670,13 @@ CQ, a tap on a call or TX itself arms it, and the radio says so on its
 screen as well ("TX off: receive only until TX Call, CQ or a call is
 pressed").
 
+For FT8 or FT4, set **CQ limit** and select **Gatherer** beside AUTO.
+**Ready** means it is selected. Press **Start CQ** to begin. **Running**
+stays lit through each contact and the next CQ. **End run** or **STOP**
+disarms TX. The limit covers the entire run, even if the browser disconnects.
+
 The decodes are listed under the buttons, the newest at the bottom as on
-the radio. The wide button under the others, "Newest at the bottom", turns
+the radio. The button "Newest at the bottom" turns
 the list round to "Newest on top": each new decode then comes in right under
 the buttons, which stay in view (on a tablet in portrait the list is taller
 than the screen). This browser keeps the choice. At the bottom, the list
@@ -9909,15 +11741,9 @@ here it is a web page, nothing to install.
   as on the radio; held, the knob stays pushed until you let go (a long
   press). A drag is a turn, never a push.
 - Keyboard: F1-F5, left and right arrows turn the main knob (Shift: ten
-  detents at a time), `[` and `]` the volume, PageUp and PageDown the MFK,
-  Enter pushes the MFK, Space is PTT. As on the Panel, the keys are the
-  radio's only when they are meant for nothing else: not with a dialog open
-  or in the picture list, and Enter or Space on a button reached with Tab
-  presses that button, never the MFK or PTT (Space on the PTT button itself
-  is PTT). A click or a tap on a button gives the keyboard back to the page,
-  and so does a picture chosen with the mouse or a finger: Enter is then the
-  MFK push again. The picture list reached with Tab keeps its keys until Tab
-  moves on.
+  detents at a time), `[` and `]` the volume, PageUp and PageDown the MFK.
+  Space follows the Panel's PTT option. Enter no longer pushes the MFK.
+  Radio shortcuts stay off in the picture list and in dialogs.
 - Sound: the RX audio to the browser, over the TCI server (so TCI must be on,
   the default). Browsers need a tap before they play: press Sound once.
 - Mic: the browser's microphone goes to the radio while PTT is held, over the
@@ -9963,64 +11789,139 @@ is open, and a page that closes or drops leaves it as it was. Anyone on the
 network sees the pages; a change needs a paired browser in control, as on
 the Panel. These pages came from OlivLoze's fork (f4oli-apps).
 
-A page opens its app on the radio by itself, once, when the radio has no
-digital app open and the browser may operate (paired, in control): "Opening
-FT8 on the radio...", then "FT8 is open on the radio". It waits a moment
-for the pairing to be known, and it never takes the radio from another app:
-with JS8 open there (an operator at the radio, say) the FT8 page says "JS8
-is open on the radio: Open switches it to FT8" and leaves it. What stops it
-otherwise (not paired, the radio operated at the radio) is said on the
-status line, without a dialog. Closed from the page (Close), the app stays
-closed until Open or the page is opened again.
+The JS8 and WeFax pages try to open their app once when the browser is
+paired and in control and the radio has no digital app open. They leave
+any other running app alone. After you select Close, select Open or load
+the page again to restart the app. FT8 waits for you to select Open.
 
 ### FT8 in the browser
 
-Apps > FT8 (`http://x6100.local/ft8`) shows the radio's [FT8](#ft8-and-ft4)
-app (FT4 and FT2 too) as four screens over the app's buttons:
+Choose **Apps > FT8** (`/ft8`) for FT8, FT4 or FT2 on the radio. The page
+uses the configured callsign and locator each time it opens. The browser
+shows the waterfall, map, band activity and current exchange. A wide screen
+shows all four together. On a phone, choose the waterfall, map or list only
+in **Display** and switch between reports and **QSO**. The map shows stations
+heard in the last half hour. A tap on the waterfall sets the TX tone unless
+you turn that off in Display.
 
-- Waterfall: the app's own, the audio it decodes from its filter's low edge
-  to its high one, the newest row on top, each slot's start and time, the
-  calls decoded in it at their frequency, and our TX frequency in red. A
-  click moves our TX frequency there.
-- Map: the stations heard in the last half hour at their locator (CQ, POTA,
-  CQ DX, calling me, the others, each its colour, the older ones paler), us
-  at the radio's locator (Settings > General > STATION), and the path to the station
-  worked. Near shows our part of the world, World all of it. Sat puts NASA's
-  Blue Marble (public domain) under the stations: on by default on a computer,
-  off on a phone, where its 280 kB are the most of the page's weight; the
-  browser keeps the choice. Everything comes from the radio: the page needs no
-  internet.
-- Band activity: the decodes slot by slot with the dB, the audio Hz, the
-  sender's flag, its country and the distance; a tap on a CQ or a call answers it in our next
-  slot and arms TX, as a tap on the radio's list does. Clear empties the
-  page's list only.
-- QSO: our messages, the stations calling us and the station worked.
-- The buttons: Open or Close, Mode (FT8, FT4, FT2), TX Hz with - and + (10 Hz),
-  TX armed or off, CQ, Auto, Hold and Stop, as on the radio. Under them the
-  steps (listening, queued, next slot, sending, logged), the QSO's six
-  messages with the next one lit, what the app does next in words, and the
-  seconds to our next slot.
+Tap the mode button beside **Arm TX** at the bottom, then **Open** to start
+FT8 if the radio is idle. If someone else has control, tap an action in RX
+to bring up **Take control**. Taking control alone never arms TX.
 
-The country of a call is the radio's own answer: the pages read the radio's
-cty.dat (a newer one put on the card as `/mnt/cty.dat` counts there too)
-and look a call up as the FT8 list does, and the flags are the radio's,
-drawn larger. Both load once an hour at most (about 100 kB).
-
-The radio's own list and its rules decide: CQ and Auto go on when the page
-closes or drops, a reply waits for its slot, and Stop ends the transmission,
-drops the queued message and turns CQ and TX off. TX off makes a dry run:
-the app listens, decodes and queues, and nothing keys the transmitter. A
-page that opens later gets the last 48 rows the radio kept.
-
-On a phone the page has two pairs of tabs, Waterfall or Map on top and Band
-activity or QSO under them (the browser keeps the choice), and a bar under
-the thumb with the next message, the seconds to our slot, Open, TX, CQ, Auto
-and Stop; Mode, TX Hz, Hold and the steps are under the lists.
+- If you use the knobs and the browser together, select **Automatically take
+  control** in **Radio controls**. This browser remembers the choice. With
+  the FT8 page in focus it asks for control back from the front panel as
+  soon as it sees live RX. It leaves another browser or TCI client in control.
+  On older firmware, use **Take control** manually.
+- Tap the **speaker** at the top to hear the receiver on a phone or desktop.
+  The app must be open and the radio's [TCI server](#tci-server) on. Sound
+  starts muted, falls silent during TX and resumes in RX. Tap again to mute.
+  Hiding the page or losing the radio link turns sound off. Tap the speaker
+  again to listen. Listening takes no control and uses no microphone.
+- Use the arrows beside the dial to step through presets, or tap the dial to
+  select a preset for FT8, FT4 or FT2. The page waits for the radio to confirm
+  each step. Losing control or the connection cancels the remaining steps.
+  Check the frequency before transmitting.
+- **A** and **B** mark even and odd slots on each decode. The indicator
+  beside the countdown highlights the current slot.
+- In FT8 or FT4 with Hound and Gatherer off, **Call CQ** sends one CQ.
+  **Repeat CQ** keeps calling just like holding F3 on the radio. Both arm
+  TX and leave **Auto** unchanged. While repeating, tap **Stop CQ** or
+  **Stop** to end the run and disarm TX.
+- Drag the map to pan, use **+** and **−** to zoom, **Reset** to return to
+  the near view and **Lock** to keep the view in place. **Sat** toggles the
+  satellite image.
+- In RX, tap a fresh report or a station on the map to review a reply.
+  Confirming the reply arms TX.
+- **During FT8 TX, tapping a fresh report selects the next reply directly.**
+  The current transmission finishes. Once the radio reports RX the page
+  submits the reply, replacing the queued message and arming TX. This
+  requires control and TX permission. It is available in ordinary FT8 only,
+  with Hound and Gatherer off. Tap another report to change the choice,
+  or **Next · CALL ×** to cancel.
+  The choice lasts at most 15 seconds. Leaving the page, losing control
+  or the link, changing frequency or pressing **Stop** cancels it.
+- **Stop** sends the request straight away, even during FT8 TX or with a
+  dialog open. A paired operator or admin can also stop FT8 after a knob
+  turn gave control to the radio. Wait for **RX · TX off · queue empty**.
+  If Stop is unconfirmed, check the radio immediately. Closing the page,
+  pausing reports or losing Wi-Fi leaves the radio running.
+- Tap the message beside the countdown or select **Queue & retries** in the
+  radio controls. The radio queues one outgoing message at a time. The count
+  shows how many sends remain for it. During TX it shows how many more may
+  follow. A reply can advance the sequence before they are used.
+  **Retries per message** counts the first send. It changes the radio's
+  Retries setting for new messages. The current queue keeps its count.
+  Final messages can use a single send. Hound uses its own timeout.
+- Tap the selected **All** tab to hide worked stations, show
+  CQ only or set a minimum SNR. Its dot is yellow while filtering and green
+  otherwise. **QSO** shows the exchange. **Finished** lists contacts logged
+  since midnight UTC in the current mode, across bands, including earlier
+  sessions. The browser remembers display and filter choices.
+- Choose **FT8 > Download today’s ADIF** on a phone or desktop to save the
+  current mode's logged contacts for today UTC, across all bands. Select
+  **All modes** to include the rest of the day's log. The radio exports
+  saved ADIF records, including earlier sessions. Activity filters do not
+  affect the download. If a new QSO is still being written, download again
+  after it appears in the radio's log.
+- During TX the page shows the power and SWR reported by the radio. In RX,
+  tap each reading to switch its last transmission between peak and median.
+  The mode button shows the power setting. In RX you can change **Set power**
+  there with a message queued. Power stays locked during TX and tuning.
+  To change band, mode or tuner settings, first **Stop** or **Clear** the queue.
+- Tap **ATU** to switch the tuner on or off. With TX and Auto off, hold
+  **ATU** for one second and release to enable it and start tuning.
+  **Tuning transmits RF.** Check the antenna and frequency first. Move
+  your finger off the button before releasing to cancel. Once tuning starts,
+  FT8 Stop cannot stop the internal tuner.
+- Tap the day and night ratings at the top left for five minutes of local
+  activity and the N0NBH / HamQSL forecast shared with **Propagation**.
+  In RX, a paired operator can select **Refresh on radio** without taking
+  control. The radio uses its own internet connection, with at most one
+  manual request every five minutes across all clients. The last successful
+  forecast stays available offline. The age follows the published bulletin
+  when its timestamp is available. Local activity is independent of it.
+  On older firmware, refresh in **Propagation > Conditions** and set
+  **Retries** on the radio's second FT8 button page.
 
 ### JS8 in the browser
 
-Apps > JS8 (`http://x6100.local/js8`) shows the radio's [JS8](#js8) app as
-four screens over its buttons, as the FT8 page:
+Open **JS8 Settings** on Apps > JS8 (`http://x6100.local/js8`) to edit the
+same Groups, Info and Status as on the radio's JS8 3:4 Settings page. Separate
+up to ten groups with spaces or commas. The radio stores them in capitals
+with an `@` before each name, up to 95 characters including spaces. Info and
+Status answer INFO? and STATUS? and take up to 64 printable ASCII characters
+each. Clear a field and save to remove its value. **Reload** discards your
+edits and reads the radio's settings. Opening the page and saving settings
+do not queue a transmission or turn on automatic replies.
+
+For live directed messages in **JS8Spotter**, open JS8 on the radio. In
+JS8Spotter's settings, enter the radio's LAN IPv4 address and TCP port
+**2442**. Keep the computer on the same local network. The radio listens
+while JS8 is open and sends complete `RX.DIRECTED` messages, including
+traffic for other stations and groups. On [QO-100](#qo-100), `DIAL` is the
+downlink in Hz and `FREQ` includes the audio offset. This receive-only subset of the
+JS8Call API answers callsign and speed queries. JS8Spotter cannot change
+the speed or transmit through it. Use a trusted network as there is no
+password. The radio keeps up to four connections. When one more comes, the
+computer that has the most loses one.
+
+The inbox file is still available. After the first saved MSG,
+**Download js8_inbox.txt** gets a copy of
+`/mnt/js8_inbox.txt` without marking messages read. The inbox holds up to
+200 messages for you and your groups. For scripts, fetch
+`/files/js8_inbox.txt` again after changes. The radio replaces the file on
+each save. Skip lines starting with `#`. Each v2 row has seven tab-separated
+fields in order — ID, UTC time in milliseconds since the Unix epoch, `U`
+(unread) or `R` (read), sender, destination, path and text.
+
+For live traffic beyond the inbox, the radio's existing remote WebSocket
+provides `js8r` messages with a `panel 1` subscription. For complete received
+messages with a destination, look for `tx` and `part` both zero and a
+nonempty `to`. This interface uses the radio's remote protocol.
+
+The browser shows the radio's [JS8](#js8) app as four screens over its
+buttons, as on the FT8 page.
 
 - Waterfall: the app's own (five rows a second), the calls heard at their
   offset on the row they came in, the station selected in green and our TX
@@ -10035,6 +11936,8 @@ four screens over its buttons, as the FT8 page:
   instead (those that called us first) with their flag and how far they are:
   from the locator they sent, or about (≈) from their country's centre. A tap on a message or a station selects it on the radio, as its map
   does.
+  When the radio changes band or frequency, a line with the new one sets the
+  messages apart, as on the radio. Loading the page again clears these lines.
 - Conversation: our messages, those to us and those of the station
   selected, and a box to write in (500 characters, Enter sends). With a
   station selected, chips fill in the usual questions (SNR?, GRID?, INFO?,
@@ -10106,6 +12009,195 @@ Apps > WeFax (`http://x6100.local/wefax`) shows the radio's
 
 The page receives only: the WeFax transmitter ([WeFax TX](#wefax-tx))
 stays on the radio.
+
+## Hamlib NET rigctl
+
+A logger on the same WiFi network can read and set the radio's dial frequency
+and mode directly. **There is no login.** The server listens on all IPv4
+interfaces. Anyone who can reach the port can retune the radio. Use it
+only on a trusted network.
+
+1. Turn on **Settings > General > HAMLIB NET RIGCTL > Dial and mode**.
+   The switch is off by default. The radio saves your choice. Turning it
+   off disconnects all clients.
+2. On the PC choose **Hamlib NET rigctl** (model 2), the radio's IPv4
+   address and TCP port **4533**. Leave PTT off. Winlink's separate
+   listener at `127.0.0.1:4532` is for Pat.
+3. To check the connection from a terminal, substitute the radio's address
+   in `rigctl -m 2 -r 192.168.1.42:4533 f m`. The three lines give the
+   frequency in Hz, mode and filter width in Hz.
+
+The server also answers Hamlib's extended protocol (a `+` before the
+command), with which Ham2K PoLo reads the dial and mode.
+
+Use `F 14074000` to tune to 14.074 MHz and `M PKTUSB 0` to select USB-D.
+LSB-D is `PKTLSB`, CW-R is `CWR` and NFM is `FM`. The radio keeps its own
+filter setting for each mode. Changes are refused during transmission,
+while Winlink is busy, while another remote holds control or when a lock
+prevents the change. This port offers no PTT, split, meters or audio.
+
+## wfview server
+
+The X6100 and X6200 can serve one wfview client on the local network.
+The server is **off by default**. TCI and Hamlib have their own switches.
+
+1. Open **Settings > General > WFVIEW SERVER** on the radio or **System >
+   wfview** in the web configurator. Set a user name (1–16 characters) and
+   a unique password (8–16). Use printable ASCII without spaces. Turn the
+   server on. In the browser, press **Save**. A blank password field there
+   keeps the saved password.
+2. In wfview on the PC, choose a network connection to the radio's IPv4
+   address on UDP port **50001**. Enter the same login. The radio also uses
+   UDP 50002 for CAT and 50003 for audio. TCI uses TCP and can stay on.
+3. Start with **PCM16, one channel, 16 kHz** for both RX and TX. Choose the
+   PC audio input that carries your program's output. Turn the waterfall
+   off. Both radios use the existing CI-V address A4, so wfview may show
+   an IC-705.
+
+Use a trusted LAN. wfview's protocol cannot encrypt the login. Anyone who
+captures the network's traffic while you log in can read the user name and
+the password, and key the radio with them. **Use a password that you use
+nowhere else.** The login is stored in `/mnt/wfview.conf` on the card.
+Anyone with access to the configurator can change it. Changing the login or
+switching the server off ends the session. A logged-in client can key the
+radio without a prompt. TCI's **Ask before TX** applies only to TCI.
+
+After five wrong logins from one PC, the radio does not answer that PC's
+logins for a minute. After sixteen from several PCs, it does not answer any
+PC that has not logged in since the radio started.
+
+PTT uses audio from the PC. It requires a TX audio stream, a free transmitter,
+an amateur-band TX frequency and a mode other than CW or CW-R. The radio's
+own TX restrictions still apply. The transmission ends on PTT release,
+disconnect, loss of audio for half a second or after three minutes.
+
+## SvxLink repeater
+
+The radio can be a node on the reflector of an [SvxLink](https://www.svxlink.org)
+network: the transmit site or the receive site of a repeater whose two halves
+stand in different places, or a simplex link on one frequency. It works on
+10 m, 8 m, 6 m and, through a transverter, 4 m. The idea is
+[TailChaser](https://github.com/Guru-RF/TailChaser)'s (#193). The other nodes
+on the talkgroup see one more SvxLink node.
+
+It can transmit with nobody at the radio, so **you must hold a licence that
+allows an unattended or internet-linked station where you operate it**, on
+that band and frequency. Many countries ask for a special permit or a
+repeater licence for this, or do not allow it at all. Check before you turn
+it on.
+
+**Settings > General > SVXLINK REPEATER > Repeater** has four choices:
+
+| Choice | What the radio does |
+|---|---|
+| Off | Keys nothing and sends nothing to the network. This is the default, and the choice after every start of the radio |
+| Transmit, from the reflector | The transmit site: what the talkgroup says goes on the air. What its own receiver hears goes nowhere |
+| Receive, to the reflector | The receive site: what the radio hears goes to the talkgroup. It never transmits, and sends no CW ID |
+| Simplex, both in turn | One radio on one frequency: what it hears goes to the talkgroup, and what the talkgroup says goes on the air, never both at once. Its own transmission is not sent back |
+
+To set it up:
+
+1. **Reflector**: its name, from the reflector's sysop. Add `:port` when the
+   port is not 5300. An address works only if the sysop has put it in the
+   reflector's certificate.
+2. **Talkgroup**: its number. Both sites of a repeater use the same one.
+3. **Password**: the sysop's, for a reflector that works with passwords.
+   Leave it empty for one that works with certificates alone.
+4. **Node callsign**: the name the reflector knows this node by, such as
+   ON0XXX-1. Empty, it is the radio's callsign. Every node on a reflector
+   needs a name of its own.
+5. Tune the radio to the frequency and choose the mode: LSB, USB, AM or FM.
+   For Receive and Simplex, set the squelch (SQL) so that it stays closed on
+   noise and opens on a station.
+6. Choose Transmit, Receive or Simplex. **Status** says when the radio is
+   on the reflector, who talks, or why it does not work yet.
+7. The first time, Status says that the reflector's CA is not confirmed.
+   Confirm it as below.
+
+**Confirm the reflector's CA.** The CA is the certificate with which a
+reflector proves that it is the one you chose. Until you have confirmed it,
+the radio does not log in, and tells the reflector neither its callsign nor
+anything about the password.
+
+1. Press **Show** at **Reflector's CA**. The radio shows the CA's SHA-256:
+   64 digits and letters, in groups of four.
+2. Ask the sysop for it, by telephone or another way that does not go through
+   the reflector. The sysop reads it on the reflector with
+   `sha256sum /var/lib/svxlink/pki/ca-bundle.crt` (the usual folder).
+3. If all of it is the same, choose **Yes, it is the same**. The radio logs
+   in. If not, choose **Cancel**: the address is wrong, or somebody else
+   answers in the reflector's place.
+
+The radio asks this once for each reflector.
+
+The reflector needs SvxLink 25.05 or newer. An older one has no encryption,
+so the radio does not log in to it, also not with a password.
+
+The first time, the radio also asks the reflector for a certificate. With a
+password it logs in without waiting for it. With no password, Status says
+"waiting for the reflector's sysop to sign the certificate of" and the node's
+callsign. Once the sysop has signed it, the radio logs in by itself.
+
+**A repeater on two sites needs two frequencies.** Put the receive site on
+the frequency its users transmit on, and the transmit site on the one they
+listen on. A receive site that hears the transmit site sends that audio back
+to the talkgroup, round and round.
+
+The other settings:
+
+- **TX time limit** (30 to 300 s, 120 s unless you change it): the longest a
+  transmission lasts. The rest of that over is not sent. An over to the
+  reflector has the same limit.
+- **CW ID every, 0 none** (60 minutes unless you change it): the station's
+  callsign in Morse, at the end of the first transmission and then at least
+  this often while the repeater transmits. Turn it to 0 only where your
+  licence asks for no ID.
+- **CTCSS tone, FM**: a tone under what the repeater transmits. It is the
+  Tone of [Zello's Simplex repeater](#zello-simplex-repeater), one setting
+  for both.
+
+What it keeps to:
+
+- **10 m, 8 m, 6 m and 4 m only**, as the [amateur bands](#amateur-bands-only)
+  have the first three. 4 m is 70.0-70.5 MHz, where a transverter you set in
+  Settings > General > TRANSVERTERS covers it. Anywhere else the repeater
+  does not start and says why, also with TX outside ham bands on. Tuned off
+  these bands while it is on, it unkeys, turns itself off, and Status keeps
+  the reason.
+- **The radio's own TX rules**: the TX ranges, the transverter's power limit
+  and the SWR protection. Your TX power setting and the digital power cap apply.
+  When the radio stops a transmission, the repeater turns itself off and says
+  so.
+- While a web SDR is selected or Mic Shy asks you to stop the link, the
+  repeater skips incoming talkgroup messages. It stays connected and can
+  relay the next over after you return to the radio.
+- **You come first**: your PTT unkeys the repeater at once, and the rest of
+  that over is not sent. What you say goes on the air, not to the reflector.
+- **One at a time**: turning the repeater on ends a Zello or SVXConnect
+  connection, and connecting one of those turns the repeater off.
+
+The speaker stays the receiver's: the talkgroup is not heard on it. The main
+screen shows **REPEATER** at the top left of the spectrum, with TG>RF for the
+talkgroup to the air and RF>TG for the receiver to the talkgroup. It turns
+red with [TX] while the repeater transmits and with [ID] during the CW ID,
+and shows [RX>TG] while the receiver goes to the talkgroup.
+
+**What others can read.** The login and the audio are encrypted, with a
+password as well as with a certificate. Others on the network can still see
+which reflector the radio connects to and, once it has a certificate, the
+node's callsign. Everyone on the talkgroup hears what the radio sends to it.
+
+The radio transmits only audio that comes from the reflector you confirmed.
+It logs in to no other one, also when that one answers at the same address.
+When a sysop has replaced the reflector's CA, Status says "the reflector has
+another CA than you confirmed". Ask the sysop whether that is right. Then
+compare and confirm the new one as above.
+
+The settings with the password are in `/mnt/repeater` on the card, and so are
+the key, the certificate and the CA you confirmed. They are not in a Backup
+and not on the Files page. Anyone who has the card can read them. A report
+for a problem is `/mnt/app_logs/repeater.txt` (Files page), without the
+password or the key.
 
 ## TCI server
 
@@ -10227,8 +12319,9 @@ the radio, hears it, keys it and sends CW with it.
   many are kept and as many of them as fit on its two lines.
 - What it carries: `vfo`, `modulation` (lsb, usb, cw, cwr, am, nfm, digl,
   digu), `rx_filter_band`, `agc_mode`, `rit_enable` / `rit_offset`,
-  `drive` (TX power, 0-100 %: 0.1 W up to 10 W, 8 W on the X6200; on
-  battery 5 W, from 50 % up on the X6100 and 62 % up on the X6200),
+  `drive` ([TX power](#transmitting), 0-100 % from 0.1 W to 10 W or 8 W
+  on the X6200 with external power, capped on a stock battery at 5 W
+  from 50 % up on the X6100 and 62 % up on the X6200),
   `trx` (PTT; `trx:0,true,tci;` keys with the client's
   audio as the microphone), `cw_macros`, `cw_macros_stop`,
   `cw_macros_speed` and `cw_keyer_speed` (CW, below), `rx_smeter` and `rx_channel_sensors` (the
@@ -10240,6 +12333,11 @@ the radio, hears it, keys it and sends CW with it.
   `start;` then `ready;`: the radio is running, as ExpertSDR3 says of an SDR
   that is on. A client cannot switch the radio on or off: `start;` and
   `stop;` are both answered with `start;`.
+- The VFO-Knob can show the radio's receive waterfall. A client starts
+  the rows with `spectrum_event:on;` and stops them with `spectrum_event:off;`.
+  Each binary type 4 frame carries one row of float32 dBm bins, low to
+  high. Words 8 and 9 of the 64-byte header (counting from zero) give
+  that row's lower and upper edges in Hz. Audio is independent.
 - Audio formats: each client gets the RX audio as it asks with
   `audio_samplerate` (24000 or 48000), `audio_stream_sample_type` (int16,
   int24, int32, float32), `audio_stream_channels` (1, or 2 with the same
@@ -10689,10 +12787,12 @@ Good to know:
   added on System > SSH ([SSH](#ssh)). Share the radio's machine in Tailscale
   only with people you would let in at home. The Panel and Screen pages still
   ask for pairing before they operate.
-- Tailscale runs in userspace mode (the radio's kernel has no TUN device): it
-  hands each incoming connection to the radio's own port. The radio itself
-  cannot reach the other machines of the tailnet, and needs not.
-- It hands them to the radio's own address, 127.0.0.1, so what listens on
+- Tailscale runs in userspace mode because the radio's kernel has no TUN
+  device. The radio can reach [Wavelog](#wavelog) on your tailnet through
+  Tailscale's built-in proxy. Full `*.ts.net` names and Tailscale addresses
+  (`100.64.0.0/10` and `fd7a:115c:a1e0::/48`) select the proxy automatically.
+  This works without Funnel. Other apps keep their usual network routes.
+- Tailscale forwards incoming connections to 127.0.0.1, so what listens on
   this radio only is open to the tailnet too while Tailscale runs: the hamlib
   port of Winlink (4532, it tunes the radio), ardopcf's host ports (8515 and
   8516, which can make it transmit while Winlink is on) and gpsd (2947, the
@@ -10830,6 +12930,32 @@ Good to know:
 - Over SSH, `x6100-tailscale status` prints `funnel=` (off, starting, enable,
   on, error) with `funnel_text=` and `public=`; `x6100-tailscale funnel on|off`
   is the switch. Its setting is `funnel=0|1` in `/mnt/tailscale.conf`.
+
+## WireGuard
+
+On an X6100 or X6200, use a card image that includes WireGuard. An in-radio
+update leaves the old kernel in place. WireGuard starts off. It works with
+Tailscale on or off.
+
+1. Open the radio's web configurator over HTTPS on a trusted network. Choose
+   **Remote > WireGuard**. Only give trusted peers access to the radio. Its
+   web pages have no login.
+2. Paste the radio's IPv4 WireGuard configuration and press **Save**.
+   Include `PrivateKey` and `Address` under `[Interface]`, then `PublicKey`
+   and `AllowedIPs` under each `[Peer]`. Add `Endpoint` (host and port) for
+   a peer the radio calls. The page also accepts `ListenPort`, `MTU`,
+   `PresharedKey` and `PersistentKeepalive`. Leave out DNS and script hooks.
+   Use the networks you want to reach for `AllowedIPs`. With `0.0.0.0/0`,
+   traffic without a more specific route goes through the peer.
+3. Switch **Enabled** on. The radio starts the tunnel now and at boot.
+   **Up** means the local interface is running. Ping the radio's tunnel
+   address from the peer and check **Last peer handshake** for a fresh time.
+
+Switch WireGuard off from the local network to replace the configuration or
+select **Forget configuration**. Off alone keeps the file. The radio stores
+it for root only on the system partition, outside Files and Backup. Keep your
+own copy to use after writing a new card image. The page never shows saved
+keys. Leave keys and configuration files out of test reports.
 
 ## Ethernet
 
@@ -10985,21 +13111,26 @@ web configurator, read the file on a PC.
 
 #### An X6200 stays dark with the card in
 
+A radio that went dark while its base was written has another fault: see
+[The radio stays dark after a base write](#the-radio-stays-dark-after-a-base-write).
+
 Some X6200s do not start from the card: the LEDs come on, the screen
 stays black and the radio goes off again, while the same radio starts
-Xiegu's firmware with the card out (issue #47). Three affected radios
-reportedly started with the original clock change. The v0.3.15 X6200 SD
-image also stops the boot if the clock fails to indicate lock in time.
-The two changes together started once on the owner's normally booting
-X6200 using a v0.3.14 bench card. An affected radio may still stay dark.
+Xiegu's firmware with the card out (issue #47). Where it could be seen,
+the start stops in the first stage of the boot loader. Three of these
+radios reportedly started with a changed processor clock, which the X6200
+images have since v0.3.15. Others stayed dark with v0.3.15 and v0.3.16.
 
-Trying the changed boot loader is optional. Once the official v0.3.15
-X6200 SD image is published, keep your working card and write the image to
-a spare. OTA updates cannot deliver the boot loader. Leave the radio's
-internal storage alone. Compare cold starts on the old and new cards using
-the same power source. In issue #47, report the hardware and base versions,
-power source, and successes and failures for each card. If the new card
-fails, power off and put your known-good card back in.
+X6200 images after v0.3.16 have another first stage: U-Boot 2017.11's, the
+one Xiegu's own boot loader has. One radio that stayed dark has started
+with it, from a v0.3.16 test card. Others may still stay dark.
+
+Only a card image brings the boot loader, not an update. If your X6200
+starts from its card, you do not need a new one for this. If it stays dark,
+write the new image to a spare card and leave the radio's internal storage
+alone. In issue #47, report the hardware and base versions, the power
+source, and how many cold starts worked and failed. If the new card fails,
+power off and put your known-good card back in, or start without a card.
 
 #### "Settings file damaged, restored from 2026-11-13 14:02"
 
@@ -11151,7 +13282,7 @@ time set in Settings > General > DATE / TIME, or a time station on the
 #### The GPS icon turns grey after a while
 
 The arrow at the top is green while a GPS position has come in the last 10
-seconds. When nothing comes from the GPS for 5 seconds, the radio connects
+seconds. For USB, when nothing comes from the GPS for 5 seconds, the radio connects
 again to gpsd, the program that reads the GPS. With the GPS still plugged in
 and nothing for about a minute, it starts gpsd again, and then again after 2,
 4, 8 minutes and so on, up to every 30 minutes, for as long as nothing comes.
@@ -11175,7 +13306,9 @@ ID, so it can be added.
 
 No. The TX level settles with the ALC working a little, with the power at the
 setting. It comes down by itself over 3. On the X6200 the ALC reading does not
-follow the level and changes nothing. See [Digital-mode TX level](#digital-mode-tx-level).
+follow the level and changes nothing; with gdyuldin's base from 1.2.4-rfg8 on
+it does, and the level comes down until it reads under 1. See
+[Digital-mode TX level](#digital-mode-tx-level).
 
 #### The ALC reads about 5 in CW. Is it too high?
 
@@ -11189,8 +13322,9 @@ The radio's baseband records only from the hand mic: plug it in to record. See
 
 #### The power drops to 7 W when I open a digital app
 
-That is the cap for the digital apps. Your setting comes back when you close
-the app.
+Both radios default to 7 W for digital apps. You can change the
+[digital power cap](#digital-mode-tx-level) in Settings > TX Cal > TX PROTECTION.
+Your PWR setting comes back when you leave the app.
 
 #### FT8 or another digital app transmits at 0 W
 
@@ -11237,6 +13371,26 @@ On the radio's own Bluetooth only A2DP (listening) is used: HFP/HSP gives no
 audio on the X6100's chip and drops the WiFi. With a USB Bluetooth dongle,
 see [A headset's mic on the air](#a-headsets-mic-on-the-air): Settings >
 Bluetooth > HEADPHONES > Mic says why there is none.
+
+#### A Bluetooth headset's button does not key the radio
+
+The screen says why when a press came but may not key (muted, in CW, no
+hands-free mic, a voice app open). When it says nothing, look at Settings >
+Bluetooth > BUTTON PTT > Last press:
+
+- Nothing new there after a press: the radio did not hear it. A call button
+  is heard with card image level 5 or newer only: Settings > Info > Update
+  says "New card image for this version" on an older one. Fast forward and
+  rewind, and so a speaker-microphone's PTT button, are heard only with a
+  dongle in use: the note beside USB dongle says *in use, the radio's own
+  off*. Over SSH, `/tmp/bt_pair.log` has each key as it came
+  (`button: fast forward`; a "KST" speaker-microphone's PTT button as
+  `button: PTT down (rewind pressed)` and
+  `button: PTT let go (rewind released)`).
+- *play/pause*: turn on PTT on play/pause.
+- *fast-forward* or *rewind*: turn on PTT on fast-forward / rewind, unless it
+  is a "KST" speaker-microphone's PTT button, which needs no switch. See
+  [A headset's mic on the air](#a-headsets-mic-on-the-air).
 
 #### A PC on Bluetooth has an audio output but no input
 
@@ -11305,10 +13459,9 @@ Meanwhile:
   switches the radio off (up to v0.3.8 it said "Power off" and saved, but
   the radio stayed on).
 
-Look at Settings > Info > Baseband and at the table of bases in the
-[README](../README.md#the-baseband). An X6200 base older than 1.0.7 sends
-its data in a form OpenX6X00 does not read: update it (README, Updating the
-baseband). On an X6200 with base 1.0.6 (issues #94 and #95) the waterfall
+Look at Settings > Info > Baseband and at the tables in
+[The baseband](BASEBAND.md). An X6200 base older than 1.0.7 sends
+its data in a form OpenX6X00 does not read: update it (the same page). On an X6200 with base 1.0.6 (issues #94 and #95) the waterfall
 stayed black, the needle at S1, with no battery reading and no tuner, until
 the base update.
 
@@ -11365,10 +13518,25 @@ with `"close":1`. With the record off, nothing is measured and nothing is writte
 
 #### Where are my logs?
 
-FT8/FT4 in `/mnt/ft_log.adi`, JS8 in `/mnt/js8call_log.adi`, Field Ops in
+FT8/FT4/FT2 in `/mnt/ft_log.adi`, JS8 in `/mnt/js8call_log.adi`, Field Ops in
 `/mnt/field/logs/`, the QSOs logged outside an activation in the day's log. The web configurator's
 Logs page shows them all. What PSK, Olivia, Contestia, JTTY and RTTY received and sent is in
 `/mnt/digi_text/`, a file a UTC day, on the Logs page too ([Text log of the keyboard modes](#text-log-of-the-keyboard-modes)).
+The plain text received during each [RTTY](#rtty) session is also in `/mnt/rtty/` on DATA.
+
+The log and its ADIF export keep the power in watts (`TX_PWR`). FT8, FT4
+and FT2 use the radio power at the time of the report, even if you turn it
+up or down before the contact is logged. With [logged power](#logged-power-with-an-amplifier)
+set, every app uses the watts you entered. Clearing it leaves earlier
+contacts alone.
+
+To start a fresh FT8 file, open **Operating > Logs > FT8 log file** in the
+web configurator. Choose **Download ft_log.adi** and import it into your
+logbook. Check the import, then choose **Delete ft_log.adi** and confirm.
+This removes the whole file, including FT4 and FT2 contacts, regardless of
+the filter. Cancel leaves it untouched. Your logbook, the radio's daily
+and activation logs and the worked-before list all keep their contacts.
+The next FT8, FT4 or FT2 contact creates a new file at the same path.
 
 An FT8, FT4 or FT2 QSO is in two of them, `ft_log.adi` and the day's log
 (or the activation's), and a JS8 QSO in `js8call_log.adi` and that log. For
@@ -11428,7 +13596,7 @@ of QSOs not on the page stay as they are.
 | `14` | `02` | RF gain (0-255) | yes | yes |
 | `14` | `03` | Squelch (0-255) | yes | yes |
 | `14` | `09` | CW pitch (0-255 = 300-900 Hz) | yes | yes |
-| `14` | `0A` | TX power (0-255 = 0-10 W; the X6200 stops at 8 W) | yes | yes |
+| `14` | `0A` | TX power (0-255 = 0-10 W, subject to the [supply limit](#transmitting)) | yes | yes |
 | `14` | `15` | Monitor level | yes | - |
 | `15` | `02` | S-meter (the CI-V scale, 120 = S9, for network clients) | yes | - |
 | `15` | `11` | TX power meter (0 in receive, and in a transmission until its first reading) | yes | - |
@@ -11460,7 +13628,7 @@ Example, read frequency: `FE FE A4 E0 03 FD` →
 |---|---|
 | `btcat-ctl bt on\|off` | Bluetooth adapter power (= Settings > Bluetooth > Bluetooth) |
 | `btcat-ctl discoverable on\|off` | Open / close the 3-minute pairing window: visible and pairable, the GUI's agent accepts pairing (= Pairing (3 min)) |
-| `btcat-ctl dongle on\|off` | A USB dongle in place of the radio's own Bluetooth (= Settings > Bluetooth > USB dongle; X6100) |
+| `btcat-ctl dongle on\|off` | A USB dongle in place of the radio's own Bluetooth (= Settings > Bluetooth > USB dongle) |
 | `btcat-ctl status` | Print power, the USB dongle setting and the time left in the pairing window |
 | `btcat-ctl apply` | Re-apply power from `/mnt/btcat.conf`, close the pairing window |
 | `/etc/init.d/S94btcat start\|stop\|restart` | Start/stop the bridge (set `BTCAT_ENABLE=no` in `/etc/default/btcat` to disable) |
@@ -11475,13 +13643,14 @@ its own pairing agent (log in `/tmp/bt_pair.log`).
 |---|---|
 | `btaudio-ctl status` | Headphone audio state (tab separated) |
 | `btaudio-ctl save` | Copy the pairings to `/mnt/backups/bluetooth.tgz` |
-| `btaudio-ctl autoconnect MAC on\|off` | Connect at startup |
+| `btaudio-ctl autoconnect MAC on\|off [keyboard]` | Connect at startup. Add `keyboard` for a keyboard, which the radio connects only on external power. |
 | `btaudio-ctl rx on\|off` | RX audio to the headphones (loopback) |
 | `btaudio-ctl volume N` | Headphone volume, 0-100 % |
 | `btaudio-ctl mute on\|off` | AF volume and TX monitor 0 while headphones are connected |
 | `btaudio-ctl boot` / `monitor` | Started by `btcat-setup`: keeps the headphones on A2DP (a headset with a mic hands-free on a USB dongle) with the loopback up, connects the "Connect at startup" devices |
 | `btaudio-ctl sync` | The same once: PulseAudio's headset backend for the adapter in use, the profiles, the loopback, the headset's mic (`/tmp/btaudio-mic`) |
-| `bt-dongle` | The adapter in use (`hci0`, or a USB dongle's); `bt-dongle dongle` is true while a dongle is in use |
+| `bt-dongle` | The adapter in use (`hci0`, or a USB dongle's); `bt-dongle dongle` is true while a dongle is in use, `bt-dongle own` while the radio's own is there |
+| `bt-dongle list` | Every adapter: its name, what it is taken for (own, dongle or unknown), its USB id and where it sits |
 
 ### Files on /mnt
 
@@ -11496,7 +13665,7 @@ The DATA partition, readable on a PC.
 | `tci.conf` | TCI server on/off, port, Clients and Ask before TX |
 | `tci_allowed.conf` | the TCI clients allowed to transmit without asking (Always), one a line: address, name, when allowed, when last seen |
 | `btcat.conf` | Bluetooth power and USB dongle, written by `btcat-ctl` |
-| `btaudio.conf` | headphones settings (RX loopback, speaker mute, Connect at startup devices) |
+| `btaudio.conf` | RX loopback, speaker mute, Connect at startup for headphones and keyboards |
 | `ft_log.adi`, `js8call_log.adi` | FT8/FT4 and JS8 logs (ADIF) |
 | `ft8_udp.conf` | WSJT-X UDP output (FT8/FT4/FT2, and every logged QSO): `enabled=`, `host=`, `port=`, `id=` |
 | `app_freqs` | the last frequency and mode of each digital app |
@@ -11506,6 +13675,9 @@ The DATA partition, readable on a PC.
 | `incoming_log.adi` | put an ADIF log here to import it at the next start; a record with neither OPERATOR nor STATION_CALLSIGN is logged under your callsign |
 | `field/` | Field Ops state and activation logs (`field/logs/`) |
 | `digi_text/` | the [text log of the keyboard modes](#text-log-of-the-keyboard-modes): `YYYY-MM-DD.txt`, a file a UTC day |
+| `rtty/` | received [RTTY](#rtty) text, one `YYYYMMDD-HHMMSS.txt` per session with a decode |
+| `repeater/` | the [SvxLink repeater](#svxlink-repeater)'s reflector, talkgroup and password (`repeater.conf`), its key, its certificate and the reflector's CA you confirmed (`pki/`) |
+| `svxconnect/` | the [SVXConnect](#svxconnect) app's reflectors (`svxconnect.conf`, `svxconnect-2.conf` to `svxconnect-8.conf`), their auth keys, keys and certificates (`pki/`) |
 | `conditions.txt` | the Propagation app's last band conditions from hamqsl.com |
 | `iradio/` | the [Internet radio](#internet-radio)'s favourites (`favorites.tsv`: name, address, format, kbps, country and the directory's id, tab-separated, a station a line) and the chosen country (`country`) |
 | `meteo/` | the [Weather](#weather) app's place names (`places.json`), the warnings its notices have shown (`seen`) and, if you put it there, `nominatim.url` |
@@ -11681,6 +13853,18 @@ against the release's SHA-256, since buildroot checks none for a U-Boot
 version of one's own. A U-Boot version the script has no SHA-256 for
 stops the build; bumping the version means adding its release SHA-256 to
 the table in `uboot_source` too.
+
+The X6200's card image has the first stage of its boot loader, the SPL,
+from an older U-Boot, 2017.11, for the X6200s that
+[stay dark with the card in](#an-x6200-stays-dark-with-the-card-in).
+`buildroot/x6200/spl/build.sh` builds it from source in every X6200 image
+build. It needs U-Boot's 2017.11 tarball (sources.openwrt.org, or the same
+file on sources.buildroot.net) and Bootlin's toolchain with GCC 8.4.0: 108
+MB, downloaded once and kept in `$HOME/.cache/openx6x00/x6200-spl`. The
+build stops when one of them cannot be had with its SHA-256, or when the
+SPL does not come out byte for byte. `make -C tools/x6200_spl` checks the
+same on a PC. U-Boot itself stays the tree's 2023.01, and the X6100's image
+has nothing of this.
 
 The private tests and UI harnesses of the original author are not part of
 this repository.

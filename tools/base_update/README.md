@@ -28,8 +28,11 @@ never by name or date (the date is the one in Xiegu's own file name):
 
 | Base | File | Bytes | Where | |
 |---|---|---|---|---|
-| **1.2.4-rfg1** | x6200_bb_fw_1.2.4-rfg1.xgf | 690272 | [Guru-RF/X6200-Baseband](https://github.com/Guru-RF/X6200-Baseband/releases), v1.2.4-rfg1 | OpenX6X00's own: gdyuldin's x6200_bb_fw as RF.Guru builds it |
-| 1.2.4-rfg0 | x6200_bb_fw_1.2.4-rfg0.xgf | 680176 | the same, v1.2.4-rfg0 | OpenX6X00's own, the release before |
+| **1.2.4-rfg10** | x6200_bb_fw_1.2.4-rfg10.xgf | 692224 | [Guru-RF/X6200-Baseband](https://github.com/Guru-RF/X6200-Baseband/releases), v1.2.4-rfg10 | OpenX6X00's current base, gdyuldin's x6200_bb_fw as RF.Guru builds it |
+| 1.2.4-rfg9 | x6200_bb_fw_1.2.4-rfg9.xgf | 692064 | the same, v1.2.4-rfg9 | OpenX6X00's previous release |
+| 1.2.4-rfg3 | x6200_bb_fw_1.2.4-rfg3.xgf | 690208 | the same, v1.2.4-rfg3 | |
+| 1.2.4-rfg1 | x6200_bb_fw_1.2.4-rfg1.xgf | 690272 | the same, v1.2.4-rfg1 | |
+| 1.2.4-rfg0 | x6200_bb_fw_1.2.4-rfg0.xgf | 680176 | the same, v1.2.4-rfg0 | OpenX6X00's own |
 | **1.0.8** | x6200_mcu_20260820141208.xgf | 524288 | xiegu.eu, `x6200udimg-260820001.zip` | fixes the S-meter stuck at -255 dBm (S1, -121.0 on screen), the CW keyer's speed; CW macros back |
 | 1.0.7 | x6200_mcu_20260116092100.xgf | 401024 | not on xiegu.eu: the factory build, on the test X6200's internal memory | a later 1.0.7 build than xiegu.eu's: what the test X6200 came with (below) |
 | 1.0.7 | x6200_mcu_20250916150221.xgf | 524288 | xiegu.eu, `x6200 FW 1.0.7 (251012).zip` | |
@@ -41,7 +44,7 @@ never by name or date (the date is the one in Xiegu's own file name):
 GitHub's public API, with no account and no key:
 
 - **What counts as a release**: a published one, no draft or pre-release, whose tag is `v` and a version of ours
-  (`1.2.4-rfg1`: gdyuldin's version with RF.Guru's number), with `x6200_bb_fw_VERSION.xgf` and `SHA256SUMS`.
+  (`1.2.4-rfg3`: gdyuldin's version with RF.Guru's number), with `x6200_bb_fw_VERSION.xgf` and `SHA256SUMS`.
 - **One in the list** is kept only when its size and SHA-256 are the list's.
 - **One newer than the list** is found by Check. Get keeps it only when its SHA-256 is the one in the `SHA256SUMS` of
   the same release, and then writes its line into `ours.txt` beside it, which the screen, flash.sh and the writer
@@ -49,7 +52,8 @@ GitHub's public API, with no account and no key:
 - **For the next image**, its line goes into both lists by hand, base_releases.txt and `known[]` in
   [base_flash.c](base_flash.c), newest first (`fetch.sh --discover` prints it), and its version into `BASE_OURS_VER` in
   [base_ours.h](../../src/base_ours.h): on an X6200 whose base is older, Xiegu's or ours, the GUI's start says so, and
-  its Flash now opens the screen with that release chosen. A later base gets no notice. The tests compare the three.
+  its Flash now opens the screen with that release chosen, or with Xiegu's 1.0.8 on a base
+  [older than that](#two-rules-before-a-write). A later base gets no notice. The tests compare the three.
 - **A file named as ours that is none of these is refused**, by the screen and by the writer, `--unknown-ok` or not:
   another build, a damaged copy, or gdyuldin's own releases of x6200_bb_fw, which are not listed, looked for or offered.
   A test build of the base goes under another name (`test_NAME.xgf`), as an unknown file.
@@ -82,6 +86,35 @@ Another X6200 may carry another factory build. The radio's screen copies whateve
 Xiegu's files are Xiegu's: they are fetched from Xiegu's own site and nothing of them is in this repository or in the
 card images.
 
+## Two rules before a write
+
+X6200s went dark while OpenX6X00's own base was written to them, and did not start again
+([#775](https://github.com/Guru-RF/OpenX6X00/issues/775)). The one that left a log ran Xiegu's 1.0.7 and was on its
+battery alone. The cause is not known. A write to an X6200 now starts from neither
+([base_gate.h](../../src/base_gate.h)); [an X6100](#the-x6100) has neither rule:
+
+1. **Xiegu's 1.0.8 first.** An X6200 whose base is older than 1.0.8 takes Xiegu's 1.0.8 and no other file: none of
+   OpenX6X00's own, no other release of Xiegu's, none of your own. Once its base runs 1.0.8 or newer, it takes every file
+   it took before, older releases too. A base whose version can't be read counts as an older one.
+2. **13.0 V or more at the DC input.** No write starts under that, 1.0.8's included: not at 12.9 V, not on the battery
+   alone (`ext 0.0 V`), and not when the base sends no reading.
+
+The writer holds both, and no option gets past them, so the screen and a computer over SSH meet the same refusal: exit
+1, with nothing sent to the base, not even the question for its bootloader. The notice at the GUI's start and the screen
+say it sooner, and offer an older base 1.0.8 and nothing else.
+
+- **The version** is the one the base reports over I2C just before the write.
+- **The supply** is the base's own measurement, and only its application has it: in the packets it sends on the serial
+  port some 20 times a second, whoever reads them. The writer reads the port for a second before it asks for the
+  bootloader (up to three seconds when nothing comes), checks each packet's CRC-32 and goes by the lowest reading. It
+  knows the packets of 552 bytes and of 2088 (bases before 1.0.7), as they are or framed as gdyuldin's base sends them.
+  The form of 2088 is from the history of Aether's library, not yet tried on a radio.
+- **Recover is the one exception.** After a write that failed past the erase no application runs, so there is no
+  reading and no version. Only such a base is written without a reading: leave the 13.8 V supply connected. Its version
+  is then the one it ran when that write began (`/var/run/x6x00-base-ran`, gone with a power-off); when that is not
+  known either, 1.0.8 is the one file it takes.
+- **After that first second** nothing measures the supply any more: one that fails during the write is not seen.
+
 ## From the radio: Settings > Info > Base firmware
 
 Settings > Info > Base firmware > Open... (an X6200 only). Its window takes the screen; Close goes back.
@@ -104,6 +137,9 @@ Settings > Info > Base firmware > Open... (an X6200 only). Its window takes the 
   base to the writer (it stops reading the base's port and sends it nothing, as Xiegu's own app pauses its own
   reading of the port) and shows, as they come: the writer's lines, every kernel message, and the base's serial port
   once a second.
+- **On a base older than 1.0.8** the list has one row, Xiegu's 1.0.8, and the window says that it has to be written
+  first. **Under 13.0 V** Flash and FLASH NOW write nothing and say what the supply reads; the top line shows it, once a
+  second. Both are [the rules above](#two-rules-before-a-write).
 - **After the write**: "the base's firmware is running" once its stream comes back (9 to 12 kB/s on ttyS1, ten
   seconds after the transfer), and, about three minutes later, "the base stopped its stream: it is switching the radio
   off". **Then switch the radio on again**: it runs the new base. Everything also goes to `/mnt/base_update.log`,
@@ -149,39 +185,51 @@ tools/base_update/flash.sh root@<radio> --flash
 ```
 
 1. **fetch.sh** does what Get does, into `build/base_update`: `fetch.sh` the latest of Xiegu's, `fetch.sh ours` the
-   latest of OpenX6X00's own, `fetch.sh 1.0.6` or `1.2.4-rfg1` one release, `fetch.sh all` every one on xiegu.eu and
+   latest of OpenX6X00's own, `fetch.sh 1.0.6` or `1.2.4-rfg3` one release, `fetch.sh all` every one on xiegu.eu and
    GitHub, `fetch.sh --discover` whatever the two have that the list does not, `fetch.sh --url URL` or `--zip FILE` an
    update zip of Xiegu's by its address or one here. No zip is kept. It needs Python 3 and nothing else (no 7-Zip).
 2. **build.sh** builds the writer for the radio, statically linked, with any ARM hard-float Linux cross compiler
    (`arm-linux-gnueabihf-gcc`, or another prefix in `CROSS_COMPILE`). The image builds it as `x6x00-base-flash`.
 3. **flash.sh --check** reads only, and never asks the base for its bootloader: the file, what holds the base's
-   serial port and I2C bus (the GUI, while it runs), and the base's version over I2C.
+   serial port and I2C bus (the GUI, while it runs), the base's version over I2C, and whether that base takes the file.
+   It does not read the supply: a write to an X6200 does that itself. flash.sh stops when the writer on this computer
+   was built before [the two rules](#two-rules-before-a-write), or when they still held for an X6100: build it again.
 4. **flash.sh --flash** says what it is about to do and asks for `FLASH` to be typed (`--yes` does not ask). On the
    radio, apart from the SSH session ([run_on_radio.sh](run_on_radio.sh), under `setsid`): the GUI stopped, the lock
    `/etc/init.d/S95gui start` takes held (a GUI start waits), the write, the GUI started again; flash.sh follows the
-   log. `--to VERSION` writes another release (`--to 1.2.4-rfg1`: OpenX6X00's own), its file found in
+   log. `--to VERSION` writes another release (`--to 1.2.4-rfg3`: OpenX6X00's own), its file found in
    `build/base_update` by its SHA-256 (the newest build when a version has two); `--file FILE.xgf` a file of your own;
-   `--recover` again after a write that failed after the erase.
+   `--recover` again after a write that failed after the erase. On an X6200's base older than 1.0.8 only 1.0.8 goes on,
+   which is what it writes when nothing else is asked for.
 5. The base then switches the radio off a few minutes later: switch it on again; `--check` shows the new version.
 
 **install.sh** is the other way, with Xiegu's own system: it puts the 1.0.8 file in `/usr/firmware` on the internal
 memory, where Xiegu's MENU > SYSTEM > UPGRADE lists it (switch off, card out, switch on, UPGRADE, card back in).
 
 **Power.** As Xiegu asks for its own update: a 13.8 V supply of 3 A or more and the battery out, for the whole write.
-Do not switch the radio off while it writes. Every write here so far was on the radio's 11.8 V external supply with its
-battery in and charging: both sources there, and each went through, but that is not Xiegu's condition.
+Do not switch the radio off while it writes. On an X6200 the writer does not start under 13.0 V
+([above](#two-rules-before-a-write)). The three writes of 13 November 2026 below were on an 11.8 V external supply with
+the battery in and charging: each went through, and each would be refused now.
 
 **If it fails.** The writer says where, in Xiegu's own words, and its exit status says what to do:
 
 | Exit | Meaning | Then |
 |---|---|---|
 | 0 | written | switch the radio on again after it switches itself off |
-| 1 | refused: nothing was sent to the base (not a file it writes, something else holds the port, no base on I2C) | what it says |
+| 1 | refused: nothing was sent to the base (not a file it writes, something else holds the port, no base on I2C; on an X6200 also a file its base does not take yet, or the supply under 13.0 V) | what it says |
 | 2 | the bootloader did not answer its handshake: nothing erased | switch the radio off and on |
 | 3 | failed at or after the erase: the base has no firmware now | **Recover** on the screen, or `flash.sh --recover`; do not switch off |
 
 The bootloader is in the processor's first sectors, which the erase does not touch, so it should take the file
 again. That is how Xiegu's design reads; no write here has needed it yet.
+
+**A log that just ends.** The writer logs every 64th packet and waits 10 s for each answer. A base that stops answering
+therefore leaves an error and exit 3, the screen still on and **Recover** on it. A log that ends without an error means
+that Linux lost its power during the write. The base's processor switches Linux's supply, so a restart of that processor
+does it. So do a supply that fails and a radio switched off, and the log cannot tell which. The bootloader then starts
+what was written so far, unchecked, and the radio stays dark. What its owner can do is in
+[the manual](../../docs/MANUAL.md#the-radio-stays-dark-after-a-base-write), what is known about the cause
+[below](#radios-that-went-dark-issue-775).
 
 ## Your own files, and a new release
 
@@ -189,7 +237,7 @@ again. That is how Xiegu's design reads; no write here has needed it yet.
   `NAME.xgf`. It is offered as UNKNOWN when the list does not have its SHA-256, and written only after one more
   confirmation (`--unknown-ok` from the computer). The writer takes it only if it passes what can be checked of an
   encrypted file: a multiple of 16 bytes, 16 KiB to 896 KiB on the X6200 (the application area above its 128 KiB
-  bootloader; OpenX6X00's own 1.2.4-rfg1 is 690272 bytes) or 512 KiB on the X6100, and not a plain ARM image
+  bootloader; OpenX6X00's own 1.2.4-rfg3 is 690208 bytes) or 512 KiB on the X6100, and not a plain ARM image
   (one starting with a stack pointer and a reset vector would be decrypted into garbage by the bootloader). Its name
   must not start with `x6200_bb_fw`: that is OpenX6X00's own, and refused when it is none of its releases.
 - **A new release from Xiegu**: Check (or the daily check, when it is on) finds it on xiegu.eu's downloads page and
@@ -249,7 +297,8 @@ the same timeouts, the same messages and the same error handling:
 
 On the radio's screen the GUI keeps running meanwhile: `radio_base_hold()` ([radio.c](../../src/radio.c)) parks the
 radio thread out of its read of the port, and `hw_base_hold()` ([hw_x6200.c](../../src/hw/x6200/hw_x6200.c)) keeps
-every write off the base (the library's own entry, the register block, the power-off, the reset and key lines) until
+every write off the base (the library's own entry, the register block, the power-off, the reset and key lines, but
+not the reset of LOCK held for five seconds) until
 the radio is switched off. The writer runs with `--held-by` the GUI's process, whose open port and bus it then lets
 be; anything else holding them is refused.
 
@@ -275,8 +324,10 @@ be; anything else holding them is refused.
     | nostart | never sends the `C` | `1k xmodem timeout.`; exit 3 |
     | nak, can, garbage | NAK at packet 100, CAN at 50, an `X` at 10 | `1k xmodem bad packet`, `… transfer canceled.`, `… error, = 88`; exit 3 |
     | eot | no ACK for the EOT | `1k xmodem error, = 0 (after EOT)`; exit 3 |
+    | hang | says nothing from packet 449 on | `1k xmodem error, = 0 (packet 449 of 676)` after 10 s; exit 3 |
+    | cut | restarts at packet 500 and takes Linux's power: the writer killed | the log ends with packet 448's line, no error, as in #775 |
     | x6100 | an X6200 file on an X6100's device tree | `refused: nothing was sent to the base`; exit 1 |
-    | ours, newer | OpenX6X00's own 1.2.4-rfg1; a release only `ours.txt` has (`--list`) | the file whole; exit 0 |
+    | ours, newer | OpenX6X00's own 1.2.4-rfg3; a release only `ours.txt` has (`--list`) | the file whole; exit 0 |
     | notours | `x6200_bb_fw_1.2.4-rfg9.xgf`, which is no release, with `--unknown-ok` | `refused: nothing was sent to the base`; exit 1 |
 
     and against a simulated X6100 base ([test/sim6100.py](test/sim6100.py)), its key and reset lines a log, which
@@ -290,6 +341,26 @@ be; anything else holding them is refused.
     | noerase, noprog, nostart | no answer to `r`, to `p`, no `C` | each its error; exit 3 |
     | nak, eot | NAK at packet 100, no ACK for the EOT | `1k xmodem bad packet`, `1k xmodem error, = 0 (after EOT)`; exit 3 |
     | x6200dt | an X6100 file on an X6200's device tree | `refused: nothing was sent to the base`, no line touched; exit 1 |
+    | low, battery, nosupply | its packets say 12.9 V, 0.0 V; it sends none | the file whole: [the two rules](#two-rules-before-a-write) are the X6200's; exit 0 |
+    | old | its base is older than 1.0.8, and its packets say 0.0 V | the file whole; exit 0 |
+    | recover | no application: nothing on I2C, no packets | `--recover`: the file whole; exit 0 |
+    | check | its packets say 0.0 V | `--check`: nothing sent, no line touched, the supply not mentioned; exit 0 |
+
+  - [the two rules](#two-rules-before-a-write), through the writer against X6200 bases that say which version they run
+    and what their supply reads ([test/gate.py](test/gate.py)). Refused is exit 1 and not one byte to the base:
+
+    | The base runs | Its supply reads | Written | Refused |
+    |---|---|---|---|
+    | 1.0.7, 1.0.6 | 13.8 V | 1.0.8 | OpenX6X00's own, Xiegu's 1.0.7, an unknown file |
+    | no version read | 13.8 V | | OpenX6X00's own |
+    | 1.0.8, 1.2.4-rfg1 | 13.8 V, 13.0 V | OpenX6X00's own, 1.0.7 | |
+    | 1.0.7, 1.0.8 | 12.9 V, 0.0 V, a dip to 12.9 V, nothing | | 1.0.8 and OpenX6X00's own alike |
+    | nothing (`--recover`) | nothing | what the firmware it ran before takes; 1.0.8 when that is not known | any other |
+
+    and flash.sh stops when the writer was built before the rules, or when they still held for an X6100. The notice and
+    the screen's list have theirs in
+    [tools/x6200_ext_page](../x6200_ext_page/base_notice_test.c): what each version is offered, and which rows of the
+    list it may have written;
 
   - the fetcher on small update zips made as Xiegu's are ([test/synth.py](test/synth.py): a zip written as a stream,
     an MBR, a FAT16 boot partition, a Linux one, a FAT16 one with rootfs.tar), through Python's zlib and through libz
@@ -331,6 +402,53 @@ An X6200 on its 11.8 V external supply with its battery in, charging (89 to 90 %
 - **The calibration stays**: the base's calibration block came through every write, its PA bias the radio's own
   (3226/3958) each time.
 
+### Radios that went dark: issue 775
+
+Three X6200s went dark during a base write from the screen, and stayed dark. **The cause is not shown.** One of them
+left a log ([#775](https://github.com/Guru-RF/OpenX6X00/issues/775#issuecomment-8284288873), v0.3.19, 1.0.7 to
+1.2.4-rfg10, on the battery alone: `ext 0.0 V`):
+
+- **First try**: the log ends 0.3 s after the start, when the bootloader had been asked for. Nothing was erased:
+  switched on again, the base still ran 1.0.7.
+- **Second try**: the handshake, the erase (6.9 s) and the packets went as on the bench, 41 ms each. The last line is
+  packet 448 of 676 at 29.9 s, with no error after it. Packet 512 was due at 32.5 s, and the log goes to the card once
+  a second, so the power went between 29.9 s and about 33.5 s.
+
+Writes of more than 512 packets, by the base they started from. Xiegu's own files have 512 at most, OpenX6X00's 665 to
+676:
+
+| From | Radios | Result |
+|---|---|---|
+| 1.0.7 | two: #775, [X6200-Baseband#11](https://github.com/Guru-RF/X6200-Baseband/issues/11) | both dark |
+| 1.0.8 | the bench X6200 (664 packets); four owners who say so (#569, #47, X6200-Baseband#19, and x6200_bb_fw#4 four times); seven more who last reported 1.0.8, one of them at the second try (#47) | all written |
+| 1.2.4 builds | the bench X6200, seven logged writes (668 to 678 packets) | all written |
+| not reported, nor which file | the other radio in #775 | dark |
+
+One more owner reported 1.0.7 in November and 1.2.4-rfg10 in January (#772); the steps between are not known.
+
+What was checked and does not explain it:
+
+- **The writer**: a base that stops answering gives an error (`hang`). This log takes Linux gone from one moment to
+  the next (`cut`).
+- **A limit of 512 packets left in the flash**: the erase takes the same 6.4 to 6.9 s from 1.0.7, 1.0.8 and our own
+  base, so the bootloader clears the same area each time, and that area takes 678 packets.
+- **The bootloader's version alone**: `Jan 11 2025 12:46:45` is on a dark radio and on two that took such files.
+- **The GUI**, which keeps running meanwhile: a crash or restart of it leaves the base alone, and none of its timers
+  resets the base or switches the radio off. One key does: LOCK held for five seconds resets the base, during a write
+  too. No owner mentions it.
+
+What fits, and is not shown:
+
+- **1.0.7's hand-over to the bootloader.** The bootloader starts the processor's watchdog, which restarts it 32.8 s
+  after it was last fed. If nothing feeds it after 1.0.7 hands over, a write ends at about 33 s. A file of 512 packets
+  is through at 32.4 s, one of OpenX6X00's needs 39 s. From 1.0.8 and from our own base those 39 s pass, so there it
+  is fed.
+- **The supply**: this write ran on the battery alone.
+
+A check that erases nothing: with 1.0.7 on the base, ask for the bootloader, then send nothing for 40 s. A radio that
+goes dark at about 33 s shows the first of the two, and starts again with its base untouched. Until the cause is
+known, the manual says to write 1.0.8 first from 1.0.7.
+
 ## The X6100
 
 From a computer over SSH, with a file of your own: Xiegu's X6100 base files come in Xiegu's X6100 updates, and none
@@ -366,7 +484,10 @@ tools/base_update/flash.sh root@<x6100> --flash --file X6100_BBFW_V1.1.8_2409150
   ([hw_x6100.c](../../src/hw/x6100/hw_x6100.c), `hw_control_init`), which it did not before: after the first write
   it took the test base for no known base until a restart. The radio does not switch itself off, unlike the X6200.
 - **Power** as Xiegu asks: a 13.8 V supply of 3 A or more, the battery out, the radio not switched off while it
-  writes. The two writes below were on a 13.6 V supply with the battery in.
+  writes. The two writes below were on a 13.6 V supply with the battery in. The writer does not check any of it:
+  [the two rules](#two-rules-before-a-write) are the X6200's. gdyuldin's patched base r13 reports its external supply
+  as 0 V, and is written over like any other. That has not been done on a radio with this writer yet: the bench radio
+  went back from r13 to V1.1.8 with Franco Venturi's own flasher.
 - `--recover` takes the same way in; after a failed X6100 write it has not been needed yet.
 
 ### Two real writes, 15 November 2026
@@ -387,10 +508,11 @@ The bench X6100, OpenX6X00 running, from a computer over SSH:
 | File | |
 |---|---|
 | [base_flash.c](base_flash.c) | the writer: `--check FILE`, `--flash FILE --yes [--recover \| --dry-run] [--held-by PID] [--unknown-ok] [--test-ok] [--list FILE]`, `--identify FILE` |
+| [base_gate.h](../../src/base_gate.h) | the two rules before an X6200's base is written, for the writer, the screen and the start's notice |
 | [build.sh](build.sh) | the writer for the radio, static |
 | [fetch.sh](fetch.sh) | releases from xiegu.eu and GitHub into build/base_update, by x6x00-base-fetch |
 | [image_base.py](image_base.py) | OpenX6X00's own newest listed base file into the X6200's card image, or the build stops |
 | [flash.sh](flash.sh) | from a computer: `--check`, `--flash`, `--recover`, `--dry-run` (X6100), `--to VERSION`, `--file FILE`, `--test-ok` |
 | [run_on_radio.sh](run_on_radio.sh) | on the radio, apart from the SSH session: GUI off, lock, write, GUI on |
 | [install.sh](install.sh) | the 1.0.8 file to `/usr/firmware` on the internal memory, for Xiegu's own UPGRADE screen |
-| [test/](test) | run.sh, the unit tests (units.c), the simulated bases (sim.py, sim6100.py), the synthetic update zips (synth.py), our releases on GitHub (ours.py), the card image's base file (image.py) |
+| [test/](test) | run.sh, the unit tests (units.c), the simulated bases (sim.py, sim6100.py) and their packets (packets.py), the two rules (gate.py), the synthetic update zips (synth.py), our releases on GitHub (ours.py), the card image's base file (image.py) |

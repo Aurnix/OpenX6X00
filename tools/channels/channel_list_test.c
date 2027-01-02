@@ -21,20 +21,25 @@
 #include <string.h>
 #include <unistd.h>
 
+#ifndef BOARD_DATA
+#error "Run make in tools/channels to set the test data directory"
+#endif
 #include "board.h"
 #include "channel_list.h"
 #include "cfg/cfg_api.h"
 #ifndef OLD_GUI
 #include "channel_recall.h"
+#include "scan.h"
 #endif
 
 #define FILE_PATH BOARD_DATA "/channels.json"
 
 /* The radio's settings, for Add */
 struct ComputedParamInt { int32_t v; };
-static ComputedParamInt freq = {14074000}, mode = {radio_mode_usb}, agc = {radio_agc_auto}, pre = {0}, att = {1};
+static ComputedParamInt freq = {14074000}, mode = {radio_mode_usb}, agc = {radio_agc_auto}, pre = {0}, att = {1},
+                        carrier = {0};
 ComputedParamInt *cfg_fg_freq = &freq, *cfg_cur_mode = &mode, *cfg_cur_agc = &agc, *cfg_cur_pre = &pre,
-                 *cfg_cur_att = &att;
+                 *cfg_cur_att = &att, *cfg_carrier_offset = &carrier;
 
 int32_t cparam_i_get(const ComputedParamInt *p) {
     return p->v;
@@ -113,6 +118,46 @@ int main(void) {
 
 #else
 
+static int changes;
+static void changed(void) { changes++; }
+
+static bool matches(const char *name) {
+    const char *current = channels_current_name();
+    return current && !strcmp(current, name);
+}
+
+static void check_current(void) {
+    channels_on_change(changed);
+    put_file("{\"channels\":[" ENTRY("Other mode", 14074000, "") "]}");
+    check(channels_load() && changes == 1 && !channels_current_name(), "reload and mode mismatch");
+    check(channels_add_current() && matches("CHANNEL 2"), "unnamed match after a different channel at the same Hz");
+    check(channels_set_name(1, "Net") && changes == 3 && matches("Net"), "rename at a stationary dial");
+    check(channels_set_app(1, "RTTY") && matches("Net"), "app does not affect a match");
+
+    freq.v++;
+    check(!channels_current_name(), "one Hz away");
+    freq.v--;
+    check(matches("Net"), "back on frequency");
+    mode.v = radio_mode_lsb;
+    check(!channels_current_name(), "mode drift");
+    mode.v = radio_mode_usb;
+    agc.v = radio_agc_fast;
+    check(!channels_current_name(), "AGC drift");
+    agc.v = radio_agc_auto;
+    pre.v = 1;
+    check(!channels_current_name(), "PRE drift");
+    pre.v = 0;
+    att.v = 0;
+    check(!channels_current_name(), "ATT drift");
+    att.v = 1;
+    freq.v += 885;
+    carrier.v = -885;
+    check(matches("Net"), "matching carrier with RTTY dial offset");
+    check(channels_delete(1) && changes == 5 && !channels_current_name(), "delete at a stationary dial");
+    put_file("bad");
+    check(!channels_load() && changes == 5, "invalid file leaves the display alone");
+}
+
 static char seen[256];
 
 static void op_app(const char *app) { snprintf(seen + strlen(seen), sizeof(seen) - strlen(seen), "app=%s ", app); }
@@ -136,7 +181,65 @@ static const char *recall(uint16_t i, bool with_app, bool *opened) {
     return seen;
 }
 
-int main(void) {
+/* The web test prepares two files in its private build/data. Use the actual radio reader,
+ * mic step and Scanner source on those files, then leave the selection for a fresh process. */
+static int32_t scan_freq[CHANNELS_MAX];
+static int scan_n;
+
+static void scan_add(int32_t hz, radio_mode_t m, const char *name) {
+    scan_freq[scan_n++] = hz;
+}
+
+static void check_steps(const char *id, uint32_t first, uint32_t second) {
+    check(!strcmp(channels_active_id(), id), "active ID");
+    if (channels_count() != 2) {
+        check(0, "two rows");
+        return;
+    }
+    check(channels_get(0)->freq == first && channels_get(1)->freq == second, "Channels table");
+    check(channels_relative(-1, 1) == 0 && channels_get(0)->freq == first &&
+          channels_relative(0, -1) == 1 && channels_get(1)->freq == second &&
+          channels_relative(1, 1) == 0, "mic keys wrap in this list");
+    scan_n = 0;
+    channels_for_scan(scan_add);
+    scan_init(scan_n);
+    scan_start(0, 0);
+    check(scan_n == 2 && scan_tick(0, 0) == 0 && scan_freq[0] == first, "Scanner starts on this list");
+    scan_skip(1);
+    check(scan_tick(1, 0) == 1 && scan_freq[1] == second, "Scanner steps within it");
+    scan_skip(2);
+    check(scan_tick(2, 0) == 0, "Scanner wraps");
+}
+
+static int named_lists(const char *id, const char *action) {
+    check(channels_load(), "load radio selection");
+    channel_list_info_t *items;
+    size_t n = channels_catalog(&items);
+    check(n == 2 && !strcmp(items[0].name, "Local") && !strcmp(items[1].id, id), "picker shows both named lists");
+    free(items);
+    if (!strcmp(action, "switch")) {
+        check_steps("default", 7000000, 7100000);
+        check(channels_select(id), "switch to web list");
+        check_steps(id, 14000000, 14100000);
+        check(channels_set_name(0, "Radio edit"), "radio edits the new list");
+    } else {
+        check_steps(id, 14000000, 14100000);
+        check(channels_get(0) && !strcmp(channels_get(0)->name, "Radio edit") && !strcmp(channels_get(0)->app, "RTTY"),
+              "saved edit and imported app after restart");
+        check(!channels_select("../channels"), "invalid ID");
+        if (!strcmp(action, "bad")) {
+            check(!channels_select("default"), "broken list refused");
+            check_steps(id, 14000000, 14100000);
+        } else {
+            check(channels_select("default"), "switch back");
+            check_steps("default", 7000000, 7100000);
+        }
+    }
+    return failures != 0;
+}
+
+int main(int argc, char **argv) {
+    if (argc == 3) return named_lists(argv[1], argv[2]);
     static channel_t before[CHANNELS_MAX];
     const char      *text;
     uint16_t         n;
@@ -238,6 +341,11 @@ int main(void) {
           channels_get(10)->freq == 14074000 && channels_get(10)->att, "Add: the radio's settings, no app");
     check(channels_load() && !strcmp(channels_get(2)->app, "RTTY") && !channels_get(10)->app[0],
           "all of it on the card");
+    /* RTTY with its dial on the mark (#495): the radio is tuned the mark's tone off the dial, and so is the channel */
+    freq.v = 14088000, carrier.v = -885;
+    check(channels_add_current() && channels_get(11)->freq == 14087115 && channels_delete(11),
+          "Add with the carrier off the dial: the carrier's frequency");
+    freq.v = 14074000, carrier.v = 0;
 
     /* a recall: 2 is DDK2 (RTTY), 0 PLAIN (none), 4 LATER (HELL) */
     check(!strcmp(recall(2, true, &opened), "app=RTTY freq=4582200 mode=USB-D agc=SLOW pre=0 att=1") && opened,
@@ -252,6 +360,7 @@ int main(void) {
     check(!strcmp(recall(1, true, &opened), "app=NAVTEX freq=517000 mode=USB-D agc=SLOW pre=0 att=1") && opened,
           "NAVTEX likewise");
 
+    check_current();
     unlink(FILE_PATH);
     printf("%s: %d checks, %d failed\n", failures ? "CHANNEL LIST FAILED" : "CHANNEL LIST OK", checks, failures);
     return failures != 0;

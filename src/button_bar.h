@@ -56,6 +56,7 @@ typedef struct button_data_t {
     Observer              *observer;
     bool                   mark;
     bool                   disabled;
+    bool                   mark_ok;     /* use the theme's OK colours when marked */
 } button_data_t;
 
 typedef struct buttons_page_t {
@@ -66,7 +67,7 @@ typedef buttons_page_t *buttons_group_t[];
 
 extern buttons_page_t buttons_page_vol_1;
 extern buttons_page_t buttons_page_rtty;
-extern button_data_t  btn_dig_pwr;   /* TX power steps for the digital apps */
+extern button_data_t  btn_dig_pwr;   /* digital TX power: readout on the X6200, steps on the X6100 */
 extern button_data_t  btn_ext_tune;  /* TUNE for an external tuner, on and off (ext_tune.h) */
 extern button_data_t  btn_tx_pwr;    /* TX power on the knob (walkie.c too) */
 
@@ -94,6 +95,9 @@ void            buttons_mark(button_data_t *data, bool val);
 void            buttons_disabled(button_data_t *data, bool val);
 void            buttons_load(uint8_t n, button_data_t *data);
 void            buttons_load_page(buttons_page_t *page);
+void            buttons_home_update();
+void            buttons_load_home();
+bool            buttons_home_custom();
 void            buttons_unload_page();
 /* press and hold of a page button */
 void            button_next_page_cb(button_data_t *data);

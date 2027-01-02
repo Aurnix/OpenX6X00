@@ -14,6 +14,8 @@
  *  interface goes, makes a new device and emits device-added when it comes.
  *
  *  Checked:
+ *  - temporary WPA2 hotspot, switching back to saved stations, failures, cancellation and power loss
+ *  - IPv4 settings on saved networks: only the selected profile changes, only the active one reconnects
  *  - at the start the device is taken with a reference of our own
  *  - the device goes while WiFi is on (unmanaged, removed, freed by NetworkManager): the status is Starting, not
  *    Connected, and the scan, the access point list, the address, the scan timer and the "no network" check read no
@@ -176,12 +178,41 @@ NMDevice *nm_client_get_device_by_iface(NMClient *client, const char *iface) {
     return NULL;
 }
 
-const GPtrArray *nm_client_get_connections(NMClient *client) {
-    static GPtrArray *none;
+/* Real in-memory libnm profiles. Only the client, commit and activation are simulated. */
+static GPtrArray *profiles = g_ptr_array_new();
+static NMConnection *active, *saved, *activated;
 
-    (void)client;
-    if (!none) none = g_ptr_array_new();
-    return none;
+GType nm_remote_connection_get_type(void) { return G_TYPE_OBJECT; }
+
+const GPtrArray *nm_client_get_connections(NMClient *) {
+    return profiles;
+}
+
+NMRemoteConnection *nm_client_get_connection_by_uuid(NMClient *, const char *uuid) {
+    for (guint i = 0; i < profiles->len; i++) {
+        NMConnection *con = NM_CONNECTION(g_ptr_array_index(profiles, i));
+        if (!strcmp(uuid, nm_connection_get_uuid(con))) return (NMRemoteConnection *)con;
+    }
+    return NULL;
+}
+
+void nm_remote_connection_commit_changes_async(NMRemoteConnection *con, gboolean persist, GCancellable *,
+                                                GAsyncReadyCallback cb, gpointer data) {
+    saved = persist ? NM_CONNECTION(con) : NULL;
+    cb(G_OBJECT(con), NULL, data);
+}
+
+gboolean nm_remote_connection_commit_changes_finish(NMRemoteConnection *, GAsyncResult *, GError **) {
+    return TRUE;
+}
+
+void nm_client_activate_connection_async(NMClient *, NMConnection *con, NMDevice *, const char *, GCancellable *,
+                                         GAsyncReadyCallback, gpointer) {
+    activated = con;
+}
+
+const char *nm_active_connection_get_uuid(NMActiveConnection *ac) {
+    return nm_connection_get_uuid(NM_CONNECTION(ac));
 }
 
 NMRemoteConnection *nm_client_get_connection_by_id(NMClient *client, const char *id) {
@@ -209,12 +240,25 @@ NMDeviceState nm_device_get_state(NMDevice *d) {
 
 NMActiveConnection *nm_device_get_active_connection(NMDevice *d) {
     alive(d);
-    return NULL;
+    return (NMActiveConnection *)active;
 }
 
 NMIPConfig *nm_device_get_ip4_config(NMDevice *d) {
     alive(d);
-    return NULL;
+    return active ? (NMIPConfig *)nm_connection_get_setting_ip4_config(active) : NULL;
+}
+
+const char *nm_ip_config_get_gateway(NMIPConfig *ip) {
+    return nm_setting_ip_config_get_gateway((NMSettingIPConfig *)ip);
+}
+
+GPtrArray *nm_ip_config_get_addresses(NMIPConfig *ip) {
+    static GPtrArray *addresses = g_ptr_array_new();
+    g_ptr_array_set_size(addresses, 0);
+    auto *cfg = (NMSettingIPConfig *)ip;
+    for (guint i = 0; i < nm_setting_ip_config_get_num_addresses(cfg); i++)
+        g_ptr_array_add(addresses, nm_setting_ip_config_get_address(cfg, i));
+    return addresses;
 }
 
 const GPtrArray *nm_device_wifi_get_access_points(NMDeviceWifi *d) {
@@ -227,6 +271,60 @@ NMAccessPoint *nm_device_wifi_get_active_access_point(NMDeviceWifi *d) {
     return NULL;
 }
 
+/* Capture the real AP profile, but drive activation, cancellation and device
+ * removal separately. The reply to AddAndActivate can arrive after power off. */
+static bool supports_ap, temporary, bound, refuse_stop;
+static int scans, starts, stops;
+static NMConnection *ap_profile;
+static GAsyncReadyCallback ap_reply;
+static gpointer ap_data;
+static GObject *ap_object;
+static NMActiveConnectionState ap_state;
+static guint sig_ap;
+
+NMDeviceWifiCapabilities nm_device_wifi_get_capabilities(NMDeviceWifi *) {
+    return supports_ap ? NM_WIFI_DEVICE_CAP_AP : NM_WIFI_DEVICE_CAP_NONE;
+}
+
+void nm_client_add_and_activate_connection2(NMClient *, NMConnection *con, NMDevice *, const char *, GVariant *opts,
+                                             GCancellable *, GAsyncReadyCallback cb, gpointer data) {
+    ++starts;
+    ap_state = NM_ACTIVE_CONNECTION_STATE_ACTIVATING;
+    g_set_object(&ap_profile, con);
+    const char *s = NULL;
+    temporary = g_variant_lookup(opts, "persist", "&s", &s) && !strcmp(s, "volatile");
+    bound = g_variant_lookup(opts, "bind-activation", "&s", &s) && !strcmp(s, "dbus-client");
+    g_variant_unref(g_variant_ref_sink(opts));
+    ap_reply = cb;
+    ap_data = data;
+}
+
+NMActiveConnection *nm_client_add_and_activate_connection2_finish(NMClient *, GAsyncResult *, GVariant **, GError **err) {
+    if (!ap_object) {
+        g_set_error_literal(err, G_IO_ERROR, G_IO_ERROR_FAILED, "AP refused");
+        return NULL;
+    }
+    return (NMActiveConnection *)g_object_ref(ap_object);
+}
+
+NMActiveConnectionState nm_active_connection_get_state(NMActiveConnection *) {
+    return ap_state;
+}
+
+void nm_client_deactivate_connection_async(NMClient *, NMActiveConnection *ac, GCancellable *,
+                                            GAsyncReadyCallback cb, gpointer data) {
+    if ((GObject *)ac == ap_object) ++stops;
+    if (cb) cb(the_client, NULL, data);
+}
+
+gboolean nm_client_deactivate_connection_finish(NMClient *, GAsyncResult *, GError **err) {
+    if (refuse_stop) {
+        g_set_error_literal(err, G_IO_ERROR, G_IO_ERROR_FAILED, "stop refused");
+        return FALSE;
+    }
+    return TRUE;
+}
+
 gint64 nm_device_wifi_get_last_scan(NMDeviceWifi *d) {
     alive(d);
     return 1;
@@ -234,6 +332,7 @@ gint64 nm_device_wifi_get_last_scan(NMDeviceWifi *d) {
 
 void nm_device_wifi_request_scan_async(NMDeviceWifi *d, GCancellable *c, GAsyncReadyCallback cb, gpointer data) {
     (void)c, (void)cb, (void)data;
+    ++scans;
     alive(d);
 }
 
@@ -282,6 +381,172 @@ static void read_all(void) {
     run(61000);
 }
 
+static NMConnection *profile(const char *name, const char *type) {
+    NMConnection *con = nm_simple_connection_new();
+    NMSetting *settings = nm_setting_connection_new();
+    char *uuid = nm_utils_uuid_generate();
+
+    g_object_set(settings, NM_SETTING_CONNECTION_ID, name, NM_SETTING_CONNECTION_UUID, uuid,
+                 NM_SETTING_CONNECTION_TYPE, type, NULL);
+    g_free(uuid);
+    nm_connection_add_setting(con, settings);
+    if (!strcmp(type, NM_SETTING_WIRELESS_SETTING_NAME))
+        nm_connection_add_setting(con, nm_setting_wireless_new());
+    g_ptr_array_add(profiles, con);
+    return con;
+}
+
+static void test_ip() {
+    printf("Static IPv4 per saved WiFi network\n");
+    active = profile("Home", NM_SETTING_WIRELESS_SETTING_NAME);
+    NMConnection *away = profile("Field", NM_SETTING_WIRELESS_SETTING_NAME);
+    NMConnection *wired = profile("Adapter", NM_SETTING_WIRED_SETTING_NAME);
+    const char *uuid = nm_connection_get_uuid(away);
+    NMSetting *security = nm_setting_wireless_security_new();
+    nm_connection_add_setting(away, security);
+    auto list = wifi_profiles();
+    check(list.size() == 2 && list[0].active && !list[1].active && list[1].uuid == uuid && list[1].cfg.dhcp,
+          "saved networks include one out of range and exclude Ethernet");
+    eth_cfg_t cfg = {false, {"192.168.3.22", "/24", "192.168.3.1", "1.1.1.1"}};
+    check(!eth_check(&cfg) && !wifi_apply_ip(uuid, &cfg) && saved == away && !activated,
+          "save the inactive network without joining it");
+    list = wifi_profiles();
+    check(list[0].cfg.dhcp && !list[1].cfg.dhcp && !strcmp(list[1].cfg.field[ETH_IP], "192.168.3.22") &&
+          !strcmp(list[1].cfg.field[ETH_MASK], "255.255.255.0") && !strcmp(list[1].cfg.field[ETH_GW], "192.168.3.1") &&
+          !strcmp(list[1].cfg.field[ETH_DNS], "1.1.1.1"), "read back IP, normalized mask, gateway and DNS by profile");
+    check(NM_SETTING(nm_connection_get_setting_wireless_security(away)) == security,
+          "security settings kept");
+    cfg.dhcp = true;
+    check(!wifi_apply_ip(uuid, &cfg) && wifi_profiles()[1].cfg.dhcp, "return to DHCP");
+    NMSettingIPConfig *ip = nm_connection_get_setting_ip4_config(away);
+    check(!strcmp(nm_setting_ip_config_get_method(ip), NM_SETTING_IP4_CONFIG_METHOD_AUTO) &&
+          !nm_setting_ip_config_get_num_addresses(ip) && !nm_setting_ip_config_get_gateway(ip) &&
+          !nm_setting_ip_config_get_num_dns(ip), "DHCP leaves no manual address, gateway or DNS");
+    cfg.dhcp = false;
+    strcpy(cfg.field[ETH_GW], "192.168.4.1");
+    check(eth_check(&cfg), "gateway outside the subnet rejected");
+    cfg.field[ETH_GW][0] = cfg.field[ETH_DNS][0] = 0;
+    check(!eth_check(&cfg) && !wifi_apply_ip(nm_connection_get_uuid(active), &cfg) && activated == active,
+          "save without gateway or DNS and reconnect the active network");
+    char addr[16], gateway[16], *a = addr, *g = gateway;
+    check(wifi_get_ipaddr(&a, &g) && !strcmp(addr, cfg.field[ETH_IP]) && !*gateway,
+          "show the address on a network without a gateway");
+    saved = NULL;
+    check(wifi_apply_ip(nm_connection_get_uuid(wired), &cfg) && wifi_apply_ip("gone", &cfg) && !saved,
+          "wired and missing profiles rejected");
+    active = activated = NULL;
+    for (guint i = 0; i < profiles->len; i++) g_object_unref(g_ptr_array_index(profiles, i));
+    g_ptr_array_set_size(profiles, 0);
+}
+
+static void ap_change(NMActiveConnectionState state) {
+    ap_state = state;
+    g_signal_emit(ap_object, sig_ap, 0, state, 0u);
+}
+
+static void test_hotspot(GObject *d) {
+    printf("Hotspot, one activation at a time\n");
+    const auto *hot = wifi_hotspot();
+    check(hot->state == HOTSPOT_OFF && !starts, "off at startup");
+    wifi_hotspot_set(true);
+    check(wifi_hotspot_unavailable() && !starts, "driver without AP capability refused");
+    supports_ap = true;
+    NMConnection *home = profile("Home", NM_SETTING_WIRELESS_SETTING_NAME);
+    active = home;
+    wifi_hotspot_set(true);
+    wifi_hotspot_set(true);
+    check(starts == 1 && hot->state == HOTSPOT_STARTING && temporary && bound,
+          "one volatile activation bound to the GUI");
+    check(nm_connection_verify(ap_profile, NULL) && nm_connection_verify_secrets(ap_profile, NULL),
+          "libnm accepts profile and secrets");
+    auto *sw = nm_connection_get_setting_wireless(ap_profile);
+    GBytes *ssid = nm_setting_wireless_get_ssid(sw);
+    check(!strcmp(nm_setting_wireless_get_mode(sw), NM_SETTING_WIRELESS_MODE_AP) &&
+          !strcmp(nm_setting_wireless_get_band(sw), "bg") && nm_setting_wireless_get_channel(sw) == 6 &&
+          !nm_setting_connection_get_autoconnect(nm_connection_get_setting_connection(ap_profile)) &&
+          strlen(hot->ssid) && g_bytes_get_size(ssid) == strlen(hot->ssid) &&
+          !memcmp(g_bytes_get_data(ssid, NULL), hot->ssid, strlen(hot->ssid)), "2.4 GHz AP, displayed SSID, no autoconnect");
+    auto *sec = nm_connection_get_setting_wireless_security(ap_profile);
+    check(sec && !strcmp(nm_setting_wireless_security_get_key_mgmt(sec), "wpa-psk") &&
+          !strcmp(nm_setting_wireless_security_get_proto(sec, 0), "rsn") &&
+          !strcmp(nm_setting_wireless_security_get_pairwise(sec, 0), "ccmp") &&
+          strlen(hot->password) == 12 && !strcmp(nm_setting_wireless_security_get_psk(sec), hot->password),
+          "WPA2 with the password displayed");
+    auto *ip = nm_connection_get_setting_ip4_config(ap_profile);
+    auto *addr = nm_setting_ip_config_get_address(ip, 0);
+    check(!strcmp(nm_setting_ip_config_get_method(ip), "shared") && !nm_setting_ip_config_get_may_fail(ip) &&
+          !strcmp(nm_ip_address_get_address(addr), "10.42.0.1") && nm_ip_address_get_prefix(addr) == 24 &&
+          !strcmp(nm_setting_ip_config_get_method(nm_connection_get_setting_ip6_config(ap_profile)), "disabled"),
+          "shared IPv4 with DHCP, fixed radio address, IPv6 disabled");
+    g_ptr_array_add(profiles, ap_profile);
+    check(wifi_profiles().size() == 1 && wifi_apply_ip(nm_connection_get_uuid(ap_profile), NULL),
+          "hotspot excluded from saved station IP editor");
+    g_ptr_array_remove(profiles, ap_profile);
+    nm_state(d, NM_DEVICE_STATE_DISCONNECTED);
+    int before = scans;
+    wifi_start_scan();
+    wifi_connect(nm_connection_get_uuid(home));
+    check(scans == before && !activated && hot->state == HOTSPOT_STARTING,
+          "station disconnect, manual scan and join cannot interrupt startup");
+    GType type = g_type_register_static_simple(G_TYPE_OBJECT, "TestActivation", sizeof(GObjectClass), NULL,
+                                              sizeof(GObject), NULL, (GTypeFlags)0);
+    sig_ap = g_signal_new("state-changed", type, G_SIGNAL_RUN_FIRST, 0, NULL, NULL, NULL, G_TYPE_NONE, 2,
+                          G_TYPE_UINT, G_TYPE_UINT);
+    ap_object = (GObject *)g_object_new(type, NULL);
+    ap_reply(the_client, NULL, ap_data);
+    check(hot->state == HOTSPOT_STARTING, "accepted is not yet active");
+    active = ap_profile;
+    nm_state(d, NM_DEVICE_STATE_ACTIVATED);
+    ap_change(NM_ACTIVE_CONNECTION_STATE_ACTIVATED);
+    wifi_start_scan();
+    check(hot->state == HOTSPOT_ON && scans == before && !wifi_get_available_access_points().count,
+          "hotspot up, no station scans or rows");
+    wifi_hotspot_set(false);
+    check(stops == 1 && hot->state == HOTSPOT_STOPPING, "deactivate only the hotspot");
+    active = NULL;
+    ap_change(NM_ACTIVE_CONNECTION_STATE_DEACTIVATED);
+    nm_state(d, NM_DEVICE_STATE_DISCONNECTED);
+    wifi_start_scan();
+    wifi_connect(nm_connection_get_uuid(home));
+    check(hot->state == HOTSPOT_OFF && !*hot->password && scans == before + 1 && activated == home,
+          "password cleared, scan and saved station join work again");
+    activated = NULL;
+    g_ptr_array_remove(profiles, home);
+    g_object_unref(home);
+
+    wifi_hotspot_set(true);
+    ap_reply(the_client, NULL, ap_data);
+    ap_change(NM_ACTIVE_CONNECTION_STATE_DEACTIVATED);
+    check(hot->state == HOTSPOT_OFF && !*hot->password, "startup failure resets switch and password");
+    wifi_hotspot_set(true);
+    wifi_hotspot_set(false);
+    ap_reply(the_client, NULL, ap_data);
+    ap_change(NM_ACTIVE_CONNECTION_STATE_DEACTIVATED);
+    check(stops == 2 && hot->state == HOTSPOT_OFF, "off before the reply stops the late activation");
+    wifi_hotspot_set(true);
+    wifi_power_off();
+    ap_reply(the_client, NULL, ap_data);
+    check(stops == 3 && hot->state == HOTSPOT_OFF && !*hot->password, "power cut cancels pending hotspot");
+    check(wifi_hotspot_set(true) && hot->state == HOTSPOT_OFF, "hotspot cannot power up a disabled chip");
+    wifi_power_on();
+    wifi_hotspot_set(true);
+    ap_state = NM_ACTIVE_CONNECTION_STATE_ACTIVATED;
+    ap_reply(the_client, NULL, ap_data);
+    refuse_stop = true;
+    wifi_hotspot_set(false);
+    check(hot->state == HOTSPOT_ON, "failed stop still shows the active hotspot");
+    refuse_stop = false;
+    wifi_power_off();
+    check(stops == 5 && hot->state == HOTSPOT_OFF && !*hot->password, "active hotspot cleared at power off");
+    wifi_power_on();
+    g_clear_object(&ap_object);
+    wifi_hotspot_set(true);
+    ap_reply(the_client, NULL, ap_data);
+    check(hot->state == HOTSPOT_OFF && !*hot->password, "refused request returns to off");
+    g_clear_object(&ap_profile);
+    nm_state(d, NM_DEVICE_STATE_ACTIVATED);
+}
+
 int main(void) {
     lv_init();
     dev_type = g_type_register_static_simple(G_TYPE_OBJECT, "TestDevice", sizeof(GObjectClass), NULL, sizeof(GObject), NULL,
@@ -305,6 +570,9 @@ int main(void) {
     check(wifi_get_status() == WIFI_CONNECTED && !pin_off, "%s, the pin on", name(wifi_get_status()));
     check(d->ref_count == 2 && handlers(d) == 1, "the device held with a reference of our own (%u), one handler (%u)",
           d->ref_count, handlers(d));
+
+    test_ip();
+    test_hotspot(d);
 
     printf("The device goes under the GUI (the chip's USB link reset), WiFi on\n");
     nm_device_goes(d);

@@ -18,8 +18,10 @@ extern "C" {
 #include "radio.h"
 #include "bt_dev.h"
 #include "lvgl/lvgl.h"
+#include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 }
 
@@ -27,6 +29,7 @@ extern "C" {
 #define BTAUDIO_CONF  BOARD_DATA "/btaudio.conf"
 #define HP_STATE      "/tmp/btaudio-hp"     /* written by btaudio-ctl: headphones connected */
 #define MIC_STATE     "/tmp/btaudio-mic"    /* written by btaudio-ctl: a headset's mic, hands-free on a dongle */
+#define EXT_STATE     "/tmp/btaudio-ext"    /* uptime in seconds for btaudio-ctl boot */
 #define HP_VOL_FILE   BOARD_DATA "/btaudio.hpvol"  /* last headphone volume set with the VOL control */
 #define SAVED_AF_VOL  BOARD_DATA "/btaudio.afvol"  /* AF volume before muting, survives a power off */
 
@@ -113,9 +116,25 @@ static void vol_changed_cb(Subject *subj, void *user) {
     }
 }
 
+/* Only while btaudio-ctl boot has a keyboard waiting. It creates and removes
+ * the file, and checks the age of the first line in case the GUI stops. */
+static void publish_power() {
+    int fd = open(EXT_STATE, O_WRONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+
+    if (fd < 0) return;
+    struct timespec now;
+    if (radio_external_power() && clock_gettime(CLOCK_BOOTTIME, &now) == 0) {
+        dprintf(fd, "%lld\n", (long long)now.tv_sec);
+    } else {
+        dprintf(fd, "off\n");
+    }
+    close(fd);
+}
+
 static void mute_timer_cb(lv_timer_t *t) {
     bool hp = access(HP_STATE, F_OK) == 0;
 
+    publish_power();
     if (hp && saved_vol < 0) {
         /* connected: VOL becomes the headphone volume, speaker AF is forced to 0 by radio.c */
         hp_on = true;
@@ -187,10 +206,11 @@ bool btaudio_hp_sink(char *buf, size_t size) {
 }
 
 /* The headset's mic: the source btaudio-ctl names in MIC_STATE, a headset on the hands-free profile on a USB dongle
- * (from OlivLoze's fork, F4OLI). False without one, and with the USB dongle setting off, whatever the file says. Any
- * thread */
+ * (from OlivLoze's fork, F4OLI). False without one, and without a dongle in use (the setting off, the dongle pulled,
+ * an adapter that cannot be told from the radio's own), whatever the file says. Any thread */
 bool btaudio_mic_source(char *buf, size_t size) {
-    if (!bt_dev_dongle_get()) return false;
+    bool dongle;
+    if (!bt_adapter_sys(NULL, 0, &dongle) || !dongle) return false;
     FILE *fp = fopen(MIC_STATE, "r");
     if (!fp) return false;
     bool ok = fgets(buf, size, fp) != NULL;

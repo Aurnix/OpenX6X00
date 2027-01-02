@@ -14,7 +14,9 @@
 #include "../hw.h"
 #include "ext_page.h"
 #include "../../base_guard.h"
+#include "../../cfg/scope_zoom.h"
 #include "../../pa_bias.h"
+#include "../../rds_report.h"
 
 #include <aether_radio/x6200_control/control.h>
 #include <aether_radio/x6200_control/low/flow.h>
@@ -50,6 +52,9 @@ SAME(radio_pre_off, x6200_pre_off);      SAME(radio_pre_on, x6200_pre_on);
 SAME(radio_key_manual, x6200_key_manual); SAME(radio_key_auto_left, x6200_key_auto_left);
 SAME(radio_key_auto_right, x6200_key_auto_right);
 SAME(radio_iambic_a, x6200_iambic_a);    SAME(radio_iambic_b, x6200_iambic_b);
+/* The library has no name for Ultimatic. gdyuldin's base takes it as 2 in the same two bits (its
+ * docs/host-protocol.md) from 1.1.0 on; no other base is sent it (ultimatic_detect below) */
+SAME(radio_iambic_ultimatic, 2);
 SAME(radio_mic_builtin, x6200_mic_builtin); SAME(radio_mic_handle, x6200_mic_handle);
 SAME(radio_mic_auto, x6200_mic_auto);
 SAME(RADIO_HKEY_SPCH, X6200_HKEY_SPCH);  SAME(RADIO_HKEY_TUNER, X6200_HKEY_TUNER);
@@ -85,13 +90,12 @@ static x6200_mode_t lib_mode(radio_mode_t m) {
 
 #define PSD_BINS    512     /* dB bins in a packet, the lowest frequency first */
 #define PSD_OFFSET  126.0f  /* bin value 126 is 0 dBm: the stock X6200 GUI's constant */
-#define PSD_SPAN_HZ 384000  /* the bins at decimation 0; halved per step (the stock GUI's FFT_FULL_WIDTH) */
 #define PSD_MAX_DEC 3       /* the stock GUI goes no further (48 kHz); what the base does beyond is unknown */
 #define SMETER_CORR 4       /* dB the stock GUI adds to the base's S-meter reading */
 
 static x6200_flow_t *pack;
 static float         psd_db[PSD_BINS];
-static uint8_t       fft_dec;       /* the base's spectrum decimation as last set */
+static atomic_uchar  fft_dec;       /* the base's spectrum decimation as last set */
 static char          ver_str[32 + 1] = "?";  /* firmware field, 0x41 up to the date at 0x61 */
 static radio_base_ver_t ver;
 
@@ -184,7 +188,19 @@ static bool base_read(int fd, uint16_t reg, uint8_t *buf, uint16_t len) {
     };
     struct i2c_rdwr_ioctl_data rdwr = { .msgs = msgs, .nmsgs = 2 };
 
-    return ioctl(fd, I2C_RDWR, &rdwr) >= 0;
+    return ioctl(fd, I2C_RDWR, &rdwr) == 2;
+}
+
+/* The report is readable with the extended page closed. Under the radio lock. */
+bool hw_rds_report(struct rds_report *report) {
+    if (atomic_load(&held))
+        return false;
+    int fd = open(BASE_I2C, O_RDWR);
+    if (fd < 0)
+        return false;
+    bool ok = rds_report_read(fd, base_read, report);
+    close(fd);
+    return ok;
 }
 
 /* A write of the same kind: the register's address high byte first, then the bytes, in one transfer */
@@ -330,6 +346,43 @@ static bool ext_send(int what, float v) {
     return ok;
 }
 
+/* The base's info block: the library hands back its first 128 bytes; the firmware version is the string at 0x41 (its
+ * own init prints it as "BASE fw version"). In text as it is, "?" when the block was not read; returned as
+ * major.minor.patch, all 0 then, revision 0 */
+static radio_base_ver_t ver_read(char text[sizeof(ver_str)]) {
+    const char *info = x6200_control_get_fw_version();
+    const char *s    = info ? info + 0x41 : NULL;
+    unsigned    a = 0, b = 0, c = 0;
+
+    snprintf(text, sizeof(ver_str), "%.32s", s && *s ? s : "?");
+    s = text;
+    while (*s && !isdigit((unsigned char)*s)) {
+        s++;
+    }
+    if (sscanf(s, "%u.%u.%u", &a, &b, &c) < 2) {
+        a = b = c = 0;
+    }
+    return (radio_base_ver_t){a, b, c, 0};
+}
+
+/* The base's keyer has Ultimatic (HW_CAP_ULTIMATIC, HW_IAMBIC_MODE): gdyuldin's from 1.1.0 on. The last builds before
+ * that have the page as well, report 1.0.0 and ignore a 2: the base would keep the mode it has, whatever the GUI shows.
+ * So it goes by the version too, once the page is found. A version the start did not read is read again here, with the
+ * writes' tries: a base that did not answer the start's reads of the page may not have answered that one either. For
+ * this alone, as other threads read ver_str. Not read here either: taken for a base without it, for this run */
+static atomic_bool ultimatic;
+
+static void ultimatic_detect(void) {
+    char             text[sizeof(ver_str)];
+    radio_base_ver_t v = ver;
+
+    for (int i = 0; i < TRIES && !v.major && !v.minor && !v.patch; i++) {
+        usleep(RETRY_US);
+        v = ver_read(text);
+    }
+    atomic_store(&ultimatic, v.major > 1 || (v.major == 1 && v.minor >= 1));
+}
+
 /* Which base: the info block, read without opening the page. Xiegu's firmware answers the address with something
  * else or not at all, and nothing is written to find out. tries: how often the read is tried. True: the base
  * answered, with the block or with something else.
@@ -363,6 +416,7 @@ static bool ext_detect(int tries) {
                 "dB; the TX filter too, from %d-%d Hz, and the CW peak, from on, Q %u.%u\n", EXT_PAGE_CESSB_TENTHS / 10,
                 EXT_PAGE_CESSB_TENTHS % 10, EXT_PAGE_TX_LOW_HZ, EXT_PAGE_TX_HIGH_HZ, EXT_PAGE_CW_PEAK_TENTHS / 10,
                 EXT_PAGE_CW_PEAK_TENTHS % 10);
+        ultimatic_detect();
     }
     return got;
 }
@@ -371,15 +425,71 @@ static bool ext_detect(int tries) {
  * not the same number as the GUI before this one, which the base may still remember a word of */
 static void ext_start(void) {
     ext_page_start(&ext, (uint8_t)((unsigned)time(NULL) ^ (unsigned)getpid()));
+    atomic_store(&ultimatic, false);
     ext_detect_left = ext_detect(TRIES) ? 0 : EXT_DETECT_AGAIN;
     atomic_store(&ext_base, ext_page_base(&ext, ext_detect_left));
 }
 
-/* With the keepalive's block: the info block once more while the start's reads were not answered, then what is due */
+/* The RX filter's edges as radio.c set them last: in the audio, so with the key tone in them in CW and CW-R, 450 to
+ * 950 Hz for 500 Hz at a key tone of 700. Xiegu's base takes them so in every mode (1.0.8: a carrier on the dial comes
+ * out at the key tone, in the middle of the filter, #89). gdyuldin's does in the other modes, but in CW and CW-R it
+ * wants them around the carrier: it adds the key tone itself (on_rx_cfg and cw_compute_audio_band of its sdr_cw.c), and
+ * its S-meter measures between them (sdr_spectrum.c). Sent as to Xiegu's, 450 to 950 let 1150 to 1399 Hz through in CW:
+ * a station on the dial was cut off, and came in with the dial 450 Hz or more below it (#606) */
+static int16_t rx_low, rx_high;
+
+/* To gdyuldin's base, those edges as it wants them in the mode and at the key tone it has, -250 to 250 for the ones
+ * above; in CW-R mirrored, which it undoes. Both halves in one write, when the register changes. After whatever they
+ * depend on: an edge, the key tone, the mode, the VFO in use, and the page found later (ext_keepalive). The key tone
+ * goes first: the base cuts the edges to less than its key tone either side of the carrier, and leaves them cut. So a
+ * filter wider than twice the key tone ends at twice the key tone there, 1399 Hz at 700.
+ * Its low end stays at RX_CW_LOW or over, where the CW decoder begins too (TONE_MIN_HZ of cw_decoder/rx_defs.h). Cut
+ * by the base it would be 1 Hz, and that high-pass, switched to from a narrower one, swings for seconds at hundreds of
+ * times the signal (its sdr_cw.c run on a PC); from 100 Hz on it is over within 0.2 s */
+#define RX_CW_LOW   100
+
+static bool rx_filter_send(void) {
+    bool     b    = (x6200_control_get(x6200_vi_vm) & 0xFF) == X6200_VFO_B;
+    uint32_t mode = x6200_control_get(b ? x6200_vfob_mode : x6200_vfoa_mode), reg;
+    int      tone = x6200_control_get(x6200_ks_km_kimb_cwtone_cwvol_cwtrain) >> 12 & 0x7FF;
+    int      low  = rx_low, high = rx_high;
+
+    if (!ext.present || !rx_high) {     /* or radio.c has set none yet */
+        return false;
+    }
+    if (mode == x6200_mode_cw || mode == x6200_mode_cwr) {
+        low  = (rx_low < RX_CW_LOW ? RX_CW_LOW : rx_low) - tone;
+        high = rx_high - tone;
+    }
+    if (mode == x6200_mode_cwr) {
+        int l = low;
+
+        low  = -high;
+        high = -l;
+    }
+    reg = (uint32_t)(uint16_t)low << 16 | (uint16_t)high;
+    if (x6200_control_get(x6200_rxfilter) == reg) {
+        return false;
+    }
+    x6200_control_cmd(x6200_rxfilter, reg);
+    return true;
+}
+
+/* KEY > Iambic as the GUI set it last, not what the base got for it (HW_IAMBIC_MODE) */
+static int32_t iambic_mode;
+
+/* With the keepalive's block: the info block once more while the start's reads were not answered, then what is due.
+ * The page found here, on a base with Ultimatic: that to the base when it is set, which got B for it until now. hw_caps
+ * offers it from here on. And the RX filter, which it got as Xiegu's. A write that fails goes with the next block, from
+ * the library's copy */
 static void ext_keepalive(void) {
     if (!ext.present && ext_detect_left > 0) {
         ext_detect_left = ext_detect(1) ? 0 : ext_detect_left - 1;
         atomic_store(&ext_base, ext_page_base(&ext, ext_detect_left));
+        if (atomic_load(&ultimatic) && iambic_mode == radio_iambic_ultimatic) {
+            x6200_control_iambic_mode_set((x6200_iambic_mode_t)iambic_mode);
+        }
+        rx_filter_send();
     }
     ext_send(EXT_SETTLE, 0);
 }
@@ -729,28 +839,12 @@ static bool stock_107(const char *s) {
     return s[strspn(s, " \t\r\n")] == '\0';
 }
 
-/* The base's info block: the library hands back its first 128 bytes; the firmware version is
- * the string at 0x41 (its own init prints it as "BASE fw version"). Kept as major.minor.patch
- * for the GUI, revision 0: the X6200's capabilities do not depend on it, but on whether the base has gdyuldin's
- * extended page (ext_start) */
+/* The base's version for the GUI (ver_read). The X6200's capabilities do not depend on it, but on whether the base has
+ * gdyuldin's extended page (ext_start); Ultimatic on both (ultimatic_detect) */
 void hw_start(void) {
-    const char *info = x6200_control_get_fw_version();
-    const char *s    = info ? info + 0x41 : NULL;
-
     refresh_end_us = -1;
-    snprintf(ver_str, sizeof(ver_str), "%.32s", s && *s ? s : "?");
+    ver            = ver_read(ver_str);
     space_poweroff = stock_107(ver_str);
-    memset(&ver, 0, sizeof(ver));
-    if (s && *s) {
-        s = ver_str;
-        while (*s && !isdigit((unsigned char)*s)) {
-            s++;
-        }
-        unsigned a = 0, b = 0, c = 0;
-        if (sscanf(s, "%u.%u.%u", &a, &b, &c) >= 2) {
-            ver = (radio_base_ver_t){a, b, c, 0};
-        }
-    }
     ext_start();
 }
 
@@ -769,14 +863,17 @@ radio_base_kind_t hw_base_kind(void) {
 /* The base narrows its spectrum for the zoom, finds the notch's carrier itself, sends the
  * spectrum ready-made, and has a compressor with a ratio. No IF shift, no TX calibration of
  * the X6100's kind. In CW and CW-R its spectrum stays centred on the
- * dial, and the tone rises as the dial goes up in both: a broadcast carrier on the dial sounded
- * at the key tone and sat in the middle of the base's spectrum, base 1.0.8 (#115).
+ * dial, and with Xiegu's the tone rises as the dial goes up in both: a broadcast carrier on the dial sounded
+ * at the key tone and sat in the middle of the base's spectrum, base 1.0.8 (#115). With gdyuldin's CW is the upper
+ * sideband and the tone falls, as on the X6100 (its sdr_cw.c, Sdr_CW_Demod; #606).
  * CESSB, the TX filter and the CW peak only with gdyuldin's base firmware, through its extended page (ext_detect);
- * Xiegu's has none of them. Valid once hw_start ran; a page found only later (ext_detect) adds them then */
+ * Xiegu's has none of them, nor Ultimatic, which gdyuldin's has from 1.1.0 on (ultimatic_detect). Valid once hw_start
+ * ran; a page found only later (ext_detect) adds them then */
 uint32_t hw_caps(void) {
     return HW_CAP_ZOOM | HW_CAP_DNF_AUTO | HW_CAP_PSD | HW_CAP_COMP | HW_CAP_TX_LEVEL | HW_CAP_SAM_WFM | HW_CAP_KEEPALIVE
-         | HW_CAP_TX_NO_ALC | HW_CAP_CW_SPECTRUM_ON_DIAL | HW_CAP_CW_TONE_RISES
-         | (ext.present ? HW_CAP_CESSB | HW_CAP_TX_FILTER | HW_CAP_CW_PEAK : 0);
+         | HW_CAP_TX_NO_ALC | HW_CAP_CW_SPECTRUM_ON_DIAL | HW_CAP_FM_SQL
+         | (ext.present ? HW_CAP_CESSB | HW_CAP_TX_FILTER | HW_CAP_CW_PEAK : HW_CAP_CW_TONE_RISES)
+         | (atomic_load(&ultimatic) ? HW_CAP_ULTIMATIC : 0);
 }
 
 /* ---- Settings ------------------------------------------------------------------------- */
@@ -797,12 +894,13 @@ int32_t hw_get_i(hw_param_t p) {
     uint32_t f;
 
     switch (p) {
+        /* As set: on gdyuldin's base the register has others in CW (rx_filter_send) */
         case HW_FILTER1_LOW:
             f = x6200_control_get(x6200_rxfilter);
-            return (int16_t)(f >> 16);
+            return ext.present ? rx_low : (int16_t)(f >> 16);
         case HW_FILTER1_HIGH:
             f = x6200_control_get(x6200_rxfilter);
-            return (int16_t)(f & 0xFFFF);
+            return ext.present ? rx_high : (int16_t)(f & 0xFFFF);
         default:
             return reg < 0 ? 0 : (int32_t)x6200_control_get((x6200_cmd_enum_t)reg);
     }
@@ -831,7 +929,7 @@ bool hw_set_i(hw_param_t p, int32_t v) {
         return true;
     }
     switch (p) {
-        case HW_VFO_CUR:        x6200_control_vfo_set((x6200_vfo_t)v); break;
+        case HW_VFO_CUR:        x6200_control_vfo_set((x6200_vfo_t)v); rx_filter_send(); break;
         case HW_SPLIT:          x6200_control_split_set(v); break;
         case HW_RFG:            x6200_control_rfg_set(v); break;
         /* One squelch setting in the GUI, two on the base (voice and FM): both follow it */
@@ -853,20 +951,23 @@ bool hw_set_i(hw_param_t p, int32_t v) {
         case HW_CHARGER:        x6200_control_charger_set(v); break;
         case HW_BIAS_DRIVE:     x6200_control_bias_drive_set(v); break;
         case HW_BIAS_FINAL:     x6200_control_bias_final_set(v); break;
-        /* The GUI asks for 100 kHz over 2^v; the base's steps are 384 kHz over 2^dec: one step
-         * further than asked keeps the stream wider than the screen (192 kHz over 2^v), the GUI
-         * takes the middle of it (hw_pack_t.psd_span) */
         case HW_FFT_DEC:
-            fft_dec = v + 1 > PSD_MAX_DEC ? PSD_MAX_DEC : v + 1;
-            x6200_control_fft_dec_set(fft_dec);
+            if (v < 0 || v > PSD_MAX_DEC) return false;
+            x6200_control_fft_dec_set(v);
+            fft_dec = v;
             break;
         /* One RX filter register: low and high halves. The second filter (the X6100's wider one
-         * around the first) does not exist here */
+         * around the first) does not exist here. gdyuldin's base wants other edges in CW (rx_filter_send); kept for
+         * one found later too (ext_keepalive) */
         case HW_FILTER1_LOW:
+            rx_low = v;
+            if (ext.present) return rx_filter_send();
             if (hw_get_i(HW_FILTER1_LOW) == v) return false;
             x6200_control_rx_filter_set_low(v);
             break;
         case HW_FILTER1_HIGH:
+            rx_high = v;
+            if (ext.present) return rx_filter_send();
             if (hw_get_i(HW_FILTER1_HIGH) == v) return false;
             x6200_control_rx_filter_set_high(v);
             break;
@@ -881,10 +982,13 @@ bool hw_set_i(hw_param_t p, int32_t v) {
         case HW_VOX_GAIN:       x6200_control_vox_gain_set(v); break;
         case HW_VOX_AG:         x6200_control_vox_ag_set(v); break;
         case HW_VOX_DELAY:      x6200_control_vox_delay_set(v); break;
-        case HW_KEY_TONE:       x6200_control_key_tone_set(v); break;
+        case HW_KEY_TONE:       x6200_control_key_tone_set(v); rx_filter_send(); break;
         case HW_KEY_SPEED:      x6200_control_key_speed_set(v); break;
         case HW_KEY_MODE:       x6200_control_key_mode_set((x6200_key_mode_t)v); break;
-        case HW_IAMBIC_MODE:    x6200_control_iambic_mode_set((x6200_iambic_mode_t)v); break;
+        case HW_IAMBIC_MODE:    /* Ultimatic only to a base whose keyer has it (ultimatic_detect); others get B */
+                                iambic_mode = v;    /* for a page found later (ext_keepalive) */
+                                if (v == radio_iambic_ultimatic && !atomic_load(&ultimatic)) v = radio_iambic_b;
+                                x6200_control_iambic_mode_set((x6200_iambic_mode_t)v); break;
         case HW_KEY_VOL:        x6200_control_key_vol_set(v); break;
         case HW_KEY_TRAIN:      x6200_control_key_train_set(v); break;
         case HW_QSK_TIME:       x6200_control_qsk_time_set(v); break;
@@ -983,6 +1087,7 @@ bool hw_vfo_set_mode(radio_vfo_t vfo, radio_mode_t mode) {
         return false;
     }
     x6200_control_vfo_mode_set((x6200_vfo_t)vfo, m);
+    rx_filter_send();
     return true;
 }
 
@@ -1016,6 +1121,11 @@ void hw_poweroff(void) {
         }
     }
     refresh_end_us = -1;
+    if (atomic_load(&held)) return;
+    /* The base drives the XIEGU LEDs. Ask it to power down (#622): on the open base
+     * register 12's power-off bit alone does not start the sequence that clears them.
+     * Keep the library's register write and Linux shutdown even if this command fails. */
+    (void)x6200_control_host_cmd(0x8009);
     if (!atomic_load(&held)) x6200_control_poweroff();
 }
 
@@ -1082,7 +1192,7 @@ bool hw_flow_read(hw_pack_t *p) {
     p->n_samples  = 0;
     p->psd        = psd_db;
     p->n_psd      = PSD_BINS;
-    p->psd_span   = PSD_SPAN_HZ >> fft_dec;
+    p->psd_span   = X6200_PSD_FULL_HZ >> fft_dec;
     p->smeter_dbm = -(int16_t)pack->dbm + SMETER_CORR;
     p->lo_freq    = 0;
     p->fft_dec    = 0;

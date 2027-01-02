@@ -56,7 +56,7 @@ typedef enum {
      * oscillator the tone is heard from, the key tone below the dial in CW and above it in CW-R, and CW's tone
      * falls as the dial goes up. A station on the dial sounds at the key tone on both radios (#115) */
     HW_CAP_CW_SPECTRUM_ON_DIAL = 1 << 16,   /* the spectrum centred on the dial in CW and CW-R too (the X6200) */
-    HW_CAP_CW_TONE_RISES       = 1 << 17,   /* CW's tone rises as the dial goes up, as CW-R's does (the X6200) */
+    HW_CAP_CW_TONE_RISES       = 1 << 17,   /* CW's tone rises with the dial, as CW-R's does (X6200, Xiegu's base) */
     /* While it transmits, the frames as if unzoomed: drawn over the zoom's span, the carrier a key tone over the zoom
      * off the line in CW and CW-R, and nothing in the data to say so (cfg/lo_offset.h): Xiegu's X6100 base from 1.1.9
      * on. Its 1.1.8 centres them on the oscillator as in receive, and the GUI zooms them itself (#191) */
@@ -66,6 +66,15 @@ typedef enum {
     /* HW_CW_PEAK, HW_CW_PEAK_Q: the receiver's CW peak filter. The X6100's bases all have it; on the X6200 only
      * gdyuldin's, through its extended page */
     HW_CAP_CW_PEAK             = 1 << 20,
+    /* Ultimatic keying: gdyuldin's base firmware has it from 1.1.0 on; Xiegu's bases know A and B */
+    HW_CAP_ULTIMATIC           = 1 << 21,
+    /* The receiver's own 0 Hz stays in what the base demodulates: with the LO on the dial it is in the middle of an FM
+     * channel, a loud rattle (#734). NFM needs the LO off the dial, by an IF shift (cfg/fm_shift.h): Xiegu's X6100 base
+     * from 1.1.9 on. The older ones have no IF shift to do it with; gdyuldin's takes that 0 Hz out itself */
+    HW_CAP_FM_ZERO_HZ          = 1 << 22,
+    /* HW_SQL mutes FM too: the X6200's, gdyuldin's on the X6100. Xiegu's X6100 bases have a squelch for the other modes
+     * only (#727), so there radio.c does FM's (fm_squelch.h) */
+    HW_CAP_FM_SQL              = 1 << 23,
 } hw_cap_t;
 
 /* The hand mic's keys as the base reports them (mic_keys.c): the X6100 mic's codes. The X6200's library has the
@@ -160,7 +169,10 @@ typedef enum {
 
 typedef enum {
     radio_iambic_a = 0,
-    radio_iambic_b = 1
+    radio_iambic_b = 1,
+    /* Curtis Ultimatic: a squeeze repeats the paddle pressed last, the other one pressed during
+     * an element keys once; only gdyuldin's base keyer knows it */
+    radio_iambic_ultimatic = 2
 } radio_iambic_mode_t;
 
 typedef enum {

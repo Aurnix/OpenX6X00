@@ -706,6 +706,115 @@ msgstr "接收音频"
 msgid "CW Trainer"
 msgstr "CW 练习"
 
+#: src/apps_menu.c src/button_bar.cpp src/key_bindings.c src/screen_main.c
+msgid "Mic Shy"
+msgstr ""
+
+#: src/apps_menu.c
+msgid "Voice practice"
+msgstr ""
+
+#: src/dialog_mic_shy.c
+msgid "Contact"
+msgstr ""
+
+#: src/dialog_mic_shy.c
+msgid "Repeat"
+msgstr ""
+
+#: src/dialog_mic_shy.c
+msgid "Listen to the other station"
+msgstr ""
+
+#: src/dialog_mic_shy.c
+msgid "Recording... Release the radio PTT when done"
+msgstr ""
+
+#: src/dialog_mic_shy.c
+msgid "Listen, hold the radio PTT to try again, or press Next"
+msgstr ""
+
+#: src/dialog_mic_shy.c
+msgid "Playing your reply"
+msgstr ""
+
+#: src/dialog_mic_shy.c
+msgid "Hold the radio PTT and speak into the hand mic"
+msgstr ""
+
+#: src/dialog_mic_shy.c
+#, c-format
+msgid "Turn %d/%d"
+msgstr ""
+
+#: src/dialog_mic_shy.c
+msgid "You call first"
+msgstr ""
+
+#: src/dialog_mic_shy.c
+msgid "You"
+msgstr ""
+
+#: src/dialog_mic_shy.c
+msgid "Use only the radio PTT. The hand mic PTT can transmit."
+msgstr ""
+
+#: src/key_bindings.c
+msgid "APP Mic Shy"
+msgstr ""
+
+#: src/mic_shy.c
+msgid "First contact"
+msgstr ""
+
+#: src/mic_shy.c
+msgid "Name and town"
+msgstr ""
+
+#: src/mic_shy.c
+msgid "Call CQ"
+msgstr ""
+
+#: src/mic_shy.c
+msgid "No audio. Hold the radio PTT a little longer."
+msgstr ""
+
+#: src/mic_shy.c
+msgid "Very quiet. Check the hand mic and try again."
+msgstr ""
+
+#: src/mic_shy.c
+msgid "Speech unavailable. Hold the radio PTT to reply."
+msgstr ""
+
+#: src/mic_shy.c
+msgid "Cannot play recording"
+msgstr ""
+
+#: src/mic_shy.c
+msgid "Practice paused. Release the hand mic PTT."
+msgstr ""
+
+#: src/mic_shy.c
+msgid "20 second limit. Release the radio PTT."
+msgstr ""
+
+#: src/mic_shy.c
+msgid "Radio busy. Reopen Mic Shy on receive."
+msgstr ""
+
+#: src/mic_shy.c
+msgid "Stop the voice link and reopen Mic Shy."
+msgstr ""
+
+#: src/mic_shy.c
+msgid "No memory for recording"
+msgstr ""
+
+#: src/radio.c
+msgid "Mic Shy open"
+msgstr ""
+
 #: src/apps_menu.c
 msgid "Learn CW"
 msgstr "学习 CW"
@@ -906,6 +1015,24 @@ msgstr "美国 General"
 #: src/band_plan.c
 msgid "US Technician"
 msgstr "美国 Technician"
+
+#: src/base_notice.c
+#, c-format
+msgid ""
+"The base's version is not known.\n"
+"%s has to be written first."
+msgstr ""
+"基带版本未知.\n"
+"必须先写入 %s."
+
+#: src/base_notice.c
+#, c-format
+msgid ""
+"The base runs firmware %s.\n"
+"%s has to be written first."
+msgstr ""
+"基带固件版本为 %s.\n"
+"必须先写入 %s."
 
 #: src/birdie.c
 #, c-format
@@ -2078,7 +2205,7 @@ msgid "Cluster %s - %s"
 msgstr "集群 %s - %s"
 
 #: src/cluster_column.c src/dialog_cluster.c src/ft8_window.c src/knob_info.cpp
-#: src/radio_controls.cpp src/winlink_mail.c
+#: src/radio_controls.cpp src/settings_window.cpp src/winlink_mail.c
 msgid "All"
 msgstr "全部"
 
@@ -2114,6 +2241,82 @@ msgstr "一般"
 msgid "Poor"
 msgstr "差"
 
+#: src/custom_markers.cpp src/settings_window.cpp
+msgid "Cannot read saved markers"
+msgstr ""
+
+#: src/custom_markers.cpp
+msgid "Too many markers"
+msgstr ""
+
+#: src/custom_markers.cpp
+msgid "Invalid marker"
+msgstr ""
+
+#: src/custom_markers.cpp
+msgid "Name must fit in 24 UTF-8 bytes"
+msgstr ""
+
+#: src/custom_markers.cpp
+msgid "Trim spaces and avoid = + - @ at start"
+msgstr ""
+
+#: src/custom_markers.cpp
+msgid "Use printable names"
+msgstr ""
+
+#: src/custom_markers.cpp
+msgid "Frequency already marked in this region"
+msgstr ""
+
+#: src/custom_markers.cpp
+msgid "Expected a marker list"
+msgstr ""
+
+#: src/custom_markers.cpp
+msgid "Invalid marker row"
+msgstr ""
+
+#: src/custom_markers.cpp
+msgid "Invalid marker fields"
+msgstr ""
+
+#: src/custom_markers.cpp
+msgid "Settings storage unavailable"
+msgstr ""
+
+#: src/custom_markers.cpp
+msgid "Markers changed. Reload before saving"
+msgstr ""
+
+#: src/custom_markers.cpp
+msgid "Cannot encode markers"
+msgstr ""
+
+#: src/custom_markers.cpp
+msgid "Check dial and region"
+msgstr ""
+
+#: src/custom_markers.cpp
+msgid "Marker list full"
+msgstr ""
+
+#: src/custom_markers.cpp
+msgid "Marker already exists"
+msgstr ""
+
+#: src/custom_markers.cpp src/settings_window.cpp
+msgid "Use 1 to 24 UTF-8 bytes"
+msgstr ""
+
+#: src/custom_markers.cpp
+msgid "Region changed. Close and try again"
+msgstr ""
+
+#: src/custom_markers.cpp
+msgid "Select a saved marker"
+msgstr ""
+
 #: src/cw_encoder.c
 msgid "tuned away"
 msgstr "已调离"
@@ -2135,9 +2338,17 @@ msgid "key held 10 s"
 msgstr "电键按住 10 s"
 
 #: src/cw_encoder.c
+msgid "key held 19 s"
+msgstr "电键按住 19 s"
+
+#: src/cw_encoder.c
 #, c-format
-msgid "QRSS3 stopped: %s"
-msgstr "QRSS3 已停止: %s"
+msgid "%s stopped: %s"
+msgstr "%s 已停止: %s"
+
+#: src/cw_encoder.c src/cw_messages.c
+msgid "Opera"
+msgstr ""
 
 #: src/cw_encoder.c
 #, c-format
@@ -2238,6 +2449,14 @@ msgstr ""
 
 #: src/cw_messages.c
 msgid ""
+"Opera\n"
+"On"
+msgstr ""
+"Opera\n"
+"开"
+
+#: src/cw_messages.c
+msgid ""
 "QRSS3\n"
 "On"
 msgstr ""
@@ -2246,10 +2465,18 @@ msgstr ""
 
 #: src/cw_messages.c
 msgid ""
-"QRSS3\n"
+"QRSS6\n"
+"On"
+msgstr ""
+"QRSS6\n"
+"开"
+
+#: src/cw_messages.c
+msgid ""
+"QRSS\n"
 "Off"
 msgstr ""
-"QRSS3\n"
+"QRSS\n"
 "关"
 
 #: src/cw_messages.c
@@ -2296,6 +2523,13 @@ msgstr ""
 "停止"
 
 #: src/cw_messages.c
+#, c-format
+msgid ""
+"Opera\n"
+"OP%i"
+msgstr ""
+
+#: src/cw_messages.c
 msgid ""
 "Freq\n"
 "30/80 m"
@@ -2311,6 +2545,11 @@ msgid ""
 msgstr ""
 "频率\n"
 "%s"
+
+#: src/cw_messages.c
+#, c-format
+msgid "CW KEYER - #%06x Opera OP%i#"
+msgstr "CW 键控器 - #%06x Opera OP%i#"
 
 #: src/cw_messages.c
 #, c-format
@@ -2319,13 +2558,13 @@ msgstr "CW 键控器 - #%06x %i WPM#"
 
 #: src/cw_messages.c
 #, c-format
-msgid "CW KEYER - #%06x QRSS3 %s MHz#"
-msgstr "CW 键控器 - #%06x QRSS3 %s MHz#"
+msgid "CW KEYER - #%06x %s %s MHz#"
+msgstr "CW 键控器 - #%06x %s %s MHz#"
 
 #: src/cw_messages.c
 #, c-format
-msgid "CW KEYER - #%06x QRSS3: 30 m or 80 m#"
-msgstr "CW 键控器 - #%06x QRSS3: 30 m 或 80 m#"
+msgid "CW KEYER - #%06x %s: 30 m or 80 m#"
+msgstr "CW 键控器 - #%06x %s: 30 m 或 80 m#"
 
 #: src/cw_messages.c
 #, c-format
@@ -2393,8 +2632,20 @@ msgid "New: write the first message"
 msgstr "新建: 写第一条消息"
 
 #: src/cw_messages.c
+msgid ""
+"Opera cannot send\n"
+"this callsign"
+msgstr ""
+"Opera 无法发送\n"
+"此呼号"
+
+#: src/cw_messages.c
 msgid "On 30 m or 80 m only"
 msgstr "仅限 30 m 或 80 m"
+
+#: src/cw_messages.c
+msgid "Your callsign only"
+msgstr "仅发送您的呼号"
 
 #: src/cw_messages.c
 #, c-format
@@ -2404,22 +2655,22 @@ msgstr "时段 %s-%s"
 #: src/cw_messages.c
 #, c-format
 msgid ""
-"About %.0f s in QRSS3\n"
+"About %.0f s in %s\n"
 "Beacon: %s\n"
 "%s"
 msgstr ""
-"QRSS3 约 %.0f s\n"
+"约 %.0f s (%s)\n"
 "信标: %s\n"
 "%s"
 
 #: src/cw_messages.c
 #, c-format
 msgid ""
-"About %.0f min in QRSS3\n"
+"About %.0f min in %s\n"
 "Beacon: %s\n"
 "%s"
 msgstr ""
-"QRSS3 约 %.0f 分钟\n"
+"约 %.0f 分钟 (%s)\n"
 "信标: %s\n"
 "%s"
 
@@ -2451,33 +2702,43 @@ msgid "Empty message"
 msgstr "空消息"
 
 #: src/cw_messages.c
-msgid "QRSS3: in CW or CW-R only"
-msgstr "QRSS3: 仅限 CW 或 CW-R"
-
-#: src/cw_messages.c
-msgid "QRSS3: on 30 m or 80 m only"
-msgstr "QRSS3: 仅限 30 m 或 80 m"
-
-#: src/cw_messages.c
-msgid "QRSS3: split or TX shift on"
-msgstr "QRSS3: 异频或发射偏移已开"
+#, c-format
+msgid "Opera cannot send %s"
+msgstr "Opera 无法发送 %s"
 
 #: src/cw_messages.c
 #, c-format
-msgid "QRSS3: XIT is set (%+i Hz)"
-msgstr "QRSS3: XIT 已设置 (%+i Hz)"
+msgid "%s: in CW or CW-R only"
+msgstr "%s: 仅限 CW 或 CW-R"
+
+#: src/cw_messages.c
+#, c-format
+msgid "%s: on 30 m or 80 m only"
+msgstr "%s: 仅限 30 m 或 80 m"
+
+#: src/cw_messages.c
+#, c-format
+msgid "%s: split or TX shift on"
+msgstr "%s: 异频或发射偏移已开"
+
+#: src/cw_messages.c
+#, c-format
+msgid "%s: XIT is set (%+i Hz)"
+msgstr "%s: XIT 已设置 (%+i Hz)"
 
 #: src/cw_messages.c src/radio.c
 msgid "No TX"
 msgstr "不可发射"
 
 #: src/cw_messages.c
-msgid "QRSS3: frequency locked"
-msgstr "QRSS3: 频率已锁定"
+#, c-format
+msgid "%s: frequency locked"
+msgstr "%s: 频率已锁定"
 
 #: src/cw_messages.c
-msgid "QRSS3: not started"
-msgstr "QRSS3: 未启动"
+#, c-format
+msgid "%s: not started"
+msgstr "%s: 未启动"
 
 #: src/cw_messages.c
 msgid "Press Delete again to delete the message"
@@ -3996,6 +4257,16 @@ msgstr ""
 
 #: src/dialog_field.c
 msgid ""
+"Mountain\n"
+"Activity"
+msgstr ""
+
+#: src/dialog_field.c
+msgid "PEAK"
+msgstr ""
+
+#: src/dialog_field.c
+msgid ""
 "Lakes and\n"
 "Lagoons"
 msgstr ""
@@ -4428,6 +4699,54 @@ msgid "BAND\tACTIVITY\t\tSPOTS\tRBN\tHEARD YOU\t"
 msgstr "波段\t活动\t\t报告\tRBN\t听到你\t"
 
 #: src/dialog_field.c
+msgid "Competitions"
+msgstr ""
+
+#: src/dialog_field.c
+msgid ""
+"Contest\n"
+"calendar"
+msgstr ""
+
+#: src/dialog_field.c
+msgid "No contests saved for the next 8 days"
+msgstr ""
+
+#: src/dialog_field.c
+#, c-format
+msgid "Last sync %s UTC"
+msgstr ""
+
+#: src/dialog_field.c
+msgid "No calendar saved"
+msgstr ""
+
+#: src/dialog_field.c
+msgid "Press Sync while online"
+msgstr ""
+
+#: src/dialog_field.c
+msgid "Syncing contests..."
+msgstr ""
+
+#: src/dialog_field.c
+#, c-format
+msgid "Contest sync failed: %s"
+msgstr ""
+
+#: src/dialog_field.c
+msgid "8 DAYS"
+msgstr ""
+
+#: src/dialog_field.c
+msgid "WA7BNM Contest Calendar"
+msgstr ""
+
+#: src/dialog_field.c
+msgid "\tSTART UTC\tEND UTC\tCONTEST"
+msgstr ""
+
+#: src/dialog_field.c
 #, c-format
 msgid "%s LOGBOOK  %s  #FF2020 TEST#"
 msgstr "%s 日志  %s  #FF2020 测试#"
@@ -4615,8 +4934,8 @@ msgstr ", 第 %d/5 次重试"
 
 #: src/dialog_field.c
 #, c-format
-msgid "Lists: %d POTA, %d SOTA, %d WWBOTA, %d HOTA, %d WWFF, %d TOTA, %d WCA, %d MOTA, %d LH, %d LLOTA"
-msgstr "列表: %d POTA, %d SOTA, %d WWBOTA, %d HOTA, %d WWFF, %d TOTA, %d WCA, %d MOTA, %d LH, %d LLOTA"
+msgid "Lists: %d POTA %d SOTA %d WWBOTA %d HOTA %d WWFF %d TOTA %d WCA %d MOTA %d LH %d LLOTA %d GMA"
+msgstr "列表: %d POTA %d SOTA %d WWBOTA %d HOTA %d WWFF %d TOTA %d WCA %d MOTA %d LH %d LLOTA %d GMA"
 
 #: src/dialog_field.c
 #, c-format
@@ -4897,8 +5216,8 @@ msgid "%d aircraft   %d km"
 msgstr "%d 架飞机   %d km"
 
 #: src/dialog_flights.c
-msgid "airplanes.live, adsb.lol (ODbL)"
-msgstr "airplanes.live、adsb.lol（ODbL）"
+msgid "adsb.lol (ODbL)"
+msgstr "adsb.lol（ODbL）"
 
 #: src/dialog_flights.c
 msgid "No position: set the QTH locator in Settings > General, or plug in a GPS"
@@ -5041,7 +5360,7 @@ msgstr "无 - 耳机, TCI 或浏览器"
 msgid "   last over: "
 msgstr "   上次发送: "
 
-#: src/dialog_freedv.c
+#: src/dialog_field.c src/dialog_freedv.c
 msgid "Sync"
 msgstr "同步"
 
@@ -5460,7 +5779,7 @@ msgstr "DX 呼号:"
 msgid "QSO cleared"
 msgstr "QSO 已清除"
 
-#: src/dialog_meteo.c
+#: src/dialog_field.c src/dialog_meteo.c
 msgid "Now"
 msgstr "当前"
 
@@ -6317,6 +6636,23 @@ msgstr ""
 "锁定:\n"
 "关"
 
+#: src/dialog_svx.c
+msgid ""
+"Profile:\n"
+"None"
+msgstr ""
+"配置:\n"
+"无"
+
+#: src/dialog_svx.c
+#, c-format
+msgid ""
+"Profile:\n"
+"%.*s"
+msgstr ""
+"配置:\n"
+"%.*s"
+
 #: src/dialog_svx.c src/dialog_zello.c
 msgid ""
 "Talk via:\n"
@@ -6340,6 +6676,14 @@ msgid ""
 msgstr ""
 "SVX>RF:\n"
 "关"
+
+#: src/dialog_svx.c
+msgid ""
+"SVX>RF:\n"
+"Not on V2"
+msgstr ""
+"SVX>RF:\n"
+"V2 不可用"
 
 #: src/dialog_svx.c
 msgid ""
@@ -6462,6 +6806,10 @@ msgid "link is on"
 msgstr "链路已开启"
 
 #: src/dialog_svx.c
+msgid "SVX to RF: not from a V2 reflector, which is not encrypted: others could key your radio"
+msgstr "SVX 转射频: V2 反射器未加密, 不能使用: 他人可能使您的电台发射"
+
+#: src/dialog_svx.c
 msgid "SVX to RF"
 msgstr "SVX 转射频"
 
@@ -6508,6 +6856,10 @@ msgstr "SVX 链路: 若你的执照允许无人值守电台不发识别, 可关�
 #: src/dialog_svx.c
 msgid "Not set up: the radio's web page, SVXConnect"
 msgstr "未设置: 请在电台网页的 SVXConnect 中设置"
+
+#: src/dialog_svx.c
+msgid "Press Profile to choose a reflector"
+msgstr "按\"配置\"选择反射器"
 
 #: src/dialog_svx.c
 msgid "No talkgroups yet"
@@ -6584,6 +6936,26 @@ msgid "Certificate not valid yet: is the radio's clock right?"
 msgstr "证书尚未生效: 电台时钟是否正确?"
 
 #: src/dialog_svx.c
+msgid "No auth key: set it on the web page (SVXConnect)"
+msgstr "没有密钥 (auth key): 请在网页上设置 (SVXConnect)"
+
+#: src/dialog_svx.c
+msgid "The auth key does not fit: set it again on the web page"
+msgstr "密钥 (auth key) 不符: 请在网页上重新设置"
+
+#: src/dialog_svx.c
+msgid "V2: auth key, not encrypted"
+msgstr "V2: 密钥 (auth key), 未加密"
+
+#: src/dialog_svx.c
+msgid "V3: certificate, encrypted"
+msgstr "V3: 证书, 已加密"
+
+#: src/dialog_svx.c
+msgid "This profile is gone from the web page: choose another"
+msgstr "网页上已没有此配置: 请另选一个"
+
+#: src/dialog_svx.c
 msgid "Set up the reflector on the radio's web page: SVXConnect"
 msgstr "请在电台网页上设置反射器: SVXConnect"
 
@@ -6604,6 +6976,10 @@ msgid "nodes"
 msgstr "节点"
 
 #: src/dialog_svx.c
+msgid "not encrypted"
+msgstr "未加密"
+
+#: src/dialog_svx.c
 msgid "Connecting to the reflector"
 msgstr "正在连接反射器"
 
@@ -6622,6 +6998,10 @@ msgstr "请对手咪说话"
 #: src/dialog_svx.c
 msgid "No audio: talking on SVXConnect uses the hand mic"
 msgstr "无音频: 在 SVXConnect 上讲话使用手咪"
+
+#: src/dialog_svx.c
+msgid "MFK: choose a profile, press it to use it. Profile or ESC: back"
+msgstr "MFK: 选择配置, 按下: 使用. 配置或 ESC: 返回"
 
 #: src/dialog_svx.c
 msgid "Choose a talkgroup with the MFK to talk on it"
@@ -6646,6 +7026,20 @@ msgstr "SVXConnect: 请先在电台网页上设置反射器"
 #: src/dialog_svx.c
 msgid "SVXConnect: the helper could not start"
 msgstr "SVXConnect: 辅助程序无法启动"
+
+#: src/dialog_svx.c
+#, c-format
+msgid "Over to %s"
+msgstr "切换到 %s"
+
+#: src/dialog_svx.c
+#, c-format
+msgid "%s: press Connect"
+msgstr "%s: 按\"连接\""
+
+#: src/dialog_svx.c
+msgid "SVXConnect: choose a profile first"
+msgstr "SVXConnect: 请先选择配置"
 
 #: src/dialog_svx.c
 msgid "listened to only, not switchable (web page)"
@@ -6713,7 +7107,7 @@ msgstr "已存储"
 msgid "None: RX only"
 msgstr "无: 仅接收"
 
-#: src/dialog_wspr.c
+#: src/dialog_wspr.c src/settings_window.cpp
 msgid "None"
 msgstr "无"
 
@@ -7659,7 +8053,11 @@ msgstr "http://%s.local, 在同一网络的浏览器中打开"
 msgid "Web configurator"
 msgstr "网页配置"
 
-#: src/first_start.c src/knob_info.cpp
+#: src/first_start.c
+msgid "User manual"
+msgstr "手册"
+
+#: src/knob_info.cpp
 msgid "Manual"
 msgstr "手动"
 
@@ -7728,6 +8126,15 @@ msgstr ""
 #: src/freq_entry.c
 msgid "Incorrect freq"
 msgstr "频率错误"
+
+#: src/freq_entry.c
+#, c-format
+msgid "QO-100 on, dial %d.%03d MHz"
+msgstr "QO-100 已开, 频率 %d.%03d MHz"
+
+#: src/freq_entry.c
+msgid "Settings > General > QO-100"
+msgstr "设置 > 常规 > QO-100"
 
 #: src/freq_entry.c
 msgid "Freq in MHz"
@@ -11393,6 +11800,112 @@ msgstr ""
 "模式:\n"
 "NAVTEX"
 
+#: src/node.c
+msgid "Repeater off"
+msgstr ""
+
+#: src/node.c
+msgid "No TX here"
+msgstr ""
+
+#: src/node.c
+msgid "The radio stopped the transmission"
+msgstr ""
+
+#: src/node.c src/settings_window.cpp
+msgid "Repeater"
+msgstr ""
+
+#: src/node.c src/settings_window.cpp
+msgid "Reflector"
+msgstr ""
+
+#: src/node.c
+msgid "REPEATER"
+msgstr ""
+
+#: src/node.c
+msgid "The repeater's program does not start"
+msgstr ""
+
+#: src/node.c
+msgid "connecting"
+msgstr ""
+
+#: src/node.c
+#, c-format
+msgid "%s talks"
+msgstr ""
+
+#: src/node.c
+#, c-format
+msgid "%s, talkgroup %u"
+msgstr ""
+
+#: src/node_conf.c
+msgid "Not an address: a name, or a name:port"
+msgstr ""
+
+#: src/node_conf.c
+msgid "Letters, digits and - only, like ON0XXX-1"
+msgstr ""
+
+#: src/node_conf.c
+msgid "Not a talkgroup: a number from 1 up"
+msgstr ""
+
+#: src/node_conf.c
+msgid "The password is too long"
+msgstr ""
+
+#: src/node_conf.c
+msgid "The password has a character that cannot be sent"
+msgstr ""
+
+#: src/node_conf.c
+msgid "That is too long"
+msgstr ""
+
+#: src/node_conf.c
+msgid "The repeater's settings cannot be saved"
+msgstr ""
+
+#: src/node_rules.c
+msgid "On 4 m only through a transverter (Settings > General)"
+msgstr ""
+
+#: src/node_rules.c
+msgid "The transmit frequency is not on 10 m, 8 m, 6 m or 4 m"
+msgstr ""
+
+#: src/node_rules.c
+msgid "Only on 10 m, 8 m, 6 m and 4 m"
+msgstr ""
+
+#: src/node_rules.c
+msgid "Set the reflector's address first"
+msgstr ""
+
+#: src/node_rules.c
+msgid "Set the talkgroup first"
+msgstr ""
+
+#: src/node_rules.c
+msgid "Set the node callsign first"
+msgstr ""
+
+#: src/node_rules.c
+msgid "Set the squelch (SQL) first, it tells when a station is on"
+msgstr ""
+
+#: src/node_rules.c
+msgid "It transmits in LSB, USB, AM or FM only"
+msgstr ""
+
+#: src/node_rules.c
+msgid "Set your callsign first, it is sent as the CW ID"
+msgstr ""
+
 #: src/olivia_macro.c src/psk_macro.c
 msgid "CQ CQ CQ de <MYCALL> <MYCALL> <MYCALL> pse k"
 msgstr ""
@@ -11532,6 +12045,15 @@ msgid "TX power %0.0f W on battery"
 msgstr "电池供电, 发射功率 %0.0f W"
 
 #: src/radio.c
+#, c-format
+msgid "%s: QO-100 with two IFs"
+msgstr "%s: QO-100 使用两个中频"
+
+#: src/radio.c
+msgid "Use the radio's PTT key"
+msgstr "请用电台的 PTT 键"
+
+#: src/radio.c
 msgid "base: its pins or its line could not be opened"
 msgstr "基带: 无法打开引脚或串口"
 
@@ -11558,13 +12080,41 @@ msgid "base: TEST ONLY base, compressor and CESSB off, TX filter 300-3000 Hz"
 msgstr "基带: 仅供测试的基带, 压缩器和 CESSB 关闭, 发射滤波 300-3000 Hz"
 
 #: src/radio.c
+msgid "X6200: no reception on that IF"
+msgstr "X6200: 无法接收该中频"
+
+#: src/radio.c
+msgid "X6200 needs WR12 on HOST for it"
+msgstr "X6200 需要 WR12 接 HOST 口"
+
+#: src/radio.c
+msgid "X6100 receives only to 55 MHz"
+msgstr "X6100 只能接收至 55 MHz"
+
+#: src/radio.c
+msgid "X6200 transmits only to 55 MHz"
+msgstr "X6200 只能发射至 55 MHz"
+
+#: src/radio.c
+msgid "X6100 transmits only to 55 MHz"
+msgstr "X6100 只能发射至 55 MHz"
+
+#: src/radio.c
 msgid "Speaker always off: Settings > Audio"
 msgstr "扬声器始终关闭: 设置 > 音频"
+
+#: src/radio.c
+msgid "No tuner on QO-100"
+msgstr "QO-100 上不能用天调"
 
 #: src/radio.c
 #, c-format
 msgid "No tuner: %.1f W transverter"
 msgstr "无天调: %.1f W 变频器"
+
+#: src/radio.c
+msgid "No SWR scan on QO-100"
+msgstr "QO-100 上不能驻波扫描"
 
 #: src/radio.c
 #, c-format
@@ -11645,6 +12195,10 @@ msgstr "电池 %d%%: 约剩 %d 分钟"
 #, c-format
 msgid "Battery %d%%"
 msgstr "电池 %d%%"
+
+#: src/radio.c
+msgid "Battery level falling on DC"
+msgstr ""
 
 #: src/radio.c
 #, c-format
@@ -11990,6 +12544,10 @@ msgstr "配对码: #ffb020 %s#  (2 分钟)"
 msgid "Pairing paused %d min: three wrong codes. Settings > General > BROWSER REMOTE > Pair code gives one now"
 msgstr "配对暂停 %d 分钟: 三次代码错误. 设置 > 常规 > 浏览器远程 > 配对码 可立即获取新码"
 
+#: src/remote_server.c src/screen_main.c
+msgid "No bands available. Check Band group"
+msgstr ""
+
 #: src/remote_server.c
 msgid "mode: not on this radio"
 msgstr "模式: 本机不支持"
@@ -12105,6 +12663,18 @@ msgstr ""
 #, c-format
 msgid "%g Bd, %i Hz, Reverse %s"
 msgstr "%g Bd, %i Hz, 反向 %s"
+
+#: src/rtty_send.c
+msgid ""
+"Dial:\n"
+"Mark"
+msgstr ""
+
+#: src/rtty_send.c
+msgid ""
+"Dial:\n"
+"Carrier"
+msgstr ""
 
 #: src/rtty_send.c
 #, c-format
@@ -12328,12 +12898,13 @@ msgstr "全屏: 有应用打开时不可用"
 
 #: src/screen_main.c
 #, c-format
-msgid "Low battery, DC IN under %d V! Turning off in 30s."
-msgstr "电量低, DC IN 低于 %d V! 30 秒后关机."
+msgid "Low battery, DC IN under %d V! Turning off in %ds."
+msgstr "电量低, DC IN 低于 %d V! %d 秒后关机."
 
 #: src/screen_main.c
-msgid "Low battery! Turning off in 30s."
-msgstr "电量低! 30 秒后关机."
+#, c-format
+msgid "Low battery! Turning off in %ds."
+msgstr "电量低! %d 秒后关机."
 
 #: src/screen_rec.c
 #, c-format
@@ -12772,6 +13343,27 @@ msgid "TX shift %s, kHz"
 msgstr "发射偏移 %s, kHz"
 
 #: src/settings_window.cpp
+#, c-format
+msgid ""
+"Dial %d.%03d\n"
+"to %d.%03d MHz"
+msgstr ""
+"频率 %d.%03d\n"
+"至 %d.%03d MHz"
+
+#: src/settings_window.cpp
+msgid "RX IF of 10489.500, MHz"
+msgstr "10489.500 的接收中频, MHz"
+
+#: src/settings_window.cpp
+msgid "TX IF of 2400.000, MHz"
+msgstr "2400.000 的发射中频, MHz"
+
+#: src/settings_window.cpp
+msgid "Satellite frequencies"
+msgstr "卫星频率"
+
+#: src/settings_window.cpp
 msgid "Spectrum"
 msgstr "频谱"
 
@@ -12916,7 +13508,7 @@ msgstr "字体"
 
 #: src/settings_window.cpp
 msgid ""
-" Sony Sketch \n"
+" Hack \n"
 " Roboto \n"
 " DejaVu"
 msgstr ""
@@ -13139,6 +13731,50 @@ msgid "Forget all"
 msgstr "全部忘记"
 
 #: src/settings_window.cpp
+msgid "Not set"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Password set"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Off: nothing is keyed, nothing is sent"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Not confirmed"
+msgstr "未确认"
+
+#: src/settings_window.cpp
+msgid "Confirmed"
+msgstr "已确认"
+
+#: src/settings_window.cpp
+msgid "None yet"
+msgstr "暂无"
+
+#: src/settings_window.cpp
+msgid "Turn the repeater on first"
+msgstr "请先开启中继"
+
+#: src/settings_window.cpp
+msgid "The reflector showed no CA yet"
+msgstr "反射器尚未出示 CA"
+
+#: src/settings_window.cpp
+msgid "Does the sysop give this SHA-256?"
+msgstr "管理员给出的 SHA-256 是这个吗?"
+
+#: src/settings_window.cpp
+msgid "SHA-256 of the CA you confirmed"
+msgstr "已确认 CA 的 SHA-256"
+
+#: src/settings_window.cpp
+msgid "Yes, it is the same"
+msgstr "是, 相同"
+
+#: src/settings_window.cpp
 msgid "no client"
 msgstr "无客户端"
 
@@ -13256,6 +13892,18 @@ msgid "Not a place: degrees (50.85, 4.35) or a locator (JO20ft)"
 msgstr "不是地点: 请用度数 (50.85, 4.35) 或网格 (JO20ft)"
 
 #: src/settings_window.cpp
+msgid "Name or address, :port if not 5300"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Empty: the station's callsign"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Empty: a certificate"
+msgstr ""
+
+#: src/settings_window.cpp
 msgid "Auto ("
 msgstr "自动 ("
 
@@ -13305,6 +13953,14 @@ msgstr ""
 " 美制 "
 
 #: src/settings_window.cpp
+msgid "Default (no filter)"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Band group"
+msgstr ""
+
+#: src/settings_window.cpp
 msgid "First-start guide"
 msgstr "首次启动向导"
 
@@ -13319,6 +13975,14 @@ msgstr "独立 VFO"
 #: src/settings_window.cpp
 msgid "Mode from band plan"
 msgstr "按波段规划选模式"
+
+#: src/settings_window.cpp
+msgid "Band keys follow current mode"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Main dial follows mode"
+msgstr ""
 
 #: src/settings_window.cpp
 msgid "S-METER CALIBRATION"
@@ -13391,6 +14055,58 @@ msgid "Zone"
 msgstr "时区"
 
 #: src/settings_window.cpp
+msgid "Only for a modified battery pack"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Enable 10 W"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid ""
+"Off\n"
+"Transmit, from the reflector\n"
+"Receive, to the reflector\n"
+"Simplex, both in turn"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Reflector's CA"
+msgstr "反射器 CA"
+
+#: src/settings_window.cpp
+msgid "Show"
+msgstr "显示"
+
+#: src/settings_window.cpp
+msgid "Node callsign"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "The station's"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Talkgroup"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "None: a certificate"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "TX time limit"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "CW ID every, 0 none"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "CTCSS tone, FM"
+msgstr ""
+
+#: src/settings_window.cpp
 msgid "STATION"
 msgstr "电台"
 
@@ -13413,6 +14129,10 @@ msgstr "控制"
 #: src/settings_window.cpp
 msgid "Accel. onset"
 msgstr "加速起点"
+
+#: src/settings_window.cpp
+msgid "10 W - modified pack only"
+msgstr ""
 
 #: src/settings_window.cpp
 msgid "Per band S-meter cal"
@@ -13445,6 +14165,10 @@ msgstr "TCI 服务器"
 #: src/settings_window.cpp
 msgid "BROWSER REMOTE"
 msgstr "浏览器远程"
+
+#: src/settings_window.cpp
+msgid "SVXLINK REPEATER"
+msgstr ""
 
 #: src/settings_window.cpp
 msgid "TEXT LOG"
@@ -13970,6 +14694,97 @@ msgid "S-METER"
 msgstr "S 表"
 
 #: src/settings_window.cpp
+msgid "Region changed. Reopen markers"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Confirm?"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Marker deleted"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Marker saved"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Saved. Custom markers off"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "CUSTOM MARKERS"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Marker"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Frequency (Hz)"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Use dial"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Show in"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid ""
+"All regions\n"
+"Region 1\n"
+"Region 2\n"
+"Region 3"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Colour"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid ""
+"Yellow\n"
+"Green\n"
+"Orange\n"
+"Pink\n"
+"Blue\n"
+"White"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Reload"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Marker saved. Custom markers off"
+msgstr ""
+
+#: src/settings_window.cpp
+#, c-format
+msgid "Frequency (Hz)    Dial step %s"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Edit marker"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Delete marker?"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "All regions"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Custom markers hidden"
+msgstr ""
+
+#: src/settings_window.cpp
 msgid "BACKLIGHT"
 msgstr "背光"
 
@@ -14054,12 +14869,32 @@ msgid "WATERFALL"
 msgstr "瀑布"
 
 #: src/settings_window.cpp
+msgid "Cursor"
+msgstr "光标"
+
+#: src/settings_window.cpp
 msgid "Smooth scroll"
 msgstr "平滑滚动"
 
 #: src/settings_window.cpp
 msgid "MAIN SCREEN"
 msgstr "主屏幕"
+
+#: src/settings_window.cpp
+msgid "Calling marks"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Custom markers"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Edit markers"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Hold VOL to mark"
+msgstr ""
 
 #: src/settings_window.cpp
 msgid "Cluster spots"
@@ -14072,6 +14907,10 @@ msgstr "集群侧栏"
 #: src/settings_window.cpp
 msgid "Broadcast names"
 msgstr "广播电台名称"
+
+#: src/settings_window.cpp
+msgid "Band name from list"
+msgstr ""
 
 #: src/settings_window.cpp
 msgid "S-meter type"
@@ -14143,6 +14982,10 @@ msgstr ""
 " % + V "
 
 #: src/settings_window.cpp
+msgid "Low external voltage"
+msgstr "外接电源电压过低"
+
+#: src/settings_window.cpp
 msgid "Frequency"
 msgstr "频率"
 
@@ -14157,6 +15000,20 @@ msgid ""
 msgstr ""
 " 频谱 \n"
 " 频率栏 "
+
+#: src/settings_window.cpp
+msgid "CW bar position"
+msgstr "CW 调谐条位置"
+
+#: src/settings_window.cpp
+msgid ""
+" Top \n"
+" Middle \n"
+" Bottom "
+msgstr ""
+" 顶部 \n"
+" 中间 \n"
+" 底部 "
 
 #: src/settings_window.cpp
 msgid "INTERFACE"
@@ -14359,6 +15216,18 @@ msgstr ""
 #: src/settings_window.cpp
 msgid "Network name"
 msgstr "网络名称"
+
+#: src/settings_window.cpp
+msgid "Enter name"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "New at dial"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Enter a positive frequency in Hz"
+msgstr ""
 
 #: src/settings_window.cpp
 msgid "Name"
@@ -14622,6 +15491,16 @@ msgstr "v%s 已发布; 其 SD 卡镜像包含 %s"
 #, c-format
 msgid "v%s is available. Install downloads it and restarts the radio software."
 msgstr "v%s 可用. 安装将下载并重启电台软件."
+
+#: src/settings_window.cpp
+#, c-format
+msgid "v%s is out, its update for this radio is not there yet. Check again later."
+msgstr ""
+
+#: src/settings_window.cpp
+#, c-format
+msgid "v%s has no update for this radio."
+msgstr ""
 
 #: src/settings_window.cpp
 msgid "Install"
@@ -16911,8 +17790,22 @@ msgstr "守听: 有电台点对点 (P2P) 呼叫 %s 时 Pat 应答, 频率 %s, %s
 
 #: src/winlink_mail.c
 #, c-format
+msgid ""
+"Heard: %s\n"
+"Last call: %s"
+msgstr ""
+"听到: %s\n"
+"上次呼叫: %s"
+
+#: src/winlink_mail.c
+#, c-format
 msgid "Last call: %s"
 msgstr "上次呼叫: %s"
+
+#: src/winlink_mail.c
+#, c-format
+msgid "Heard: %s"
+msgstr "听到: %s"
 
 #: src/winlink_mail.c
 msgid "Only with you at the radio: listening ends as this app closes or another opens, the dial or the mode changes, the screen goes dark, Winlink goes off or the radio restarts. Tune and set the power first: every check of a connection applies."
@@ -17157,6 +18050,22 @@ msgid ""
 "Off"
 msgstr ""
 "守听:\n"
+"关"
+
+#: src/winlink_mail.c
+msgid ""
+"Monitor:\n"
+"On"
+msgstr ""
+"监听:\n"
+"开"
+
+#: src/winlink_mail.c
+msgid ""
+"Monitor:\n"
+"Off"
+msgstr ""
+"监听:\n"
 "关"
 
 #: src/winlink_mail.c

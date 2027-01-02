@@ -122,8 +122,8 @@ sed -i "s|^\$(eval \$(cmake-package))|${GUI_VAR}_CONF_OPTS += -DHW_BACKEND=$MODE
 grep -q "^${GUI_VAR}_CONF_OPTS += -DHW_BACKEND=$MODEL" $GUI_MK
 
 echo "== Pat, the Winlink client (tools/pat/build.sh): one static ARMv7 binary for both radios"
-# Built with its own pinned Go (buildroot's is too old for it) and kept in $HOME/.cache/openx6x00;
-# the GUI's CMake installs it as /usr/bin/pat, so it is in the image and in the update bundle
+# tools/pat/build.sh applies the full patch series, including prediction power (0018) and slim
+# rmslist (0019). CMake installs this cached binary as /usr/bin/pat in the image and update bundle.
 PAT_BIN=$(bash $GUI/tools/pat/build.sh)
 [ -x "$PAT_BIN" ]
 sed -i "/_CONF_OPTS += -DPAT_BINARY=/d" $GUI_MK
@@ -135,6 +135,12 @@ grep -q "boost fftw-single" $GUI_MK || sed -i "s,^${GUI_VAR}_DEPENDENCIES = \(.*
 grep -q "^BR2_PACKAGE_BOOST=y" $DEFCONFIG || echo "BR2_PACKAGE_BOOST=y" >> $DEFCONFIG
 grep -q "^BR2_PACKAGE_LIBDRM=y" $DEFCONFIG || echo "BR2_PACKAGE_LIBDRM=y" >> $DEFCONFIG
 grep -q "^BR2_PACKAGE_CA_CERTIFICATES=y" $DEFCONFIG || echo "BR2_PACKAGE_CA_CERTIFICATES=y" >> $DEFCONFIG
+# Plain WireGuard on both radios. BusyBox already provides ip link, addr, route and rule.
+grep -q "^BR2_PACKAGE_WIREGUARD_TOOLS=y" $DEFCONFIG || echo "BR2_PACKAGE_WIREGUARD_TOOLS=y" >> $DEFCONFIG
+# NetworkManager's hotspot uses the supplicant for AP mode and dnsmasq for DHCP.
+for o in WPA_SUPPLICANT_AP_SUPPORT DNSMASQ DNSMASQ_DHCP; do
+    grep -q "^BR2_PACKAGE_${o}=y" $DEFCONFIG || echo "BR2_PACKAGE_${o}=y" >> $DEFCONFIG
+done
 # Python's ssl module and the openssl command: HTTPS from the helpers (spots, QRZ, GitHub) and the
 # web server's certificate; the upstream defconfig left both out, HTTPS failed silently
 grep -q "^BR2_PACKAGE_PYTHON3_SSL=y" $DEFCONFIG || echo "BR2_PACKAGE_PYTHON3_SSL=y" >> $DEFCONFIG
@@ -218,7 +224,8 @@ if [ $MODEL = x6200 ]; then
     # (buildroot/x6200/rtw88, README.md there)
     cp $GUI/buildroot/x6200/rtw88/*.patch $EXT/package/rtw88/
     # U-Boot 2023.01 (the X6200's; the X6100 builds 2026.07): the SPL's CPU PLL change, for the X6200s that stay dark
-    # with the card in (issue #47; buildroot/x6200/uboot). buildroot applies what is in BR2_GLOBAL_PATCH_DIR
+    # with the card in (issue #47; buildroot/x6200/uboot). buildroot applies what is in BR2_GLOBAL_PATCH_DIR. The card
+    # image has another SPL in place of this one (buildroot/x6200/spl, below)
     grep -qF 'BR2_GLOBAL_PATCH_DIR="$(BR2_EXTERNAL_X6200_PATH)/board/X6200/patches"' $DEFCONFIG
     # This directory belongs to this overlay. Drop any patch left there by an earlier build.
     uboot_patches=$EXT/board/X6200/patches/uboot
@@ -230,8 +237,10 @@ if [ $MODEL = x6200 ]; then
     done
     sed -i "s/BR2_EXTERNAL_X6100_PATH/BR2_EXTERNAL_X6200_PATH/" $BOARD/device_table.txt 2>/dev/null || true
 fi
-# PulseAudio 16.1's hands-free fix (buildroot/pulseaudio): each AT command of an RFCOMM read in turn, as PulseAudio
-# 17; a headset that sends two at once (F4OLI's Monster Blaster Micro) never got HFP. Next to the tree's own patches
+# PulseAudio 16.1's hands-free fixes (buildroot/pulseaudio), next to the tree's own patches. 0100: each AT command of an
+# RFCOMM read in turn, as PulseAudio 17; a headset that sends two at once (F4OLI's Monster Blaster Micro) never got HFP.
+# 0101: a headset's call button is a D-Bus signal, the radio's PTT with its mic; its mic is not left at 0 once muted
+# 0102: a command that ends with two carriage returns; a BHM-79's button was lost, which could leave the radio on the air
 cp $GUI/buildroot/pulseaudio/*.patch $BR/buildroot/package/pulseaudio/
 grep -q "^default-sample-rate = 44100" $BOARD/rootfs-overlay/etc/pulse/daemon.conf
 rm -f $BOARD/rootfs-overlay/etc/init.d/S01create_data   # S00adata does it, with the repair
@@ -291,7 +300,7 @@ grep -q "cpu-supply" $DTS || printf '\n&cpu0 {\n\tcpu-supply = <&reg_dcdc3>;\n};
 grep -A1 "^&cpu0" $DTS
 
 grep -q "^BR2_ROOTFS_DEVICE_TABLE=" $DEFCONFIG || echo "BR2_ROOTFS_DEVICE_TABLE=\"system/device_table.txt \$(BR2_EXTERNAL_${M}_PATH)/board/$M/linux/device_table.txt\"" >> $DEFCONFIG
-for o in CONFIG_USB_NET_RNDIS_HOST=m CONFIG_IP_ADVANCED_ROUTER=y CONFIG_IP_MULTIPLE_TABLES=y; do
+for o in CONFIG_USB_NET_RNDIS_HOST=m CONFIG_IP_ADVANCED_ROUTER=y CONFIG_IP_MULTIPLE_TABLES=y CONFIG_WIREGUARD=y; do
     grep -q "^$o" $KERNEL_DEFCONFIG || echo "$o" >> $KERNEL_DEFCONFIG
 done
 
@@ -323,6 +332,15 @@ if [ $MODEL = x6200 ]; then
     rm -rf $BR/build/target/usr/share/x6100/base    # an earlier build's: buildroot never removes what it put there
 fi
 
+if [ $MODEL = x6200 ]; then
+    # The card's SPL, the boot loader's first stage: U-Boot 2017.11's, for the X6200s that stay dark with the card in
+    # (issue #47), built from source on every run and written into the finished image at the end. Here, before the long
+    # part: the build stops when U-Boot's tarball or the compiler cannot be fetched, or one byte of the SPL is another
+    echo "== The card's SPL: U-Boot 2017.11's (buildroot/x6200/spl/build.sh)"
+    X6200_SPL=$(bash $GUI/buildroot/x6200/spl/build.sh)
+    [ -s "$X6200_SPL" ]
+fi
+
 echo "== Configure"
 cd $BR && bash ./br_config.sh
 
@@ -337,6 +355,21 @@ XARA_BIN=$(CC=$XARA_CC bash $GUI/tools/xara/build.sh)
 sed -i "/_CONF_OPTS += -DXARA_BINARY=/d" $GUI_MK
 sed -i "s|^\$(eval \$(cmake-package))|${GUI_VAR}_CONF_OPTS += -DXARA_BINARY=$XARA_BIN\n&|" $GUI_MK
 grep -q "^${GUI_VAR}_CONF_OPTS += -DXARA_BINARY=$XARA_BIN" $GUI_MK
+
+echo "== Data2G, the experimental Winlink modem (tools/data2g/build.sh)"
+(cd $BR/build && make zlib)
+DATA2G_BIN=$(CXX=$BR/build/host/bin/arm-buildroot-linux-gnueabihf-g++ bash $GUI/tools/data2g/build.sh)
+[ -x "$DATA2G_BIN" ]
+sed -i "/_CONF_OPTS += -DDATA2G_BINARY=/d" $GUI_MK
+sed -i "s|^\$(eval \$(cmake-package))|${GUI_VAR}_CONF_OPTS += -DDATA2G_BINARY=$DATA2G_BIN\n&|" $GUI_MK
+grep -q "^${GUI_VAR}_CONF_OPTS += -DDATA2G_BINARY=$DATA2G_BIN" $GUI_MK
+
+# Headless VerityRF uses the pinned Rust toolchain installed above.
+VERITYRF_BIN=$(CC=$XARA_CC bash $GUI/tools/verityrf/build.sh)
+[ -x "$VERITYRF_BIN" ]
+sed -i "/_CONF_OPTS += -DVERITYRF_BINARY=/d" $GUI_MK
+sed -i "s|^\$(eval \$(cmake-package))|${GUI_VAR}_CONF_OPTS += -DVERITYRF_BINARY=$VERITYRF_BIN\n&|" $GUI_MK
+grep -q "^${GUI_VAR}_CONF_OPTS += -DVERITYRF_BINARY=$VERITYRF_BIN" $GUI_MK
 
 echo "== Mercury Current, the opt-in Mercury 1.9.27 (third-party/mercury-current/source.py): its pinned source"
 # Upstream's tarball, kept in $HOME/.cache/openx6x00 with its SHA-256, unpacked and patched there; the GUI's CMake
@@ -372,6 +405,15 @@ sed -i "/_CONF_OPTS += -DSVXCONNECT_BINARY=/d" $GUI_MK
 sed -i "s|^\$(eval \$(cmake-package))|${GUI_VAR}_CONF_OPTS += -DSVXCONNECT_BINARY=$SVX_BIN\n&|" $GUI_MK
 grep -q "^${GUI_VAR}_CONF_OPTS += -DSVXCONNECT_BINARY=$SVX_BIN" $GUI_MK
 
+echo "== hfcast-predict, the Winlink gateway list's prediction server (tools/hfcast/build.sh): one ARMv7 binary, linked with this tree's gcc"
+# Built with XARA's pinned Rust and cached beside it. The toolchain step above provides $XARA_CC.
+# CMake installs /usr/bin/hfcast-predict. The operator supplies the CCIR maps at run time.
+HFCAST_BIN=$(CC=$XARA_CC bash $GUI/tools/hfcast/build.sh)
+[ -x "$HFCAST_BIN" ]
+sed -i "/_CONF_OPTS += -DHFCAST_BINARY=/d" $GUI_MK
+sed -i "s|^\$(eval \$(cmake-package))|${GUI_VAR}_CONF_OPTS += -DHFCAST_BINARY=$HFCAST_BIN\n&|" $GUI_MK
+grep -q "^${GUI_VAR}_CONF_OPTS += -DHFCAST_BINARY=$HFCAST_BIN" $GUI_MK
+
 echo "== Build"
 cd $BR/build
 # U-Boot's release tarball comes from ftp.denx.de (buildroot's mirror has the X6100's 2026.07, not the X6200's
@@ -403,10 +445,12 @@ if [ $MODEL = x6100 ]; then
     # A U-Boot configured here before its defconfig turned mkeficapsule off is configured again
     grep -qs "^CONFIG_TOOLS_MKEFICAPSULE=y" $BR/build/build/uboot-2026.07/.config && make uboot-dirclean
 fi
-# An X6200 kernel configured here before its defconfig had the temperature sensor's driver is configured again
-if [ $MODEL = x6200 ] && ls $BR/build/build/linux-[0-9]*/.config > /dev/null 2>&1 \
-        && ! grep -qs "^CONFIG_SUN4I_GPADC=y" $BR/build/build/linux-[0-9]*/.config; then
-    make linux-dirclean
+# A kernel configured here before WireGuard or the X6200's temperature sensor needs configuring again.
+if ls $BR/build/build/linux-[0-9]*/.config > /dev/null 2>&1; then
+    if ! grep -qs "^CONFIG_WIREGUARD=y" $BR/build/build/linux-[0-9]*/.config ||
+            { [ $MODEL = x6200 ] && ! grep -qs "^CONFIG_SUN4I_GPADC=y" $BR/build/build/linux-[0-9]*/.config; }; then
+        make linux-dirclean
+    fi
 fi
 # A kernel built here before its board's DTS named the processor's supply (cpu-supply, above) builds its device tree
 # again: buildroot copies the DTS into the kernel's tree at the kernel's build step only, so the card image kept the
@@ -416,6 +460,10 @@ if ls $BR/build/build/linux-[0-9]*/.config > /dev/null 2>&1 && [ -f $BR/build/im
     make linux-rebuild
 fi
 uboot_source
+# Only NetworkManager starts dnsmasq, bound to the hotspot, and stops it on disconnect.
+# Install before the first image build so the standalone service never goes into an image.
+make dnsmasq
+rm -f target/etc/init.d/S80dnsmasq
 make lame mpg123
 make libsndfile-dirclean
 # A package patched after an earlier build here is built again: buildroot applies patches at extraction only
@@ -445,10 +493,14 @@ if ls -d $BR/build/build/ft8lib-*/ > /dev/null 2>&1 \
         && ! grep -qs "0001-hashtable-init-clear-the-whole-table" $BR/build/build/ft8lib-*/.applied_patches_list; then
     make ft8lib-dirclean
 fi
-# PulseAudio with its hands-free fix (buildroot/pulseaudio), also in a tree that built it before
-if ls -d $BR/build/build/pulseaudio-[0-9]*/ > /dev/null 2>&1 \
-        && ! grep -qs "0100-bluetooth-backend-native-each-AT-command" $BR/build/build/pulseaudio-[0-9]*/.applied_patches_list; then
-    make pulseaudio-dirclean
+# PulseAudio with its hands-free fixes (buildroot/pulseaudio), also in a tree that built it before, with one of them or none
+if ls -d $BR/build/build/pulseaudio-[0-9]*/ > /dev/null 2>&1; then
+    for patch in $GUI/buildroot/pulseaudio/*.patch; do
+        if ! grep -qsF "/$(basename "$patch")" $BR/build/build/pulseaudio-[0-9]*/.applied_patches_list; then
+            make pulseaudio-dirclean
+            break
+        fi
+    done
 fi
 # ffmpeg configured with another list of parts than the one in the defconfig now (ffmpeg's own config.h says what
 # it was built with): buildroot builds a package once and never looks at its options again
@@ -551,6 +603,8 @@ rm -rf $BR/build/target/usr/sbin/x6200_gui $BR/build/target/usr/share/x6200
 # and the RS theme the GUI installed up to v0.3.5 (cut from an Icom RS-BA1 screenshot: not shipped any more)
 rm -rf $BR/build/target/usr/share/x6100/themes
 make
+grep -q '^CONFIG_WIREGUARD=y' $BR/build/build/linux-[0-9]*/.config
+test -x $BR/build/target/usr/bin/wg
 
 echo "== Update bundle (tools/update/mkbundle.py): what x6100-update installs on a running radio"
 # Signed with $UPDATE_KEY (default: $HOME/.config/openx6x00/update-key.pem, so inside the container
@@ -571,6 +625,12 @@ echo "   ft8_lib ${FT8LIB_VER:0:7}: /usr/lib/libft8.so $(sha256sum $BR/build/tar
 python3 $GUI/tools/update/mkbundle.py --target $BR/build/target --manifest $(ls -d $BR/build/build/$GUI_PKG-*/install_manifest.txt | head -1) \
     --version $VER --model $MODEL --out $BR/build/images/$OUT-v$VER-update.tar.gz $KEYARG
 
+if [ $MODEL = x6200 ]; then
+    # After the last make, which writes sdcard.img anew with the SPL of buildroot's own U-Boot 2023.01: 24576 bytes at
+    # byte 8192 are replaced, and U-Boot 2023.01 and all that follows it stay
+    echo "== The card image's SPL: U-Boot 2017.11's (buildroot/x6200/spl/put.sh)"
+    bash $GUI/buildroot/x6200/spl/put.sh "$X6200_SPL" $BR/build/images/sdcard.img
+fi
 cp $BR/build/images/sdcard.img $BR/build/images/$OUT-local-sdcard.img
 ls -la $BR/build/images/$OUT-local-sdcard.img
 [ -n "$UPSTREAM_NOTE" ] && printf '%s\n' "$UPSTREAM_NOTE"     # again, after the long log

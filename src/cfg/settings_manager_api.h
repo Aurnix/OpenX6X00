@@ -92,9 +92,17 @@ bool cfg_tx_scan_range(int32_t freq, int32_t *lo, int32_t *hi);
 /* The band the radio is on is one it can use (band_use over its edges); true between bands */
 bool cfg_band_usable(void);
 
-/* The base's HW_CAP_* bits (radio_caps()), from radio.c once hw_start() ran: the LO offsets (cfg_mode_lo_offset,
- * cfg_mode_tx_lo_offset) are computed again from them. None until then */
+/* The base's HW_CAP_* bits (radio_caps()), from radio.c once hw_start() ran, and again when they changed: the LO
+ * offsets (cfg_mode_lo_offset, cfg_mode_tx_lo_offset) and the Iambic mode in use (cp_iambic_mode) are computed again
+ * from them. None until then */
 void cfg_hw_caps_set(uint32_t caps);
+
+/* The carrier's distance from the dial, Hz, in USB and USB-D and in LSB and LSB-D (#495): RTTY with its dial on the
+ * mark. Not saved, 0 from the start; cfg_carrier_offset and the LO offsets are computed again from it. It moves no
+ * oscillator by itself: radio_set_carrier_offset does both, and is what to call. GUI thread */
+void cfg_carrier_offset_set(int32_t usb, int32_t lsb);
+/* The same in a mode, 0 out of the sidebands: the carrier is at the dial plus this. Any thread */
+int32_t cfg_carrier_offset_for(int32_t mode);
 
 // Persist all pending deferred writes immediately.
 void cfg_api_flush_all(void);
@@ -105,17 +113,40 @@ void cfg_api_start_flush_thread(void);
 void cfg_api_stop_flush_thread(void);
 
 // --- Band switching ---
-// Load the next/previous band above/below current frequency.
+// Hardware recovery moves to a usable band even when the user's selection is empty.
 void cfg_band_load_next(bool up);
+// Physical and browser BAND keys. Use the built-in plan, excluding display-only rows.
+// False if the selected group has no available rows or the list could not be read.
+bool cfg_band_key(bool up, int (*plan_type)(int32_t));
+// Closed Hz interval containing the probe or the nearest one in the direction of travel.
+typedef bool (*cfg_dial_span_fn)(int32_t probe, int type, bool up, int32_t *lo, int32_t *hi, bool *covered);
+// True consumes the detent, including a stop at the end of the plan. False uses ordinary tuning.
+bool cfg_main_dial(int32_t here, int32_t proposed, int32_t step, bool allow_jump, cfg_dial_span_fn span);
 
-/* TX power in W (p_pwr, 0.1..BOARD_PWR_MAX), saved and applied as Settings does it */
+/* Waterfall Cursor (cfg_wf_cursor, #243, cursor_tune.h). GUI thread, but cfg_cursor_on: any */
+/* It is on, and the base can listen away from its LO: false on every other base, whatever was chosen */
+bool cfg_cursor_on(void);
+/* The dial's frequency as the main dial sets it, in receive: with Cursor the LO stays where it is as long as the line
+ * keeps inside the span received (cfg_main_dial does the same). Without, as cparam_i_set(cfg_fg_freq) */
+void cfg_dial_set(int32_t freq);
+/* The LO less the frequency the picture is centred on, Hz: a step of the dial finer than the IF shift's moves the LO
+ * by less than that, and the picture stays */
+int32_t cfg_cursor_lo_off(void);
+/* The zoom changed: with the line out of the narrower span the LO goes under it */
+void cfg_cursor_fit(void);
+
+/* TX power in W (p_pwr, 0.1..cfg_pwr_max_get()), saved and applied as Settings does it */
 void cfg_pwr_set(float watts);
 
-/* The highest TX power in W that can be set (BOARD_PWR_MAX; on battery BOARD_PWR_MAX_BAT).
+/* The supply limit in W (external, stock battery or modified battery).
  * Only later settings are clipped to it: the power already set is left as it is. The get is the top in force: a
  * transverter's TX power limit under it too (cfg_pwr_xvtr_set) */
 void cfg_pwr_max_set(float watts);
 float cfg_pwr_max_get(void);
+
+/* Full scale of the PWR controls. Keep the usual drive percentages on a stock battery,
+ * extending the scale only when the supply permits more than the external rating. */
+float cfg_pwr_scale_max(void);
 
 /* What cfg_pwr_xvtr_set did to PWR */
 typedef enum {
@@ -165,6 +196,8 @@ bool cfg_band_dial_put(const cfg_band_dial_t *d);
  * broadcast and airband, NFM where only the WR12 receives */
 int32_t cfg_default_mode(int32_t freq);
 
+/* First matching name on the web Bands page, including inactive bands. False if there is no name. */
+bool cfg_band_name_at(int32_t freq, char *buf, size_t size);
 /* The active bands, lowest first: start and stop in Hz and the name of each, up to max; returns how many */
 int cfg_bands_active(int32_t *start, int32_t *stop, char (*names)[16], int max);
 /* The same with the bands' ids (ids may be NULL) */

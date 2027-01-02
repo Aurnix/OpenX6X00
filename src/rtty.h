@@ -27,7 +27,7 @@ void rtty_put_audio_samples(unsigned int n, float *samples);
 void rtty_set_state(rtty_state_t state);
 /* RTTY's next opening on this rate (in 1/100 baud: 4545), shift (Hz) and reverse, as a shortcut opens it (GhostNet's
  * RTTY window): set when it opens (rtty_set_state from RTTY_OFF), not saved, and the operator's own back when it
- * closes. Before main_screen_action(ACTION_APP_RTTY). LVGL thread */
+ * closes. Before main_screen_start_rtty_at(). LVGL thread */
 void rtty_open_with(uint16_t rate, uint16_t shift, bool reverse);
 
 /* Tuning scope: the last RTTY_SCOPE_LEN samples through the mark (x) and space (y) filters,
@@ -50,8 +50,17 @@ int rtty_preset_now(void);
  * transmitter from its next transmission (as after a knob). LVGL thread */
 void rtty_preset_set(int preset);
 
+/* What the dial shows while RTTY is open (#495), saved: true the mark's radio frequency, which is then the logged one
+ * too, the carrier the mark's tone off it, below in USB and above in LSB; false, the default, the carrier's, as in SSB.
+ * Set, the number on the dial stays and the carrier moves (at the end of a transmission of ours). LVGL thread */
+bool rtty_mark_dial(void);
+void rtty_mark_dial_set(bool on);
+
 float rtty_change_rate(int16_t df);
 uint16_t rtty_change_shift(int16_t df);
+/* The RTTY signal's frequency for a log, on the VFO that transmits: the middle of mark and space, or the mark with the
+ * dial on it (rtty_mark_dial) */
+uint32_t rtty_log_freq(void);
 uint16_t rtty_change_center(int16_t df);
 bool rtty_change_reverse(int16_t df);
 

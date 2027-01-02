@@ -7,12 +7,15 @@
  *  frame, and the file check: the base files known here taken (when build/base_update has them), anything else refused;
  *  and OpenX6X00's own: a file named as one (src/base_ours.h) is taken when it is a line of the list, the writer's or
  *  one given with --list, and refused otherwise, gdyuldin's own v1.2.4 with it. The release the GUI's start offers
- *  (BASE_OURS_VER) is the list's first of ours.
+ *  (BASE_OURS_VER) is the list's first of ours. And the two rules before an X6200's base is written (src/base_gate.h):
+ *  which file it takes by its version, and the external supply read from its packets; an X6100's takes every file of
+ *  its own, whatever version it says.
  */
 
 #define main base_flash_main
 #include "../base_flash.c"
 #undef main
+#include "../../../src/base_wait.h"
 
 /* gdyuldin's own v1.2.4, the base before OpenX6X00's: nobody's list has it */
 #define HIS_1_2_4 "e0739981755ff97ec9625c4bcc557b6d7d96a5a5faff547052c38a1fad29594b"
@@ -73,9 +76,116 @@ static bool taken(const char *name, bool unknown, const char *ver) {
     return ok;
 }
 
+/* A packet of len bytes with the supply at tenths of a volt, its CRC given: the one the GUI's own library makes of these
+ * bytes at 13.0 V (calc_crc32 of aether-x6100-control, the same in the X6200's), or 0 for packet_crc's */
+static void make_packet(uint8_t *p, size_t len, int tenths, uint32_t crc) {
+    for (size_t i = 0; i < len; i++) p[i] = (uint8_t)(i * 7 + 3);
+    memcpy(p, packet_start, sizeof(packet_start));
+    p[len - PACKET_SUPPLY] = (uint8_t)tenths;
+    if (!crc) crc = packet_crc(p, len - 4);
+    for (int i = 0; i < 4; i++) p[len - 4 + i] = (uint8_t)(crc >> (8 * i));
+}
+
+/* n bytes as SLIP has them, into out: how many */
+static size_t slip(const uint8_t *p, size_t n, uint8_t *out) {
+    size_t k = 0;
+
+    for (size_t i = 0; i < n; i++) {
+        bool esc = p[i] == 0xc0 || p[i] == 0xdb;
+
+        if (esc) out[k++] = 0xdb;
+        out[k++] = !esc ? p[i] : p[i] == 0xc0 ? 0xdc : 0xdd;
+    }
+    return k;
+}
+
+/* The two rules before an X6200's base is written (src/base_gate.h), as the notice, the window and the writer ask
+ * them; and the writer's first on an X6100, which has neither */
+static void gate_tests(void) {
+    static const struct { const char *base; bool first; } bases[] = {
+        {"1.0.7", true}, {"1.0.6", true}, {"1.0.3", true}, {"1.0.0", true}, {"0.9.9", true}, {"V1.0.7", true},
+        {"1.0.7-rfg1", true}, {"?", true}, {"", true}, {"1.0", true}, {"1..8", true}, {"rfg10", true},
+        {"1.0.8", false}, {"V1.0.8", false}, {"1.0.9", false}, {"1.0.10", false}, {"1.1.0", false}, {"1.2.4", false},
+        {"1.2.4-rfg10", false}, {"1.2.4-f57b812", false}, {"2.0.0", false},
+    };
+    static const char *others[] = {BASE_OURS_VER, "1.2.4-rfg3", "9.9.9-rfg1", "1.0.7", "1.0.6", "1.0.9", "unknown"};
+    static const char *x6100_files[] = {"V1.1.8", "V1.1.9", "V1.1.9-tx1a2-test", "unknown"};
+    static const struct { size_t len; uint32_t crc; const char *what; } form[] = {
+        {552, 0x593a5eae, "an X6200 base's packets, 552 bytes"},
+        {2088, 0xe2d2aff5, "an X6200 base's before 1.0.7, 2088 bytes"},
+    };
+    static uint8_t p[PACKET_MAX], s[2 * PACKET_MAX];
+    char           what[160];
+    bool           takes = true;
+
+    for (size_t i = 0; i < sizeof(bases) / sizeof(bases[0]); i++) {
+        bool first = bases[i].first, ok = base_gate_first(bases[i].base) == first;
+
+        ok = ok && !strcmp(base_gate_offer(bases[i].base), first ? "1.0.8" : BASE_OURS_VER);
+        ok = ok && base_gate_file(bases[i].base, "1.0.8");
+        for (size_t k = 0; k < sizeof(others) / sizeof(others[0]); k++)
+            ok = ok && base_gate_file(bases[i].base, others[k]) == !first;
+        snprintf(what, sizeof(what), "a base that says \"%s\" is offered %s, and takes %s", bases[i].base,
+                 first ? "1.0.8" : BASE_OURS_VER, first ? "nothing else" : "any file");
+        expect(ok, what);
+    }
+    expect(!base_gate_supply(0) && !base_gate_supply(129) && base_gate_supply(130) && base_gate_supply(138) &&
+               !base_gate_supply(-1), "a write starts at 13.0 V, not at 12.9 V, at 0.0 V or without a reading");
+
+    model = MODEL_X6100;
+    for (size_t i = 0; i < 2 * sizeof(bases) / sizeof(bases[0]); i++) {
+        base_runs = i % 2;                                      /* --recover has one that does not run */
+        for (size_t k = 0; k < sizeof(x6100_files) / sizeof(x6100_files[0]); k++) {
+            image_ver = x6100_files[k];
+            takes     = takes && first_gate(bases[i / 2].base);
+        }
+    }
+    expect(takes, "an X6100's base takes its files whatever version it says, older than 1.0.8 or none at all");
+    model     = MODEL_X6200;
+    base_runs = false;
+    image_ver = NULL;
+
+    for (size_t i = 0; i < sizeof(form) / sizeof(form[0]); i++) {
+        size_t len = form[i].len;
+        bool   ok;
+
+        make_packet(p, len, 130, form[i].crc);
+        ok = packet_supply(p, len) == 130 && packet_supply(p, len - 1) < 0;
+        ok = ok && packet_supply(s, slip(p, len, s)) == 130;
+        make_packet(p, len, 0, 0);
+        ok = ok && packet_supply(p, len) == 0;
+        make_packet(p, len, 192, 0);                            /* 0xc0, which SLIP escapes */
+        ok = ok && packet_supply(p, len) == 192 && packet_supply(s, slip(p, len, s)) == 192;
+        make_packet(p, len, 130, form[i].crc);
+        for (size_t at = 4; ok && at < len; at += 97) {         /* a byte read wrong, the supply's own with it */
+            p[at] ^= 0x10;
+            ok = packet_supply(p, len) < 0;
+            p[at] ^= 0x10;
+        }
+        p[len - PACKET_SUPPLY] = 138;
+        ok = ok && packet_supply(p, len) < 0;
+        snprintf(what, sizeof(what), "the supply is read from %s, by the CRC of the GUI's library", form[i].what);
+        expect(ok, what);
+    }
+    model = MODEL_NONE;
+}
+
 int main(int argc, char **argv) {
     char    h[65];
     uint8_t pkt[1029], blk[1024];
+
+    /* The window uses elapsed monotonic time, including a late tick or time spent closed. */
+    const struct { double elapsed; const char *want; } wait[] = {
+        {0, "3:00"}, {1, "2:59"}, {120.7, "1:00"}, {121, "0:59"},
+        {179.999, "0:01"}, {180, "0:00"}, {200, "0:00"},
+    };
+    for (size_t i = 0; i < sizeof(wait) / sizeof(wait[0]); i++) {
+        char left[16], what[80];
+
+        base_wait_time(left, sizeof(left), wait[i].elapsed);
+        snprintf(what, sizeof(what), "X6200 at %.3f s after write: %s left", wait[i].elapsed, wait[i].want);
+        expect(!strcmp(left, wait[i].want), what);
+    }
 
     clock_gettime(CLOCK_MONOTONIC, &t0);
     sha256_hex((const uint8_t *)"abc", 3, h);
@@ -101,6 +211,8 @@ int main(int argc, char **argv) {
                !memcmp(pkt + 3, blk, 1024) && pkt[1027] == x >> 8 && pkt[1028] == (x & 0xff);
     }
     expect(same, "2000 packets: STX, number, complement, data, Xiegu's CRC high byte first");
+
+    gate_tests();
 
     /* base_flash's known[] and the release list: the same files, both ways (argv[1]: base_releases.txt) */
     FILE *rf = argc > 1 ? fopen(argv[1], "r") : NULL;
@@ -136,17 +248,18 @@ int main(int argc, char **argv) {
         expect(!strcmp(first, BASE_OURS_VER) && offered == 1, "the release the GUI's start offers (src/base_ours.h, "
                                                               "BASE_OURS_VER) is the list's first of OpenX6X00's own");
     }
-    /* OpenX6X00's own (the base screen's label): its releases, the latest and the one before, ordinary X6200 files; and no
+    /* OpenX6X00's own (the base screen's label): all its releases are ordinary X6200 files; and no
      * file named as Xiegu names its files */
     static const struct { const char *ver; long size; const char *sha; } own[] = {
+        {"1.2.4-rfg3", 690208, "454dba83697b75a7975490dcd5c7c3156327e768627c90476c788d945e97af20"},
         {"1.2.4-rfg1", 690272, "f739861151f32f7385c96d686d7dd5f4188146c11d12f157b1f1ee85a88b52cc"},
         {"1.2.4-rfg0", 680176, "9aad3696791e3c12bc6f01f937823468433f186e892065117f31b369104a813c"},
     };
-    bool ours[2] = {false, false}, xiegus = false;
+    bool ours[sizeof(own) / sizeof(own[0])] = {false}, xiegus = false;
     for (size_t k = 0; k < sizeof(known) / sizeof(known[0]); k++) {
         bool o = base_file_ours(known[k].name);
 
-        for (int i = 0; i < 2; i++) {
+        for (size_t i = 0; i < sizeof(own) / sizeof(own[0]); i++) {
             char name[40];
 
             snprintf(name, sizeof(name), "x6200_bb_fw_%s.xgf ", own[i].ver);
@@ -157,8 +270,9 @@ int main(int argc, char **argv) {
         if (!strncmp(known[k].name, "x6200_mcu_", 10) || known[k].model == MODEL_X6100)
             xiegus = xiegus || o;
     }
-    expect(ours[0], "OpenX6X00's base 1.2.4-rfg1 is known, and is OpenX6X00's");
-    expect(ours[1], "      and 1.2.4-rfg0, the release before it");
+    expect(ours[0], "OpenX6X00's base 1.2.4-rfg3 is known, and is OpenX6X00's");
+    expect(ours[1], "      and 1.2.4-rfg1, the release before it");
+    expect(ours[2], "      and 1.2.4-rfg0");
     expect(!xiegus && !base_file_ours("x6200_mcu_20300101000000.xgf"), "Xiegu's files are not OpenX6X00's");
     expect(base_file_ours("x6200_bb_fw.xgf") && base_file_ours("X6200_BB_FW_1.2.4.XGF") &&
                !base_file_ours("renamed.xgf") && !base_file_ours("my_x6200_bb_fw.xgf") && !base_file_ours("x6200_bb_f"),
@@ -212,6 +326,7 @@ int main(int argc, char **argv) {
      * names and sizes it; one in capitals. The same content under another name is an unknown file as any other */
     {
         static const struct { const char *name; long len; } no[] = {
+            {"x6200_bb_fw_1.2.4-rfg3.xgf", 690208},
             {"x6200_bb_fw_1.2.4-rfg1.xgf", 690272},
             {"x6200_bb_fw_1.2.4-rfg0.xgf", 680176},
             {"x6200_bb_fw_v1.2.4.xgf", 679344},
@@ -266,9 +381,9 @@ int main(int argc, char **argv) {
             expect(!taken(NEW, true, "refused"), "      refused when the line has another SHA-256");
             LIST("9.9.9-rfg3", NEW, 680176, sum);
             expect(!taken(NEW, true, "refused"), "      or another size");
-            LIST("1.2.4-rfg1", NEW, 680192, sum);
+            LIST("1.2.4-rfg3", NEW, 680192, sum);
             expect(!taken(NEW, true, "refused"), "      or the version of a release known[] has: known[]'s sum stands");
-            LIST("1.2.4-rfg0", NEW, 680192, sum);
+            LIST("1.2.4-rfg1", NEW, 680192, sum);
             expect(!taken(NEW, true, "refused"), "      also of an older one");
             LIST("1.2.4", NEW, 680192, sum);
             expect(!taken(NEW, true, "refused"), "      or no version of OpenX6X00's (no -rfg)");

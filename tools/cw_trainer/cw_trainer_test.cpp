@@ -31,15 +31,24 @@
 
 #include "cw_own_tone.h"
 #include "cw_trainer_answer.h"
+#include "cw_trainer_key.h"
 #include "morse_code.h"
 
 namespace cw {
 struct ReceiverPeek {
     static const ElementTimer &timer(const Receiver &r) { return r.timer_; }
+    static void power(Receiver &r, float power) {
+        r.step_noise_ = 1.0f;
+        r.detector_step(power);
+    }
 };
 struct ElementTimerPeek {
     static float word_from(const ElementTimer &t) { return t.word_from_; }
     static float dot(const ElementTimer &t) { return t.dot_ms_; }
+    static void measure(ElementTimer &t, float mark, float gap) {
+        t.close(true, mark, true);
+        t.close(false, gap, true);
+    }
 };
 } // namespace cw
 
@@ -298,6 +307,79 @@ static void element_timer_rules(void) {
           open, closed);
 }
 
+/* ---- Reception on the band -------------------------------------------------------------------------------------- */
+
+/* Drive the detector at its 8 ms cadence with a fixed noise reference. Carry fractional steps between elements
+ * so that a 30 ms dot stays 30 ms on average. Count every delivered step, including those held for a new word. */
+static void rx_words(int initial_wpm, const char *first, int first_wpm, const char *second, int second_wpm,
+                     const char *want) {
+    std::string  text;
+    int          sent = 0, delivered = 0, elapsed = 0;
+    cw::Receiver rx([&](const char *s, bool) { text += s; }, [](bool) {}, [&]() { delivered++; });
+
+    auto key = [&](bool down, int ms) {
+        elapsed += ms;
+        while (sent * cw::STEP_MS < elapsed) {
+            cw::ReceiverPeek::power(rx, down ? 100.0f : 0.0f);
+            sent++;
+        }
+    };
+    auto word = [&](const char *s, int wpm) {
+        int dot = cw::PARIS_MS / wpm;
+        for (; *s; s++) {
+            for (const char *p = morse_of(*s); *p; p++) {
+                key(true, *p == '.' ? dot : 3 * dot);
+                key(false, dot);
+            }
+            key(false, 2 * dot);
+        }
+        key(false, 4 * dot);
+    };
+
+    rx.set_floor_db(8.0f);
+    key(false, 1000);   /* let the detector measure the floor */
+    rx.expect(initial_wpm);
+    word(first, first_wpm);
+    if (second) word(second, second_wpm);
+    key(false, 1000);
+
+    int target = second ? second_wpm : first_wpm;
+    check(text == want && std::fabs(rx.wpm() - target) < 0.08f * target && delivered == sent,
+          "started at %d WPM, expected \"%s\" at %d WPM, got \"%s\" at %.1f WPM, %d/%d steps",
+          initial_wpm, want, target, text.c_str(), rx.wpm(), delivered, sent);
+}
+
+static void rx_timing_rules(void) {
+    printf("CW receive timing\n");
+
+    /* DE at 20 WPM, then a dash split by a fade. Repeated estimates from the same short gap used to take
+     * the speed to 50 WPM by the end of the character. The split dash itself may still be read as two dots. */
+    cw::ElementTimer fade;
+    auto pair = [&](int mark, int gap) { cw::ElementTimerPeek::measure(fade, mark, gap); };
+    pair(180, 60);
+    pair(60, 60);
+    pair(60, 180);
+    pair(60, 420);
+    pair(84, 20);
+    pair(84, 176);
+    check(std::fabs(fade.wpm() - 20.0f) < 2.0f, "one split dash at 20 WPM, estimate %.1f WPM", fade.wpm());
+
+    /* Leave the cursor halfway through the gap history, then fill half of it again at the new speed. */
+    cw::ElementTimer spacing;
+    for (int i = 0; i < 8; i++) cw::ElementTimerPeek::measure(spacing, 60, 400);
+    float before = cw::ElementTimerPeek::word_from(spacing);
+    spacing.expect(40);
+    for (int i = 0; i < 8; i++) cw::ElementTimerPeek::measure(spacing, 30, 210);
+    float after = cw::ElementTimerPeek::word_from(spacing);
+    check(before > 500 && after > 275 && after < 325,
+          "20 to 40 WPM, word boundary %.1f ms before, %.1f ms after eight new gaps", before, after);
+
+    rx_words(20, "CQ", 20, "CQ", 40, "CQ CQ ");
+    rx_words(20, "CQ", 40, "CQ", 20, "CQ CQ ");
+    rx_words(46, "VVV", 15, nullptr, 0, "VVV ");
+    rx_words(20, "E", 20, nullptr, 0, "E ");   /* silence must drain a single mark */
+}
+
 /* ---- The answer: a place for every character -------------------------------------------------------------------- */
 
 static void answer_rules(void) {
@@ -353,6 +435,13 @@ struct Scenario {
     double      pause    = 0;       /* dots the user waits after the answer's first character, past its gap */
     int         tx_wpm   = 0;       /* Calls with TX speed Fixed (#270): the KEY Speed, the user's keyer, the calls
                                      * at their own speed; 0 Follows, the KEY Speed set to each call's */
+    int         x6200    = 0;       /* the X6200's audio (#718): 1 raised by the TX state, 2 by cw_own_gate() */
+    int         key_vol  = 40;
+    double      band_db  = -42;     /* the band's noise in receive, dBFS */
+    double      band_hz  = 500;     /* ... and its width, around the KEY Tone */
+    double      qsk      = 100;     /* QSK time, ms: how long the base stays in TX after a key-up */
+    double      tone_db  = 10;      /* the sidetone over cw_own_tone_db(), 10 on the recording in #718 */
+    bool        open_base = false;  /* x6200_bb_fw mixes the sidetone with RX throughout training */
 };
 
 struct Result {
@@ -466,12 +555,32 @@ static Result learn(const Scenario &sc, unsigned seed) {
         return a;
     };
 
+    /* The X6200's base: in TX from a key-down to QSK time after the key-up, in the sound's time */
+    auto tx_at = [&](double ms) {
+        for (size_t i = marks.size(); i-- > 0 && marks.size() - i <= 64;)
+            if (ms >= marks[i].on - 8.0 && ms < marks[i].off + sc.qsk) return true;
+        return false;
+    };
+    /* the band's noise through the CW filter: a resonator, its power 1 */
+    const double pole = exp(-M_PI * sc.band_hz / RATE), turn = 2.0 * pole * cos(2.0 * M_PI * TONE / RATE);
+    double       y1 = 0, y2 = 0;
+    const double unit = sqrt((1 - pole * pole) * (1 + pole * pole * pole * pole - 2 * pole * pole * cos(4.0 * M_PI * TONE / RATE)) /
+                             (1 + pole * pole));
+    /* x6200_bb_fw 1.2.4-rfg10: Sdr_CW_SetSidetoneVolume at the host DAC's fixed -10 dB
+     * (app_radio_state.c), before any analogue gain. Volume zero mutes the sidetone. */
+    const double side = sc.open_base ? (sc.key_vol ? pow(10.0, (0.5 * (sc.key_vol - 57) - 10) / 20.0) : 0.0)
+                                     : sqrt(2.0) * pow(10.0, (cw_own_tone_db(sc.key_vol) + sc.tone_db) / 20.0);
+    const auto levels = cw_own_levels(sc.key_vol, sc.open_base);
+    cw_own_gate_t gate;
+    cw_own_gate_init(&gate, TONE, RATE);
+
     std::vector<float> buf(FRAG);
     long               n = 0;
     double             tick = 1000.0;
     bool               done = false;
 
     while (!done && n < (long)(RATE * 3600)) {
+        if (st == LISTEN && !heard_n && tick > user_last + 10000) break;   /* nothing heard after the last mark */
         double t1 = 1000.0 * (n + FRAG) / RATE;
 
         /* tick_cb, up to the end of this fragment */
@@ -526,8 +635,27 @@ static Result learn(const Scenario &sc, unsigned seed) {
         }
         for (int i = 0; i < FRAG; i++, n++) {
             double ms = 1000.0 * n / RATE;
+            if (sc.x6200) {
+                double y = unit * gauss(rng) + turn * y1 - pole * pole * y2;
+
+                y2 = y1;
+                y1 = y;
+                bool   tx = tx_at(ms);
+                double s  = 0;
+                for (int k = 0; k < 4; k++) {   /* the codec's 16 bits, at its 44.1 kHz */
+                    double v = tx && !sc.open_base ? 4e-6 * gauss(rng) : pow(10.0, sc.band_db / 20.0) * y;
+                    if (tx) v += side * sound(ms) * sin(2.0 * M_PI * TONE * (n + k / 4.0) / RATE);
+                    s += std::round(v * 32768.0) / 32768.0 / 4.0;
+                }
+                buf[i] = (float)s;
+                if (sc.x6200 == 2)
+                    buf[i] = cw_own_gate(&gate, buf[i], levels);
+                continue;
+            }
             buf[i]    = (float)(SIDE * sound(ms) * sin(2.0 * M_PI * TONE * n / RATE) + NOISE * gauss(rng));
         }
+        if (sc.x6200 == 1 && tx_at(t1 + sc.delay))   /* the state as the block comes: the sound's is sc.delay later */
+            for (float &x : buf) x = cw_own_tone_apply(x, cw_own_tone_gain(sc.key_vol));
         size_t seen = texts.size();
         rs.process(buf.size(), buf.data(), rx);
 
@@ -823,21 +951,165 @@ static void own_keying_x6200(void) {
     for (int wpm : {46, 30, 10}) {
         std::string as = own_keying(10, true, 0, {wpm, false}), t = own_keying(10, true, 0, {wpm, true});
         printf("        the decoder at %d WPM before, not told: \"%s\"\n", wpm, as.c_str());
+        /* Without a speed hint the first V can now be recovered. Check recovery by the next word here.
+         * rx_timing_rules checks the first word itself with a clean detector input. */
         if (wpm == 46)
-            check(as.find("VVV") == std::string::npos, "as it was, the decoder at 46 WPM before (what the noise made of "
-                  "it on our dummy load): the first word lost");
+            check(as.find("TEST DE ON6URE") != std::string::npos,
+                  "46 WPM before, no speed hint, recovered by the second word: \"%s\"", as.c_str());
         check(t.find("VVV TEST DE ON6URE") != std::string::npos, "raised, Volume 10, the decoder at %d WPM before, "
               "the key-down telling it the KEY Speed: \"%s\"", wpm, t.c_str());
     }
 }
 
+/* Practice on x6200_bb_fw (#763). A weak station on KEY Tone while idle (-78 dBFS RMS,
+ * inside Xiegu's gate at Volume 10), then the paddle's A at 8 WPM (150 ms dots).
+ * At Volume 10 the base sends -33.5 dB peak to the host DAC, at zero it sends nothing. */
+static void practice_x6200(void) {
+    for (int vol : {0, 10}) {
+        std::string text;
+        cw::Receiver rx([&](const char *t, bool) { text += t; }, [](bool) {});
+        cw::AudioResampler rs(RATE);
+        rx.set_floor_db(8.0f);
+        rx.set_band(TONE - 250, TONE + 250);
+        rx.trainer_range(true);
+        rx.expect(8);   /* Practice, as soon as the user selects it */
+        cw_own_gate_t gate;
+        cw_own_gate_init(&gate, TONE, RATE);
+        const auto levels = cw_own_levels(vol, true);
+        std::vector<float> buf(FRAG);
+        for (long n = 0; n < 9 * RATE;) {
+            for (float &x : buf) {
+                double ms = 1000.0 * n / RATE;
+                double peak = ms >= 2000 && ms < 2180 ? 0.00018 : 0;
+                if (vol && ((ms >= 4000 && ms < 4150) || (ms >= 4300 && ms < 4750))) peak = 0.0211;
+                x = cw_own_gate(&gate, peak * sin(2 * M_PI * TONE * n++ / RATE), levels);
+            }
+            rs.process(buf.size(), buf.data(), rx);
+            if (n < 4 * RATE && n + FRAG >= 4 * RATE)
+                check(text.empty(), "Volume %d, no keying during a weak station on KEY Tone: \"%s\"", vol, text.c_str());
+        }
+        check(text == (vol ? "A " : ""), "Practice on the open X6200 base, Volume %d: \"%s\"", vol, text.c_str());
+    }
+}
+
+static void learn_open_x6200(void) {
+    for (int vol : {10, 40, 63}) {
+        Scenario sc{"X6200 open base", 20, 80, 2, 1, 15, 600, 1400};
+        sc.x6200     = 2;
+        sc.open_base = true;
+        sc.key_vol   = vol;
+        sc.band_db   = vol == 10 ? -48 : -35;
+        Result r = learn(sc, 11);
+        check(r.finished && !r.wrong && !r.own_answers && !r.into_answer,
+              "Learn on the open X6200 base, Volume %d, RX %.0f dBFS: %d of %d wrong",
+              vol, sc.band_db, r.wrong, r.rounds);
+    }
+}
+
+/* Learn on the X6200 (#718): the base back in receive after each character, the band's noise between them */
+static void trainer_x6200(void) {
+    printf("Learn on the X6200, the band's noise between the characters (#718)\n");
+    auto run = [](int how, int wpm, int vol, double band, double over, double width, double delay,
+                  double qsk = 100) {
+        Scenario sc{"X6200", wpm, delay, 2, 1, 15, 600, 1400};
+
+        sc.x6200   = how;
+        sc.key_vol = vol;
+        sc.band_db = band;
+        sc.tone_db = over;
+        sc.band_hz = width;
+        sc.qsk     = qsk;
+        return learn(sc, 11);
+    };
+    Result was = run(1, 13, 40, -42, 10, 500, 80);
+    check(!was.finished || was.wrong > was.rounds / 2, "as it was, raised by the TX state: %d of %d wrong%s", was.wrong,
+          was.rounds, was.finished ? "" : ", then nothing heard");
+    static const struct {
+        int    wpm, vol;
+        double band, over, width, delay;
+    } t[] = {
+        {13, 40, -42, 10, 500, 80},  {20, 40, -42, 10, 500, 80},  {30, 40, -42, 10, 500, 30},  {10, 40, -42, 10, 500, 150},
+        {13, 10, -42, 0, 500, 80},   {13, 10, -90, 0, 500, 80},   {20, 63, -42, 10, 500, 80},  {20, 63, -42, 0, 500, 80},
+        {13, 40, -60, 10, 500, 80},  {13, 40, -75, 0, 500, 80},   {13, 63, -60, 10, 500, 80},  {13, 40, -42, 10, 2400, 80},
+        {13, 40, -42, 10, 250, 80},  {13, 40, -60, 10, 250, 80},  {13, 10, -100, 0, 500, 80}, {13, 10, -94, 0, 500, 80},  {13, 10, -30, 0, 500, 80}, {25, 10, -42, 0, 500, 80},
+        {30, 10, -42, 0, 500, 80},   {20, 15, -80, 0, 500, 80},  {20, 25, -20, 5, 500, 80},   {40, 40, -42, 10, 500, 80},
+    };
+    for (const auto &c : t) {
+        Result r = run(2, c.wpm, c.vol, c.band, c.over, c.width, c.delay);
+        check(r.finished && r.wrong == 0 && r.own_answers == 0, "%d WPM, Volume %d (sidetone %.0f dBFS), band %.0f dBFS, "
+              "%.0f Hz wide: %d of %d wrong", c.wpm, c.vol, cw_own_tone_db(c.vol) + c.over, c.band, c.width, r.wrong, r.rounds);
+    }
+    /* Short QSK times: the band comes back between the dits and dahs of a character too */
+    for (double qsk : {5.0, 40.0})
+        for (int wpm : {13, 25})
+            for (int vol : {10, 40}) {
+                Result r = run(2, wpm, vol, -42, 0, 500, 80, qsk);
+                check(r.finished && r.wrong == 0 && r.own_answers == 0, "QSK time %.0f ms, %d WPM, Volume %d: %d of %d wrong",
+                      qsk, wpm, vol, r.wrong, r.rounds);
+            }
+}
+
+/* No samples. At 50 WPM even an E and its gap fit between two turns of the trainer's timer.
+ * Start just before the millisecond clock wraps. */
+static void key_line(void) {
+    static std::string text;
+    auto give = [](const char *s) { text += s; };
+    for (int wpm : {5, 13, 20, 50}) {
+        for (double ratio : {2.5, 3.0, 4.5}) {
+            double dot = 1200.0 / wpm;
+            uint32_t now = UINT32_MAX - 100;
+            text.clear();
+            cwt_key_reset(true);
+            cwt_key_edge(false, now, wpm);
+            check(!cwt_key_used(), "a stray key-up leaves the KEY jack in use");
+            for (const char *p = "-. -.-- --... -..-  . - ..--.."; *p; ++p) {
+                if (*p == ' ') {
+                    now += (uint32_t)((p[1] == ' ' ? 4 : 2) * dot);
+                    continue;
+                }
+                cwt_key_edge(true, now, wpm);
+                now += (uint32_t)((*p == '-' ? ratio : 1) * dot);
+                cwt_key_edge(false, now, wpm);
+                now += (uint32_t)dot;
+            }
+            cwt_key_poll(now + (uint32_t)(2 * dot), give);
+            check(cwt_key_used() && text == "NY7X ET?", "key line at %d WPM, Ratio %.1f: \"%s\"", wpm, ratio, text.c_str());
+            cwt_key_poll(now + 2000, give);
+            cwt_key_poll(now + 3000, give);
+            check(text == "NY7X ET? ", "the last space only once");
+        }
+    }
+
+    text.clear();
+    cwt_key_reset(true);
+    cwt_key_edge(true, 0, 20);
+    cwt_key_edge(false, 60, 20);
+    cwt_key_poll(59, give);     /* tick read before the release */
+    cwt_key_edge(true, 120, 20);
+    cwt_key_edge(false, 300, 20);
+    cwt_key_poll(410, give);
+    check(text == "A", "a quick answer before the audio guard expires: \"%s\"", text.c_str());
+    cwt_key_edge(true, 500, 20);
+    cwt_key_reset(false);
+    cwt_key_edge(false, 680, 20);
+    cwt_key_edge(true, 740, 20);
+    cwt_key_edge(false, 800, 20);
+    cwt_key_poll(2000, give);
+    check(text == "A" && !cwt_key_used(), "stopping drops the partial answer and ignores later keying");
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IOLBF, 0);
+    key_line();
     morse_text_rules();
     table_rules();
     element_timer_rules();
+    rx_timing_rules();
     answer_rules();
     end_to_end();
+    trainer_x6200();
+    practice_x6200();
+    learn_open_x6200();
     no_character();
     call_pauses();
     first_groups();

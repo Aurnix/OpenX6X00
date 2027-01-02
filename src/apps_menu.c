@@ -1,7 +1,7 @@
 /*
  *  SPDX-License-Identifier: LGPL-2.1-or-later
  *
- *  OpenX6X00 - the APP menu as a grid of icons: the apps of the three APP button pages as
+ *  OpenX6X00 - the APP menu as a grid of icons: the apps of the APP button pages as
  *  tiles, four to a row, four rows in sight: more scroll up into them, the row chosen always in
  *  sight. The MFK moves along the tiles, a press opens the one chosen, ESC or the APP key closes
  *  the grid. The button bar keeps the page it had, so the text buttons work as before
@@ -52,6 +52,7 @@ static const struct {
 } apps[] = {
     {"Modes", "FT8, JS8, PSK, SSTV", "modes", OPEN_APP, ACTION_APP_MODES, APPID_MODES},
     {"Cluster", "DX spots", "cluster", OPEN_APP, ACTION_APP_CLUSTER, APPID_CLUSTER},
+    {"xOTA Hunter", "Activation spots", "xota", OPEN_APP, ACTION_APP_XOTA, APPID_XOTA},
     {"Field Ops", "SOTA, POTA, WWFF", "field", OPEN_APP, ACTION_APP_FIELD, APPID_FIELD},
     {"Bands", "Band activity", "bands", OPEN_APP, ACTION_APP_BANDS, APPID_BANDS},
     {"Propagation", "Conditions, beacons", "prop", OPEN_APP, ACTION_APP_PROPAGATION, APPID_PROPAGATION},
@@ -65,6 +66,8 @@ static const struct {
     {"3D Globe", "3D Earth, arcs, grayline", "prop", OPEN_APP, ACTION_APP_GLOBE, APPID_GLOBE},
     {"Recorder", "RX audio", "recorder", OPEN_APP, ACTION_APP_RECORDER, APPID_RECORDER},
     {"CW Trainer", "Learn CW", "trainer", OPEN_APP, ACTION_APP_CWTRAINER, APPID_CWTRAINER},
+    {"Mic Shy", "Voice practice", "audio", OPEN_APP, ACTION_APP_MIC_SHY, APPID_MIC_SHY},
+    {"CW Console", "Read, tune, send", "cwconsole", OPEN_APP, ACTION_APP_CW_CONSOLE, APPID_CW_CONSOLE},
     {"CW Keyboard", "CW as you type", "text", OPEN_APP, ACTION_APP_CW_KBD, APPID_CW_KBD},   /* the keyboard of RTTY, PSK */
     {"Mail", "Winlink, no phone", "mail", OPEN_APP, ACTION_APP_MAIL, APPID_MAIL},
     {"GPS / Clock", "Position, time", "gps", OPEN_APP, ACTION_APP_GPS, APPID_GPS},
@@ -74,11 +77,16 @@ static const struct {
     {"Web radio", "Internet stations", "iradio", OPEN_APP, ACTION_APP_IRADIO, APPID_IRADIO},   /* not "Internet radio": cut in 1bit */
     {"Zello", "Internet voice", "zello", OPEN_APP, ACTION_APP_ZELLO, APPID_ZELLO},
     {"SVXConnect", "Reflector talkgroups", "svx", OPEN_APP, ACTION_APP_SVX, APPID_SVX},
+    {"AllStarLink", "Analog node link", "svx", OPEN_APP, ACTION_APP_ALLSTAR, APPID_ALLSTAR},
+    {"EchoLink", "Analog node link", "audio", OPEN_APP, ACTION_APP_ECHOLINK, APPID_ECHOLINK},
     {"DMR", "Talkgroups, listen only", "dmr", OPEN_APP, ACTION_APP_DMR, APPID_DMR},
+    {"D-Star/Fusion", "Digital voice", "audio", OPEN_APP, ACTION_APP_DV, APPID_DV},
     {"Flights", "Aircraft around", "flights", OPEN_APP, ACTION_APP_FLIGHTS, APPID_FLIGHTS},
     {"HF Air Band", "Oceanic routes, VOLMET", "aero", OPEN_APP, ACTION_APP_AERO, APPID_AERO},
+    {"HFDL", "HF aircraft data, ACARS", "flights", OPEN_APP, ACTION_APP_HFDL, APPID_HFDL},
     {"CB", "27 MHz channels", "cb", OPEN_APP, ACTION_APP_CB, APPID_CB},
     {"Weather", "Forecast, warnings", "meteo", OPEN_APP, ACTION_APP_METEO, APPID_METEO},
+    {"SWL list", "Broadcasts on air", "iradio", OPEN_APP, ACTION_APP_SWL, APPID_SWL},
     {"Settings", "All settings", "settings", OPEN_APP, ACTION_APP_SETTINGS, APPID_SETTINGS},
 };
 
@@ -102,7 +110,7 @@ static int       sel;             /* the tile chosen, a place in shown[] */
 static int       sel_app;         /* its app, kept from one opening to the next */
 static int       styled_sel = -1; /* tile whose selected appearance is on screen, -1 while building */
 
-uint32_t apps_menu_hidden(void) {
+uint64_t apps_menu_hidden(void) {
     char text[APPS_HIDDEN_LEN];
 
     param_t_get(cfg_apps_hidden, text, sizeof(text));
@@ -217,12 +225,12 @@ static void open_sel(void) {
 static void key_cb(lv_event_t *e) {
     switch (*((uint32_t *)lv_event_get_param(e))) {
         case LV_KEY_LEFT:
-            if (sel > 0) sel--;
+            sel = sel > 0 ? sel - 1 : shown_n - 1;
             show_sel();
             say_sel(NULL);
             break;
         case LV_KEY_RIGHT:
-            if (sel < shown_n - 1) sel++;
+            sel = sel < shown_n - 1 ? sel + 1 : 0;
             show_sel();
             say_sel(NULL);
             break;
@@ -274,7 +282,7 @@ static void construct_cb(lv_obj_t *parent) {
     if (dialog.btn_page) buttons_load_page(dialog.btn_page);
 
     /* The apps not hidden (Settings > Apps), in the grid's order; the one chosen last time when it is still there */
-    uint32_t hidden = apps_menu_hidden();
+    uint64_t hidden = apps_menu_hidden();
 
     shown_n = 0;
     sel     = 0;

@@ -16,8 +16,10 @@
  *  - it waits for a write to the base to end, and for the screen to be free, and comes up once after them
  *  - a radio it does not apply to (the X6100): never
  * And which row of the release list (rootfs/usr/share/x6100/base_releases.txt) its Flash now chooses
- * (src/base_ours.h): that release's, the first of ours there, and never the older one's.
+ * (src/base_ours.h): that release's, the first of ours there, and never the older one's. On a base older than Xiegu's
+ * 1.0.8 (src/base_gate.h) it offers that one in its place, and of the list only that row is left.
  */
+#include "base_gate.h"
 #include "base_notice_rule.h"
 #include "ext_page.h"
 
@@ -25,9 +27,9 @@
 #include <string.h>
 
 /* The release a card image brings now, the one before it and one after it; Xiegu's latest */
-#define NOW     "1.2.4-rfg1"
-#define BEFORE  "1.2.4-rfg0"
-#define AFTER   "1.2.4-rfg2"
+#define NOW     "1.2.4-rfg10"
+#define BEFORE  "1.2.4-rfg9"
+#define AFTER   "1.2.4-rfg11"
 #define STOCK   "1.0.8"
 
 static int fails, checks;
@@ -211,24 +213,25 @@ static void versions(void) {
         {OURS, "1.1.9", 1},
         {OURS, "0.9.9", 1},
         {OURS, "1.2.4-rfg0", 1},
-        {OURS, "1.2.4-rfg1", 0},        /* the very one */
-        {ZEROS, "1.2.4-rfg1", 0},       /* its page not told, but it says what it is */
-        {OURS, "1.2.4-rfg2", 0},        /* later: this one would be a step back */
-        {OURS, "1.2.4-rfg5", 0},
-        {OURS, "1.2.4-rfg10", 0},       /* by the number, not by the letters */
+        {OURS, BEFORE, 1},
+        {OURS, NOW, 0},                 /* the very one */
+        {ZEROS, NOW, 0},                /* its page not told, but it says what it is */
+        {OURS, AFTER, 0},               /* later: this one would be a step back */
+        {OURS, "1.2.4-rfg5", 1},
+        {OURS, "1.2.4-rfg3", 1},        /* by the number, not by the letters */
         {OURS, "1.2.5", 0},
         {OURS, "1.2.5-rfg0", 0},
         {OURS, "1.2.10", 0},
         {OURS, "1.10.0", 0},
         {OURS, "2.0.0", 0},
-        {ZEROS, "1.2.4-rfg2", 0},
+        {ZEROS, AFTER, 0},
         {ZEROS, "1.2.5", 0},
         {OURS, "1.2.4-rfg99999999999999999999", 0},     /* too long for a number: no small one of it */
         {OURS, "1.2.4-rfg", 1},         /* no release's form: not a later one */
         {OURS, "1.2.5-rfg", 1},
-        {OURS, "1.2.4-rfg1-test", 1},
-        {OURS, "V1.2.4-rfg1", 1},
-        {OURS, "1.2.4-rfg2-test", 1},
+        {OURS, "1.2.4-rfg3-test", 1},
+        {OURS, "V1.2.4-rfg3", 1},
+        {OURS, "1.2.4-rfg4-test", 1},
         {OURS, "V1.2.5", 1},
         {OURS, "1.2.4-f57b812", 1},
         {OURS, "1.3", 1},
@@ -282,14 +285,49 @@ static void flash_now(void) {
         if (!base_ours_now(name, ver)) continue;
         chosen++;
         CHECK(of_ours == 1, "Flash now: %s is not the first of ours in the list", ver);
-        CHECK(!strcmp(ver, NOW) && !strcmp(name, "x6200_bb_fw_1.2.4-rfg1.xgf") && size == 690272
-                  && !strcmp(sha, "f739861151f32f7385c96d686d7dd5f4188146c11d12f157b1f1ee85a88b52cc"),
+        CHECK(!strcmp(ver, NOW) && !strcmp(name, "x6200_bb_fw_1.2.4-rfg10.xgf") && size == 692224
+                  && !strcmp(sha, "fe6a61370d4f3eb029da79a9d3ce6ba0348b2a7f796937903ca5506c1c87384a"),
               "Flash now: %s, %s, %ld bytes, %s", ver, name, size, sha);
     }
     if (f) fclose(f);
     CHECK(chosen == 1, "Flash now: %d rows of %d chosen", chosen, rows);
     CHECK(before == 1, "the release before, " BEFORE ": %d rows, not chosen (1)", before);
     CHECK(!base_ours_now("x6200_mcu_20300101000000.xgf", NOW), "Flash now: a file of Xiegu's chosen");
+}
+
+/* What the notice offers, by the version the base reports: Xiegu's 1.0.8 to an older base and to one whose version was
+ * not read, OpenX6X00's own to any other; and the rows of the image's list each may have written. An older base: the one
+ * row of 1.0.8 (the screen's choose_first), not ours and no other of Xiegu's. 1.0.8 and later: all of them */
+static void offered(void) {
+    static const struct { const char *ver, *offer; } v[] = {
+        {"1.0.7", STOCK}, {"1.0.6", STOCK}, {"1.0.3", STOCK}, {"1.0.0", STOCK}, {"V1.0.7", STOCK}, {"?", STOCK},
+        {"", STOCK}, {STOCK, NOW}, {"V1.0.8", NOW}, {"1.0.9", NOW}, {"1.1.0", NOW}, {"1.2.4", NOW}, {"1.2.3-rfg9", NOW},
+        {"1.2.4-rfg0", NOW}, {BEFORE, NOW}, {"1.2.4-f57b812", NOW},
+    };
+
+    for (size_t i = 0; i < sizeof(v) / sizeof(v[0]); i++) {
+        bool  older = !strcmp(v[i].offer, STOCK);
+        FILE *f     = fopen(LIST, "r");
+        char  line[600];
+        int   rows = 0, taken = 0, right = 0;
+
+        CHECK(!strcmp(base_gate_offer(v[i].ver), v[i].offer), "a base on \"%s\" is offered %s, not %s", v[i].ver,
+              base_gate_offer(v[i].ver), v[i].offer);
+        while (f && fgets(line, sizeof(line), f)) {
+            char ver[16], built[16], name[80], sha[80];
+            long size;
+
+            if (line[0] == '#' || sscanf(line, "%15s %15s %79s %ld %79s", ver, built, name, &size, sha) != 5) continue;
+            rows++;
+            if (!base_gate_file(v[i].ver, ver)) continue;
+            taken++;
+            right += !strcmp(name, "x6200_mcu_20260820141208.xgf") && size == 524288
+                     && !strcmp(sha, "9a19f97a5ad9e141a3663d222f984073bf0b18b38d4662604372a0036f9daa23");
+        }
+        if (f) fclose(f);
+        CHECK(right == 1 && taken == (older ? 1 : rows) && rows > 1, "a base on \"%s\": %d rows of %d, 1.0.8's %d",
+              v[i].ver, taken, rows, right);
+    }
 }
 
 /* Shown and closed: not again in this start, however long it is asked for. The next start has it again */
@@ -345,6 +383,7 @@ int main(void) {
     older();
     versions();
     flash_now();
+    offered();
     cancelled();
     waits();
     not_applicable();

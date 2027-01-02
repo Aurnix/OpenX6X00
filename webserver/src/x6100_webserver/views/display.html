@@ -80,6 +80,7 @@ const CARDS = [
     ["filter_color", "Filter colour", "The receive filter's passband on the spectrum and the waterfall", "sel", ["Theme", "Blue", "Cyan", "Green", "Yellow", "Orange", "Red", "Violet", "White"]],
     ["filter_shade", "Filter shade", "How strongly the shade is drawn; Edges draws only the passband's two edges, the signals inside clear", "sel", ["Edges", "25 %", "50 %", "75 %", "Full"]],
     ["filter_shade_where", "Shaded part", "Where the filter shade goes: over the passband, or over the rest of the view with the passband clear", "seg", ["Passband", "Outside"]],
+    ["wf_show", "Waterfall", "Show the waterfall on the main screen and allow full screen with a long press of DFL", "sw"],
     ["wf_palette", "Waterfall colours", "The theme's, or one of these", "sel", ["Theme", "Classic", "Gauss", "Grey", "Fire", "Ice", "Rainbow"]],
     ["wf_mode", "Mode", "Centered keeps the VFO in the middle, Fixed keeps the span", "seg", ["Centered", "Fixed"]],
     ["wf_fixed_jump", "Jump at", "Fixed: the view moves on when the VFO line is 40% of the span from the centre, or when the passband or the line reaches the screen's edge (100 Hz from it)", "sel", ["40%", "Passband", "Line"]],
@@ -103,7 +104,9 @@ const CARDS = [
   ["layers", "On the waterfall", "What is drawn over it", [
     ["band_plan", "Band plan", "The plan's segments on top", "sw"],
     ["band_region", "Plan", "", "sel", ["Auto", "Region 1", "Region 2", "Region 3", "US Extra", "US Advanced", "US General", "US Technician"]],
-    ["cluster_spots_wf", "Cluster spots", "The calls at their frequencies", "sw"],
+    ["call_marks", "Calling marks", "Show calling and activity frequencies for the current plan in place of DX calls. Includes stock FT8/FT4 dials. US presets filter by class. Off by default. DX snap pauses while marks are shown.", "sw"],
+    ["custom_marks", "Custom markers", "Show your own labels from Frequencies → Markers alongside calling marks or DX spots", "sw"],
+    ["cluster_spots_wf", "Cluster spots", "Show DX calls when calling marks are off", "sw"],
     ["cluster_column", "Cluster column", "The spot list on the right", "sw"]]],
   ["sun", "Backlight", "Screen and button lights", [
     ["bright_normal", "Brightness", "", "range", [-1, 9, 1, 1, ""]],
@@ -126,21 +129,27 @@ const CARDS = [
   ["text", "Text and info", "What the screen shows bigger", [
     ["indep_vfo", "Independent VFOs", "VFO A and VFO B each keep their own band, frequency and mode; A=B copies everything", "sw"],
     ["birdie_marks", "Birdies", "The radio's own carriers found by Birdie Cal: marked on the waterfall, and notched out of the passband", "seg", ["Off", "Marks", "Marks + notch"]],
+    ["band_key_mode", "Band keys follow current mode", "BAND up/down stays in SSB or CW, recalling a separate dial for each. Choose the band group under General on the radio.", "sw"],
+    ["dial_follow_mode", "Main dial follows mode", "Tune within SSB or CW. At an edge the main dial skips to the next matching segment in the selected band group. This takes priority over Mode from band plan on the main dial.", "sw"],
     ["mode_from_plan", "Mode from band plan", "Turning the knob into another band plan segment sets its mode: CW there, the sideband in the phone part", "sw"],
     ["zoom_step_per_mode", "Zoom and step per mode", "Each mode keeps its own waterfall zoom and tuning step; off: one zoom and one step for every mode, a mode change keeps them", "sw"],
     ["step_per_zoom", "Step per zoom", "Each waterfall zoom keeps its own tuning step: the step last used at that zoom comes back with it. Off: the step stays as it is when the zoom changes", "sw"],
     ["freq_step_lo", "Tuning steps from", "The smallest tuning step FST, a keyboard's + and _ and a knob's Step go to; FST goes round from the largest back to it", "sel", ["10 Hz", "100 Hz", "500 Hz", "1 kHz", "5 kHz", "10 kHz", "25 kHz", "100 kHz"]],
     ["freq_step_hi", "Tuning steps to", "The largest tuning step FST, a keyboard's + and _ and a knob's Step go to; FST goes round from it back to the smallest", "sel", ["10 Hz", "100 Hz", "500 Hz", "1 kHz", "5 kHz", "10 kHz", "25 kHz", "100 kHz"]],
     ["power_display", "Power display", "The box at the top right: the battery's charge with the time left or to full, the battery's and the supply's voltages, the two in turn every 5 s, or the charge with the supply's voltage", "sel", ["% + time", "Volts", "Alternate", "% + V"]],
+    ["ext_volt_warn", "Low external voltage", "Only the external voltage changes colour below this level. Choose Volts or % + V to keep it in view.", "range", [0, 255, 1, 10, " V", "Off"]],
     ["callsign_show", "Callsign", "Your callsign (Settings → General → STATION) small on the main screen: in front of the locator in the frequency strip, hidden while a split needs the room; Black Metal and Total Black: in the second row at the top after BW IF STEP, with the locator beside it (a green dot while it is the GPS's); Amber Trey: under the display. On the boot logo too, from the next start", "sw"],
+    ["band_list_name", "Band name from list", "Show the first matching name from Frequencies → Bands, even if Active is unticked. Keep the usual label if no band matches.", "sw"],
     ["freq_one_dot", "Frequency", "How the main screen writes a frequency: with a point after the kHz too, or as one decimal number in MHz. The frequency strip with the other VFO, the tag over the full-screen waterfall, the big frequency, the TX panel's line, the walkie screen and the VFO lines of the cluster and list windows", "sel", ["14.074.000", "14.074000"]],
     ["cw_tune_place", "CW tune and WPM", "In CW: the CW Tuner's bars and the decoder's speed over the spectrum, or in the frequency strip between the band and the frequency, smaller where it has less room; back on the spectrum while the strip has no room (a split with LOCK on) or a window is open; Black Metal, Total Black and Amber Trey keep them where they are", "sel", ["Spectrum", "Frequency strip"]],
+    ["cw_tune_position", "CW bar position", "Move the tuning bars on the spectrum. The WPM reading stays in place.", "sel", ["Top", "Middle", "Bottom"]],
     ["clock_12h", "12-hour clock", "The time at the top right as 1:05 PM; off: 13:05", "sw"],
     ["icon_menus", "Icon menus", "APP, Modes and the Settings rail as grids of icons; off: the old text menus", "sw"],
     ["knob_info", "Knob info", "The value shown while a knob turns", "sw"],
     ["buttons_hide", "Hide buttons", "The main screen's five buttons and the knob lines over them hidden after so long without a key, the waterfall down to the bottom; any key brings them back, F1-F5 only that", "seg", ["Off", "3 s", "5 s", "10 s"]],
     ["knob_lines_stay", "Keep knob lines", "With Hide buttons on: the two knob lines stay where they are when the buttons hide, so VOL and the MFK show their control and value there, not on the message line", "sw"],
-    ["knob_press_next", "Knob press: next control", "A short press of VOL or the MFK takes the next control on its list, ready to turn, as the stock firmware does; a long press switches between changing the value and choosing the control (on the cluster column it tunes to the spot). Off: a press does that switch", "sw"],
+    ["knob_press_next", "Knob press: next control", "Press VOL or the MFK to advance to the next control. Hold to switch between choosing a control and adjusting its value. With this option off, a short press switches instead. Holding the MFK on the cluster column tunes to the spot. Hold VOL to mark takes priority on the main screen while receiving.", "sw"],
+    ["marker_hold", "Hold VOL to mark", "While receiving on the main screen, hold VOL to open the marker prompt. It reads the dial once. Confirm the name to save a marker for this region, or go back without saving. At a saved marker, choose Edit or Delete.", "sw"],
     ["mfk_rings", "MFK rings", "The X6200's lower knob has two rings. Stock: the outer ring is the MFK (it changes the value or chooses the control, and walks lists and menus) and the inner ring steps the MFK's control. Swapped: the inner ring is the MFK and the outer ring steps the control", "seg", ["Stock", "Swapped"]],
     ["digi_text_compact", "Decoder text", "CW and RTTY text: large, or compact with more lines", "seg", ["Large", "Compact"]],
     ["mag_freq", "Magnify frequency", "Big frequency while tuning", "sw"],
@@ -318,6 +327,7 @@ var refresh = function() {
   $("#opt-wf_3d").prop({checked: !!D.wf_3d && !amber, disabled: amber});
   $("#row-wf_3d_colors, #row-wf_3d_depth, #row-wf_3d_tilt, #row-wf_3d_floor, #row-wf_3d_range, #row-wf_3d_peak, #row-wf_3d_glide, #row-wf_closeup").toggleClass("off", !D.wf_3d || amber);
   $("#row-spectrum_filled, #row-spectrum_peak, #row-spectrum_height, #row-spectrum_line_color").toggleClass("off", !D.spectrum_show);
+  $("#row-cw_tune_position").toggleClass("off", !D.spectrum_show || !!D.cw_tune_place);
   $("#row-spectrum_fill_color, #row-spectrum_fill_gradient, #row-spectrum_fill_level").toggleClass("off", !D.spectrum_show || !D.spectrum_filled);
   $("#row-smeter_bar_color").toggleClass("off", D.smeter_color !== 0 || (D.smeter_needle === 1 && D.smeter_lamp === 1));
   $("#row-smeter_lamp").toggleClass("off", D.smeter_needle !== 1);

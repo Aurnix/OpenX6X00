@@ -104,7 +104,7 @@ typedef enum {
     HW_FM_EMP,
     HW_TX_FILTER_LOW,
     HW_TX_FILTER_HIGH,
-    HW_FILTER1_LOW,
+    HW_FILTER1_LOW,     /* the RX filter's edges in the audio: in CW and CW-R with the key tone in them */
     HW_FILTER1_HIGH,
     HW_FILTER2_LOW,
     HW_FILTER2_HIGH,
@@ -157,6 +157,9 @@ void hw_bb_reset(void);
 void hw_start(void);
 
 #ifdef BOARD_X6200
+struct rds_report;
+bool hw_rds_report(struct rds_report *report);
+
 /* The base's calibration block (pa_bias.h) as it was before this run wrote to the base, read by hw_control_init;
  * its length in *len. NULL: not read */
 const uint8_t *hw_cal_block(size_t *len);

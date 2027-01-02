@@ -16,6 +16,7 @@ import urllib.parse
 import bottle
 
 from . import freq_lists
+from . import markers
 from . import settings
 from .apps import PACKAGE_DIR, api_error, app, display_call
 
@@ -54,6 +55,77 @@ def band_tx(lo, hi):
     if reply and reply.get("t") == "band_use":
         return reply.get("use") == 2
     return freq_lists.hf_tx(lo, hi)
+
+
+@app.get('/api/markers/calling')
+def calling_marks():
+    """Only the GUI knows the resolved plan and the licence and location filters."""
+    bottle.response.set_header('Cache-Control', 'no-store')
+    reply = display_call({"cmd": "calling_marks_get"})
+    if not isinstance(reply, dict) or reply.get("t") != "calling_marks":
+        return api_error(503, "Calling marks unavailable")
+    reply.pop("t")
+    return reply
+
+
+# The editor stages changes locally. A single save compares both snapshots
+# on the GUI thread. CSV preview has no write path to the radio.
+@app.post('/api/markers/preview')
+def preview_markers():
+    try:
+        return {"rows": markers.from_csv(bottle.request.json)}
+    except ValueError as exc:
+        return api_error(400, str(exc))
+
+
+def marker_snapshot(cmd):
+    reply = display_call(cmd)
+    if not isinstance(reply, dict):
+        return api_error(503, "Radio GUI not reachable")
+    if reply.get("t") != "markers":
+        message = reply.get("err", "Could not read markers")
+        return api_error(409 if message.startswith("Markers changed") else 503, message)
+    try:
+        markers.check(reply.get("rows"))
+    except ValueError:
+        return api_error(502, "Invalid marker list from radio")
+    if type(reply.get("region")) is not int or reply["region"] not in (1, 2, 3):
+        return api_error(502, "Invalid region from radio")
+    return reply
+
+
+@app.get('/api/markers.csv')
+@app.get('/api/markers')
+@app.put('/api/markers')
+def marker_list():
+    bottle.response.set_header('Cache-Control', 'no-store')
+    snapshot = marker_snapshot({"cmd": "markers_get"})
+    if snapshot.get("t") != "markers":
+        return snapshot
+    rows, region = snapshot["rows"], snapshot["region"]
+    if bottle.request.path.endswith(".csv"):
+        bottle.response.content_type = 'text/csv; charset=UTF-8'
+        bottle.response.set_header('Content-Disposition', 'attachment; filename="markers.csv"')
+        return markers.to_csv(rows)
+    if bottle.request.method == 'PUT':
+        # Compare the editor's visible snapshot first, then have the GUI
+        # compare the full list and region atomically before committing.
+        try:
+            data = bottle.request.json
+            if not isinstance(data, dict) or type(data.get("region")) is not int:
+                raise ValueError("Reload the marker editor before saving")
+            if data["region"] != region or markers.check(data.get("before")) != markers.visible(rows, region):
+                return api_error(409, "Markers changed. Reload before saving")
+            merged = markers.replace_visible(rows, region, data.get("rows"))
+        except ValueError as exc:
+            return api_error(400, str(exc))
+        saved = marker_snapshot({"cmd": "markers_set", "region": region, "before": rows, "rows": merged})
+        if saved.get("t") != "markers":
+            return saved
+        rows = saved["rows"]
+    visible = markers.visible(rows, region)
+    return {"rows": visible, "region": region, "hidden": len(rows) - len(visible),
+            "limit": markers.LIMIT, "colours": markers.COLOURS}
 
 
 @app.get('/api/bands')
@@ -136,7 +208,7 @@ _gzip_cache = {}
 
 
 @app.get('/')
-@app.get('/<view:re:bands|digital_modes|time>')
+@app.get('/<view:re:bands|digital_modes|markers|time>')
 def plain_page(view='index'):
     """Pages that are only their template: the data comes from the API."""
     return bottle.template(view)
@@ -144,18 +216,20 @@ def plain_page(view='index'):
 
 def secret_places():
     """The files and folders of the DATA partition that hold secrets (apps.py, SECRET_HIDDEN): the keys of the
-    Wavelog and Field pages, the Zello account and developer key, SVXConnect's key and certificate (all of its pki/
-    folder), the DMR hotspot password, the copy of the WiFi passwords, the SSH host keys
+    Wavelog, eQSL, GMA and Field pages, the Zello account and developer key, SVXConnect's keys and certificates (all of its
+    pki/ folder), the SvxLink repeater's folder, the DMR and EchoLink passwords, the copy of the WiFi passwords, the SSH host keys
     and root's SSH files made at each power-off and the Bluetooth link keys (backups/: backup.tgz, bluetooth.tgz), an
     uploaded backup while it waits for Restore (its WiFi passwords) and the WiFi networks a restore replaced"""
-    files = [os.path.join(settings.FIELD_DIR, n + tmp) for n in ("wavelog.conf", "qrz.conf", "hota.conf", "wwff.conf")
-             for tmp in ("", ".tmp")]
+    private = ("wavelog.conf", "eqsl.conf", "eqsl.state", "gma.conf", "gma.state", "qrz.conf", "hota.conf", "wwff.conf")
+    files = [os.path.join(settings.FIELD_DIR, n + tmp) for n in private for tmp in ("", ".tmp")]
+    files += [settings.WFVIEW_CONF + tmp for tmp in ("", ".tmp")]
     files += [os.path.join(settings.ZELLO_DIR, n + tmp) for n in ("account.conf", "private_key.pem")
               for tmp in ("", ".tmp")]
     files += [os.path.join(settings.DMR_DIR, "password" + tmp) for tmp in ("", ".tmp")]
     folders = [os.path.dirname(settings.WRL_KEY), os.path.join(settings.FIELD_DIR, "wrl-private"),
                os.path.join(settings.FILEBROWSER_PATH, "backups"), settings.BACKUP_WORK,
-               os.path.join(settings.BACKUP_SAFETY, "wifi"), os.path.join(settings.SVX_DIR, "pki")]
+               os.path.join(settings.BACKUP_SAFETY, "wifi"), os.path.join(settings.SVX_DIR, "pki"), settings.NODE_DIR, os.path.join(settings.FILEBROWSER_PATH, "sdr"),
+               settings.ECHOLINK_DIR]
     return files, folders
 
 
@@ -294,3 +368,35 @@ def zone_set():
     except OSError as e:
         return api_error(500, f"Failed to set timezone: {e}")
     return {"status": "success", "msg": "Timezone updated successfully"}
+
+
+@app.get('/keys')
+def keys_page():
+    return bottle.template('keys')
+
+
+@app.get('/api/keys')
+@app.post('/api/keys')
+def key_assignments():
+    bottle.response.set_header('Cache-Control', 'no-store')
+    read = bottle.request.method == 'GET'
+    cmd = {"cmd": "keys_get"}
+    if not read:
+        try:
+            data = bottle.request.json
+        except ValueError:
+            data = None
+        if isinstance(data, dict) and set(data) == {"reset"} and data["reset"] is True:
+            cmd = {"cmd": "keys_reset"}
+        elif (isinstance(data, dict) and set(data) == {"name", "val"} and
+              isinstance(data["name"], str) and re.fullmatch(r"[a-z0-9_]{1,24}", data["name"]) and
+              type(data["val"]) is int and 0 <= data["val"] <= 255):
+            cmd = dict(data, cmd="keys_set")
+        else:
+            return api_error(400, "Invalid key assignment")
+    reply = display_call(cmd)
+    if not isinstance(reply, dict) or not reply:
+        return api_error(503, "Radio GUI not reachable")
+    if reply.pop("t", None) != ("keys" if read else "ok"):
+        return api_error(409, reply.get("err", "Rejected by the radio"))
+    return reply if read else {"status": "OK"}

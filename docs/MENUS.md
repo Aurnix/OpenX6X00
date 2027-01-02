@@ -13,6 +13,10 @@ closed v0.129, finds the same things under these names:
 
 ## APP grid
 
+On the button bar below the grid, hold **Frequency** to open
+[RX / SDR](MANUAL.md#web-sdrs). Turn the MFK to choose a receiver and
+press to listen.
+
 | Here | There (v0.129) | What it is |
 |---|---|---|
 | Modes, "FT8, JS8, PSK, SSTV..." | Modes, "FT8, JS8, PSK, RTTY, SSTV..." | the digital modes grid |
@@ -25,6 +29,8 @@ closed v0.129, finds the same things under these names:
 | SWR Scan, "Sweep, transmits" | SWR scan, "SWR sweep, transmits" | |
 | Recorder, "RX audio" | Recorder, "Record and play RX" | the RX recorder |
 | CW Trainer, "Learn CW" | CW Trainer, "Learn CW" | |
+| Mic Shy, "Voice practice" | - | [Practise a contact](MANUAL.md#mic-shy) using the radio PTT. The hand mic PTT can transmit. |
+| CW Console, "Read, tune, send" | - | the [CW Console](MANUAL.md#cw-console): the station read live (DeepCW or the classic decoder), tuning, the calls and report heard, QSO messages, typed CW |
 | CW Keyboard, "CW as you type" | - | the CW Keyboard app: with Live each letter is keyed as it is typed |
 | Mail, "Winlink, no phone" | - | Winlink mail on the radio: read, write, connect to a gateway |
 | GPS / Clock, "Position, time" | GPS, "Position and time" | the position, the satellites and the clock: NTP, GPS or a time station |
@@ -33,20 +39,21 @@ closed v0.129, finds the same things under these names:
 | Settings, "All settings" | Settings, "All settings" | |
 | Birdie Cal, "Find birdies, antenna off" | Birdie Cal, "Find birdies, antenna off" | the radio's own carriers: found, marked, notched |
 | HF Air Band, "Oceanic routes, VOLMET" | - | the HF aviation frequencies by area, tuned in USB |
+| HFDL, "HF aircraft data, ACARS" | - | offline reception, message log and the Flights plot |
 | CB, "27 MHz channels" | - | the CB channels of a country's plan, in its mode |
 
 ## Modes grid
 
-The same thirteen modes as the text menu, five to a row, with an icon by family: a clock
+The same fifteen modes as the text menu, five to a row, with an icon by family: a clock
 for the timed modes (FT8, FT4, FT2), a keyboard for the typed ones (RTTY, JTTY, PSK31,
 PSK63, Olivia), a bubble for JS8, a beacon for WSPR, a picture for SSTV and WeFax, lines
-of text for NavTex.
+of text for NavTex, a tuning scale for ALE.
 
 ## Settings rail
 
 | Here | There (v0.129) |
 |---|---|
-| General (station and band plan, date and time, controls, transverters, WR12 on the X6200, TCI server) | Station, "Call, clock" |
+| General (station and band plan, date and time, controls, transverters, QO-100, WR12 on the X6200, TCI and wfview servers, Hamlib NET rigctl, SvxLink repeater) | Station, "Call, clock" |
 | Display (backlight, spectrum, waterfall, main screen, interface) | Display, "Screen, theme" |
 | Audio (RX and TX audio, microphone, VOX, AGC) | Audio, "Mic, VOX, AGC" |
 | Wireless (WiFi, network name, Tailscale and its Funnel, Ethernet) | Wireless |

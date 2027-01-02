@@ -51,7 +51,9 @@
 #include "audio.h"
 #include "cw.h"
 #include "cat.h"
+#include "rigctl_server.h"
 #include "tci_server.h"
+#include "wfview.h"
 #include "remote_server.h"
 #include "control_owner.h"
 #include "ext_tune.h"
@@ -131,8 +133,10 @@ static void fix_uint8(params_uint8_t *p) {
 
 static void display_settings_check(void) {
     if (params.font.x > FONT_DEJAVU) {
-        fprintf(stderr, "Settings: font %u unknown, set to the default\n", params.font.x);
-        params_uint8_set(&params.font, FONT_SONY);
+        /* Legacy Arial has no separate row in Settings. */
+        if (params.font.x != FONT_ARIAL)
+            fprintf(stderr, "Settings: font %u unknown, set to the default\n", params.font.x);
+        params_uint8_set(&params.font, FONT_HACK);
     }
     fix_uint8(&params.spectrum_beta);
     fix_uint8(&params.spectrum_peak_hold);
@@ -283,8 +287,6 @@ static void settings_load(void) {
     display_settings_check();
     audio_set_play_vol(params.play_gain_db_f.x);
     audio_set_rec_vol(params.rec_gain_db_f.x);
-    mfk_init();
-    vol_init();
 #if !USE_SDL
     keyboard_layout_start();    /* the keyboard opened before the settings were read: its layout now */
 #endif
@@ -358,6 +360,7 @@ static void services_start(void) {
     rtty_init();
     radio_set_rx_tx_notify_fn(&main_screen_notify_rx_tx);
     radio_set_low_power_cb(&main_screen_notify_low_power);
+    radio_set_low_power_warn_cb(&main_screen_warn_low_power);
     /* The start trace after each step that talks to another program or the card: a hang shows between two lines */
     wifi_power_setup();     /* NetworkManager, its calls waited for */
     start_trace("services: WiFi set up");
@@ -371,8 +374,10 @@ static void services_start(void) {
     ctl_init();
     ext_tune_init();    /* TUNE for an external tuner: stopped when the radio moves */
     tci_server_init();
+    wfview_init();
     remote_server_init();
     winlink_init();     /* ardopcf's audio and Pat's rigctld: idle until they connect */
+    rigctl_server_set_enabled(param_i_get(cfg_rigctl));
     start_trace("services: CAT, TCI and the browser's servers up");
     birdie_init();
     gps_init();
@@ -572,6 +577,9 @@ int main(void) {
     lv_obj_t *screen = main_screen();
     start_trace("screen built");
     radio_start();
+    /* Restore only controls the base offers. The X6200 detects CW peak support in radio_start(). */
+    mfk_init();
+    vol_init();
     services_start();
     start_trace("services started");
 
@@ -589,7 +597,7 @@ int main(void) {
         sh_run(UPDATE_CTL " fault settings", NULL, NULL);
     }
     lv_timer_set_repeat_count(lv_timer_create(settings_keep_cb, 60000, NULL), 1);
-    dialog_field_wavelog_start();
+    dialog_field_uploads_start();
     dialog_field_qrz_start();
     dialog_field_wrl_start();
     first_start_init();     /* a new card or a settings reset: the guide, once the screen is up */

@@ -33,13 +33,17 @@
 
 #include "app_frame.h"
 #include "buttons.h"
+#include "cb.h"
 #include "cfg/cfg_api.h"
 #include "cJSON.h"
 #include "events.h"
 #include "keyboard.h"
+#include "live_map.h"
 #include "msg.h"
+#include "params/params.h"
 #include "radio.h"
 #include "scheduler.h"
+#include "station.h"
 #include "styles.h"
 #include "textarea_window.h"
 #include "theme.h"
@@ -59,6 +63,7 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -88,7 +93,7 @@ extern char **environ;
 #define COLOR_HEAD    theme_hex(TC_text_head)
 #define COLOR_DIM     theme_hex(TC_text_dim)
 
-typedef enum { V_LIST, V_READ, V_COMPOSE, V_GATEWAYS, V_SESSION, V_LISTEN } view_t;
+typedef enum { V_LIST, V_READ, V_COMPOSE, V_GATEWAYS, V_SESSION, V_LISTEN, V_APRS } view_t;
 
 static const char *const boxes[]      = {"in", "out", "sent"};
 static const char *const box_names[]  = {N_("Inbox"), N_("Outbox"), N_("Sent")};
@@ -141,8 +146,8 @@ static time_t next_poll;
 static char   note[200];             /* the status line: what was done, or what is wrong */
 static time_t note_until;
 
-static time_t confirm_until;         /* Connect or Delete pressed once */
-static int    confirm_what;          /* 1 Connect, 2 Delete */
+static time_t confirm_until;         /* Connect, Delete or Beacon pressed once */
+static int    confirm_what;          /* 1 Connect, 2 Delete, 3 Beacon */
 static char   confirm_url[220];      /* the gateway Connect was pressed for */
 
 /* Connect's first press for a gateway (#322): the radio is put on its frequency and nothing is sent, so the antenna
@@ -240,6 +245,8 @@ typedef struct {
 
 static void load_gateways(void);
 static void modem_followed(void);
+static void modem_done(int rc, cJSON *out);
+static void verityrf_page(unsigned visit, bool keep);
 
 /* A helper with its stdin on a socket (the GUI never dies of SIGPIPE writing to one that has gone: MSG_NOSIGNAL) and
  * its stdout on a pipe; its stderr to nowhere. -1: it did not start */
@@ -310,6 +317,9 @@ static void job_done_cb(void *arg) {
     cJSON     *out = NULL;
 
     if (r->gen != gen || !body) {
+        if (r->cb == modem_done) {
+            verityrf_page(r->gen, false);  /* left while the helper was still choosing */
+        }
         free(r->out);
         return;
     }
@@ -558,6 +568,19 @@ static const char *modem_name(void) {
     return status && jstr(status, "modem_name")[0] ? jstr(status, "modem_name") : "ARDOP";
 }
 
+static bool data2g_selected(void) {
+    return status && !strcmp(jstr(status, "modem_choice"), "data2g");
+}
+
+/* XARA shares Pat's varahf transport but has neither Mercury MONITOR nor its broadcast port. */
+static bool mercury_selected(void) {
+    return status && !strcmp(jstr(status, "modem_choice"), "mercury");
+}
+
+static void monitor_update(void) {
+    winlink_monitor_update(listen_on && listen_heard && mercury_selected() && !pat_busy());
+}
+
 /* ---- Refresh: the state, the box shown --------------------------------------------------------------------------- */
 
 /* The modem asked for with Modem, in the status just read: ready (Pat answers again, that modem runs and is on the
@@ -579,7 +602,10 @@ static void modem_followed(void) {
     } else if (pat_up() && !strcmp(jstr(status, "modem_state"), "running") &&
                (!strcmp(jstr(status, "modem"), "ready") || !strcmp(jstr(status, "modem"), "behind"))) {
         modem_moving = false;
-        say("#%06x Modem: %s is ready#", theme_hex(TC_ok), modem_to_name);
+        if (data2g_selected())
+            say("#%06x Data2G test only. RX does not work yet. Leave Mail to restore the saved modem.#", theme_hex(TC_warn));
+        else
+            say("#%06x Modem: %s is ready#", theme_hex(TC_ok), modem_to_name);
     } else if (!strcmp(jstr(status, "state"), "error") && !strcmp(jstr(status, "modem_state"), "stopped")) {
         modem_moving = false;
         say("#%06x Modem: %s did not start:# %s", theme_hex(TC_err), modem_to_name, t);
@@ -644,6 +670,7 @@ static void listen_followed(void) {
         heard |= cJSON_IsString(l) && !strcmp(l->valuestring, listen_transport);
     }
     listen_heard = heard;
+    monitor_update();
 }
 
 static void view_done(int rc, cJSON *out) {
@@ -882,13 +909,23 @@ static void show_gateways(void) {
         }
         khz = jnum(g, "dial");
         snprintf(freq, sizeof(freq), "%.1f kHz", khz);
-        if (jint(g, "dist", -1) >= 0) {
-            char d[16];
+        {
+            /* the VOACAP link quality of the row (#153): what the radio's power predicts, -1 for none */
+            int lqi = jint(g, "lqi", -1), d = jint(g, "dist", -1);
+            char dstr[16];
 
-            units_dist_fmt(d, sizeof(d), jint(g, "dist", -1), 0, units_us(false));     /* km or mi: Units (#442) */
-            snprintf(dist, sizeof(dist), "%s  %s", d, jstr(g, "modes"));
-        } else {
-            snprintf(dist, sizeof(dist), "%s", jstr(g, "modes"));
+            if (d >= 0) {
+                units_dist_fmt(dstr, sizeof(dstr), d, 0, units_us(false));     /* km or mi: Units (#442) */
+            }
+            if (d >= 0 && lqi >= 0) {
+                snprintf(dist, sizeof(dist), "%s  %d%%  %s", dstr, lqi, jstr(g, "modes"));
+            } else if (d >= 0) {
+                snprintf(dist, sizeof(dist), "%s  %s", dstr, jstr(g, "modes"));
+            } else if (lqi >= 0) {
+                snprintf(dist, sizeof(dist), "%d%%  %s", lqi, jstr(g, "modes"));
+            } else {
+                snprintf(dist, sizeof(dist), "%s", jstr(g, "modes"));
+            }
         }
         snprintf(call, sizeof(call), "%s", jstr(g, "call"));
         row_set(i, k == sel, jbool(g, "recent"), jbool(g, "recent") ? "+" : "", call, freq, dist);
@@ -1191,11 +1228,74 @@ static const char *dotted(char *s, size_t size, int32_t hz) {
     return s;
 }
 
+/* ---- APRS: one screen beside Listen, with no background beacon or P2P listener ---- */
+
+#define APRS_ROWS 5
+static aprs_rx_t aprs;
+static int aprs_sel;
+static uint8_t beacon[APRS_BEACON_SIZE];
+static lv_obj_t *aprs_row[APRS_ROWS], *aprs_detail, *aprs_map;
+
+static void build_aprs(void) {
+    lv_obj_clean(body);
+    lv_obj_clear_flag(body, LV_OBJ_FLAG_SCROLLABLE);
+    memset(&aprs, 0, sizeof(aprs));
+    aprs_sel = 0;
+    aprs_map = live_map_create(body, 406, APP_FRAME_BODY_H - 8);
+    if (aprs_map)
+        lv_obj_set_pos(aprs_map, APP_FRAME_W - 412, 3);
+    for (int i = 0; i < APRS_ROWS; i++) {
+        aprs_row[i] = label(body, &sony_22, theme_hex(TC_text));
+        lv_obj_set_pos(aprs_row[i], 10, 5 + i * 30);
+    }
+    aprs_detail = label(body, &sony_20, COLOR_HEAD);
+    lv_obj_set_pos(aprs_detail, 10, 161);
+}
+
+static void show_aprs(void) {
+    live_map_pt_t points[APRS_HEARD];
+    int first = aprs_sel / APRS_ROWS * APRS_ROWS;
+
+    for (int row = 0; row < APRS_ROWS; row++) {
+        int i = first + row;
+        lv_obj_t *l = aprs_row[row];
+        if (i >= aprs.count) {
+            lv_label_set_text(l, !i ? "Listening for positions..." : "");
+            continue;
+        }
+        const aprs_station_t *s = &aprs.heard[i];
+        struct tm utc;
+        char line[64];
+        gmtime_r(&s->at, &utc);
+        snprintf(line, sizeof(line), "%s %02d:%02d UTC    %s", i == aprs_sel ? ">" : " ", utc.tm_hour, utc.tm_min,
+                 s->call);
+        lv_obj_set_style_text_color(l, lv_color_hex(i == aprs_sel ? theme_hex(TC_warn) : theme_hex(TC_text)), 0);
+        (lv_label_set_text)(l, line);
+    }
+    if (aprs.count) {
+        const aprs_station_t *s = &aprs.heard[aprs_sel];
+        char line[80];
+        snprintf(line, sizeof(line), "%d/%d    %+.4f    %+.4f", aprs_sel + 1, aprs.count, s->lat, s->lon);
+        (lv_label_set_text)(aprs_detail, line);
+    } else {
+        lv_label_set_text(aprs_detail, "Mercury Legacy   DATAC3");
+    }
+    if (!aprs_map)
+        return;
+    for (int i = 0; i < aprs.count; i++) {
+        const aprs_station_t *s = &aprs.heard[i];
+        points[i] = (live_map_pt_t){.lat = s->lat, .lon = s->lon,
+                                   .kind = i == aprs_sel ? LIVE_MAP_HIGHLIGHT : LIVE_MAP_ACTIVE};
+        snprintf(points[i].label, sizeof(points[i].label), "%s", s->call);
+    }
+    live_map_draw(points, aprs.count, 1, 0, 0, NULL, NULL);
+}
+
 /* The Listen page (#357): whether the radio answers P2P calls now and where, what that means, the last call */
 static void show_listen(void) {
     lv_obj_t *l0 = lv_obj_get_child(body, 0), *l1 = lv_obj_get_child(body, 1), *l2 = lv_obj_get_child(body, 2);
     int32_t   hz = listen_on ? winlink_listen_hz() : cparam_i_get(cfg_fg_freq);
-    char      call[24], t[200], f[16];
+    char      call[24], t[200], f[16], heard[64];
 
     dotted(f, sizeof(f), hz);
     plain(call, sizeof(call), status && jstr(status, "call")[0] ? jstr(status, "call") : "?");
@@ -1225,11 +1325,17 @@ static void show_listen(void) {
         lv_label_set_text_fmt(l1, "Listen: Pat answers a station that calls %s peer to peer (P2P) on %s, %s, "
                                   "and the radio transmits for it.", call, f, modem_name());
     }
+    winlink_monitor_text(heard, sizeof(heard));
     if (incoming) {
         lv_label_set_text(l2, "");      /* the last call is this one */
     } else if (status && jbool(status, "last_incoming") && jstr(status, "last_text")[0]) {
         plain(t, sizeof(t), jstr(status, "last_text"));
-        lv_label_set_text_fmt(l2, "Last call: %s", t);
+        if (heard[0])
+            lv_label_set_text_fmt(l2, "Heard: %s\nLast call: %s", heard, t);
+        else
+            lv_label_set_text_fmt(l2, "Last call: %s", t);
+    } else if (heard[0]) {
+        lv_label_set_text_fmt(l2, "Heard: %s", heard);
     } else if (!listen_on) {
         lv_label_set_text(l2, "Only with you at the radio: listening ends as this app closes or another opens, the "
                               "dial or the mode changes, the screen goes dark, Winlink goes off or the radio "
@@ -1370,6 +1476,18 @@ static void mail_speech(void) {
             if (head[0] && fields[field_i]) field_said(item, sizeof(item));
             break;
 
+        case V_APRS:
+            if (aprs.count) {
+                char line[128];
+                const aprs_station_t *s = &aprs.heard[aprs_sel];
+                snprintf(line, sizeof(line), "%s, %.4f, %.4f", s->call, s->lat, s->lon);
+                if (strcmp(said_l0, line)) {
+                    snprintf(said_l0, sizeof(said_l0), "%s", line);
+                    snprintf(item, sizeof(item), "%s", line);
+                }
+            }
+            break;
+
         case V_SESSION:
         case V_LISTEN: {    /* the Listen page's lines as the connection's: its state and what it means as they change */
             lv_obj_t *l0 = lv_obj_get_child(body, 0), *l1 = lv_obj_get_child(body, 1), *l2 = lv_obj_get_child(body, 2);
@@ -1455,13 +1573,18 @@ static void show(void) {
         case V_SESSION:
             snprintf(left, sizeof(left), "%s", _("CONNECTION"));
             break;
+        case V_APRS:
+            snprintf(left, sizeof(left), "HF APRS  -  Mercury DATAC3");
+            break;
         case V_LISTEN:
             snprintf(left, sizeof(left), "%s", _("LISTEN - P2P"));
             break;
     }
     lv_label_set_text(frame.head_left, left);
 
-    if (sess_on) {
+    if (view == V_APRS) {
+        dotted(right, sizeof(right), cparam_i_get(cfg_fg_freq));
+    } else if (sess_on) {
         snprintf(right, sizeof(right), "#%06x %s %s#", theme_hex(sess_connected ? TC_ok : TC_warn),
                  sess_connected ? _("Connected") : _("Calling"), sess_call);
     } else if (incoming && pat_busy()) {
@@ -1532,6 +1655,8 @@ static void show(void) {
         lv_label_set_text(frame.status, "Pat waits for the answer: a button here, or the web mailbox");
     } else if (view == V_SESSION && (sess_on || (incoming && pat_busy()))) {
         lv_label_set_text(frame.status, "Abort ends the connection; Back leaves it running");
+    } else if (view == V_APRS) {
+        lv_label_set_text(frame.status, "MFK selects a station. Beacon previews your position. Back stops APRS");
     } else if (view == V_LISTEN && listen_on) {
         lv_label_set_text_fmt(frame.status, "#%06x The radio transmits when a station calls: stay with it#",
                               theme_hex(TC_warn));
@@ -1555,6 +1680,7 @@ static void show(void) {
         case V_GATEWAYS: show_gateways(); break;
         case V_SESSION:  show_session(); break;
         case V_LISTEN:   show_listen(); break;
+        case V_APRS:     show_aprs(); break;
         default:         break;
     }
     mail_speech();
@@ -1582,10 +1708,13 @@ static void connect_cb(button_data_t *b);
 static void after_cb(button_data_t *b);
 static void abort_cb(button_data_t *b);
 static void prompt_cb(button_data_t *b);
+static void aprs_view_cb(button_data_t *b);
+static void aprs_step_cb(button_data_t *b);
+static void aprs_beacon_cb(button_data_t *b);
 static void listen_view_cb(button_data_t *b);
 static void listen_onoff_cb(button_data_t *b);
+static void monitor_cb(button_data_t *b);
 static void modem_go_cb(button_data_t *b);
-static void modem_done(int rc, cJSON *out);
 
 static const char *box_label(void) {
     static char s[64];
@@ -1605,7 +1734,7 @@ static const char *modem_label(void) {
     return s;
 }
 
-/* The modem row (page 4): the three modems by the names x6100-winlink uses, the chosen one marked now and the
+/* The modem keys (pages 3 and 4): the modems by the names x6100-winlink uses, the chosen one marked now and the
  * one being switched to next */
 static const char *modem_row_label(const char *id, const char *name) {
     static char s[32];
@@ -1623,6 +1752,8 @@ static const char *modem_row_label(const char *id, const char *name) {
 static const char *modem_ardop_label(void)   { return modem_row_label("ardop", "ARDOP"); }
 static const char *modem_mercury_label(void) { return modem_row_label("mercury", "Mercury"); }
 static const char *modem_xara_label(void)    { return modem_row_label("xara", "XARA"); }
+static const char *modem_data2g_label(void)  { return modem_row_label("data2g", "Data2G"); }
+static const char *modem_verityrf_label(void) { return modem_row_label("verityrf", "VerityRF"); }
 
 /* A modem the helper lists among this radio's: false when its program is not on this radio, and the row's button
  * for it is dark */
@@ -1677,6 +1808,12 @@ static const char *listen_label(void) {
     return listen_on ? "Listen:\nOn" : "Listen:\nOff";
 }
 
+static const char *monitor_label(void) {
+    if (!mercury_selected())
+        return "";
+    return param_i_get(cfg_mail_monitor) ? "Monitor:\nOn" : "Monitor:\nOff";
+}
+
 static button_data_t btn_l1      = {.type = BTN_TEXT, .label = "(MAIL 1:4)", .press = button_next_page_cb,
                                     .hold = button_prev_page_cb, .next = &page_list_2, .prev = &page_list_4};
 static button_data_t btn_box     = {.type = BTN_TEXT_FN, .label_fn = box_label, .press = box_cb};
@@ -1693,6 +1830,7 @@ static button_data_t btn_refresh = {.type = BTN_TEXT, .label = "Refresh", .press
 static button_data_t btn_l3      = {.type = BTN_TEXT, .label = "(MAIL 3:4)", .press = button_next_page_cb,
                                     .hold = button_prev_page_cb, .next = &page_list_4, .prev = &page_list_2};
 static button_data_t btn_listen  = {.type = BTN_TEXT_FN, .label_fn = listen_view_label, .press = listen_view_cb};
+static button_data_t btn_aprs    = {.type = BTN_TEXT, .label = "HF APRS", .press = aprs_view_cb};
 static button_data_t btn_close3  = {.type = BTN_TEXT, .label = "Close", .press = close_cb};
 
 static button_data_t btn_l4        = {.type = BTN_TEXT, .label = "(MAIL 4:4)", .press = button_next_page_cb,
@@ -1700,16 +1838,24 @@ static button_data_t btn_l4        = {.type = BTN_TEXT, .label = "(MAIL 4:4)", .
 static button_data_t btn_mod_ardop   = {.type = BTN_TEXT_FN, .label_fn = modem_ardop_label, .press = modem_go_cb};
 static button_data_t btn_mod_mercury = {.type = BTN_TEXT_FN, .label_fn = modem_mercury_label, .press = modem_go_cb};
 static button_data_t btn_mod_xara    = {.type = BTN_TEXT_FN, .label_fn = modem_xara_label, .press = modem_go_cb};
-static button_data_t btn_close4  = {.type = BTN_TEXT, .label = "Close", .press = close_cb};
+static button_data_t btn_mod_data2g  = {.type = BTN_TEXT_FN, .label_fn = modem_data2g_label, .press = modem_go_cb};
+static button_data_t btn_mod_verityrf = {.type = BTN_TEXT_FN, .label_fn = modem_verityrf_label, .press = modem_go_cb};
 
 static buttons_page_t page_list_1 = {{&btn_l1, &btn_box, &btn_new, &btn_conn, &btn_close}};
-/* Close is on pages 1, 3 and 4 (and Esc): the five buttons of page 2 are taken */
+/* Close is on pages 1 and 3 (and Esc): all four pages use all five buttons */
 static buttons_page_t page_list_2 = {{&btn_l2, &btn_onoff, &btn_modem, &btn_pass, &btn_refresh}};
-/* Listen on a page of its own, away from the buttons pressed every day: it makes the radio transmit (#357) */
-static buttons_page_t page_list_3 = {{&btn_l3, &btn_listen, NULL, NULL, &btn_close3}};
+/* Listen, APRS and Data2G on page 3, away from the buttons pressed every day. */
+static buttons_page_t page_list_3 = {{&btn_l3, &btn_listen, &btn_aprs, &btn_mod_data2g, &btn_close3}};
+
+static button_data_t btn_aprs_title = {.type = BTN_TEXT, .label = "(APRS 1:1)"};
+static button_data_t btn_aprs_prev = {.type = BTN_TEXT, .label = "Previous", .press = aprs_step_cb};
+static button_data_t btn_aprs_next = {.type = BTN_TEXT, .label = "Next", .press = aprs_step_cb};
+static button_data_t btn_beacon = {.type = BTN_TEXT, .label = "Beacon", .press = aprs_beacon_cb};
+static button_data_t btn_aprs_back = {.type = BTN_TEXT, .label = "Back", .press = back_cb};
+static buttons_page_t page_aprs = {{&btn_aprs_title, &btn_aprs_prev, &btn_aprs_next, &btn_beacon, &btn_aprs_back}};
 /* The modem row: each modem of this radio chosen straight, beside the Modem button that goes through them
  * one by one (#322, #323) */
-static buttons_page_t page_list_4 = {{&btn_l4, &btn_mod_ardop, &btn_mod_mercury, &btn_mod_xara, &btn_close4}};
+static buttons_page_t page_list_4 = {{&btn_l4, &btn_mod_ardop, &btn_mod_mercury, &btn_mod_xara, &btn_mod_verityrf}};
 
 static button_data_t  btn_rd      = {.type = BTN_TEXT, .label = "(READ 1:1)"};
 static button_data_t  btn_reply   = {.type = BTN_TEXT, .label = "Reply", .press = reply_cb};
@@ -1746,9 +1892,10 @@ static buttons_page_t page_session = {{&btn_sp, NULL, NULL, &btn_abort, &btn_bac
 
 static button_data_t  btn_lp      = {.type = BTN_TEXT, .label = "(LISTEN 1:1)"};
 static button_data_t  btn_lonoff  = {.type = BTN_TEXT_FN, .label_fn = listen_label, .press = listen_onoff_cb};
+static button_data_t  btn_monitor = {.type = BTN_TEXT_FN, .label_fn = monitor_label, .press = monitor_cb};
 static button_data_t  btn_labort  = {.type = BTN_TEXT, .label = "Abort", .press = abort_cb};
 static button_data_t  btn_back5   = {.type = BTN_TEXT, .label = "Back", .press = back_cb};
-static buttons_page_t page_listen = {{&btn_lp, &btn_lonoff, NULL, &btn_labort, &btn_back5}};
+static buttons_page_t page_listen = {{&btn_lp, &btn_lonoff, &btn_monitor, &btn_labort, &btn_back5}};
 
 /* Pat's question: up to three answers; .ctrl is the answer's number */
 static char           prompt_labels[3][24];
@@ -1786,9 +1933,13 @@ static void load_page(void) {
                 buttons_refresh(&btn_mod_ardop);
                 buttons_refresh(&btn_mod_mercury);
                 buttons_refresh(&btn_mod_xara);
+                buttons_refresh(&btn_mod_data2g);
+                buttons_refresh(&btn_mod_verityrf);
                 buttons_disabled(&btn_mod_ardop, !modem_listed("ardop"));
                 buttons_disabled(&btn_mod_mercury, !modem_listed("mercury"));
                 buttons_disabled(&btn_mod_xara, !modem_listed("xara"));
+                buttons_disabled(&btn_mod_verityrf, !modem_listed("verityrf"));
+                buttons_disabled(&btn_mod_data2g, !modem_listed("data2g"));
             }
             break;
         case V_READ:
@@ -1817,11 +1968,16 @@ static void load_page(void) {
             }
             buttons_disabled(&btn_abort, !sess_on && !pat_busy());
             break;
+        case V_APRS:
+            if (cur != &page_aprs)
+                buttons_load_page(&page_aprs);
+            break;
         case V_LISTEN:
             if (cur != &page_listen) {
                 buttons_load_page(&page_listen);
             }
             buttons_refresh(&btn_lonoff);
+            buttons_disabled(&btn_monitor, !mercury_selected());
             buttons_disabled(&btn_labort, !pat_busy());
             break;
     }
@@ -1836,6 +1992,8 @@ static void set_view(view_t v) {
     if (view == V_GATEWAYS && v != V_GATEWAYS) {
         tuned_drop();      /* the list left with no call (a call begun counts in sess_running) */
     }
+    if (view == V_APRS && v != V_APRS)
+        winlink_aprs_stop();
     view          = v;
     view_seq++;
     confirm_until = 0;
@@ -1850,6 +2008,9 @@ static void set_view(view_t v) {
             break;
         case V_READ:
             build_read();
+            break;
+        case V_APRS:
+            build_aprs();
             break;
         case V_SESSION:
         case V_LISTEN:      /* the same three lines */
@@ -1879,12 +2040,23 @@ static bool popup_first(void) {
     return true;
 }
 
+static bool modem_job(const char *id) {
+    char owner[48];
+
+    snprintf(owner, sizeof(owner), "mail-%d-%u", (int)getpid(), gen);
+    return job_start(modem_done, NULL, SUPERVISOR, "modem", id, !strcmp(id, "verityrf") ? owner : NULL);
+}
+
 /* The modem row: this button's modem becomes the chosen one, the Modem button's way with the step through them
  * left out: Pat restarts with it, the modem that runs stops and this one starts. Not during a connection (Pat
  * restarts for another modem), and one switch at a time */
 static void modem_go_cb(button_data_t *b) {
-    const char *id   = b == &btn_mod_xara ? "xara" : b == &btn_mod_mercury ? "mercury" : "ardop";
-    const char *name = b == &btn_mod_xara ? "XARA" : b == &btn_mod_mercury ? "Mercury" : "ARDOP";
+    const char *id   = b == &btn_mod_data2g ? "data2g" :
+                       b == &btn_mod_verityrf ? "verityrf" : b == &btn_mod_xara ? "xara" :
+                       b == &btn_mod_mercury ? "mercury" : "ardop";
+    const char *name = b == &btn_mod_data2g ? "Data2G" :
+                       b == &btn_mod_verityrf ? "VerityRF" : b == &btn_mod_xara ? "XARA" :
+                       b == &btn_mod_mercury ? "Mercury" : "ARDOP";
 
     if (popup_first()) {
         return;
@@ -1907,7 +2079,7 @@ static void modem_go_cb(button_data_t *b) {
     }
     snprintf(modem_to, sizeof(modem_to), "%s", id);
     snprintf(modem_to_name, sizeof(modem_to_name), "%s", name);
-    if (!job_start(modem_done, NULL, SUPERVISOR, "modem", id, NULL)) {
+    if (!modem_job(id)) {
         say("Wait, still busy");
         return;
     }
@@ -2002,9 +2174,9 @@ static void back_cb(button_data_t *b) {
             return;
         }
     }
-    if (view == V_LISTEN) {
+    if (view == V_LISTEN || view == V_APRS) {
         set_view(V_LIST);
-        buttons_load_page(&page_list_3);    /* where Listen was pressed */
+        buttons_load_page(&page_list_3);    /* where Listen and APRS are */
     } else {
         set_view(V_LIST);
     }
@@ -2311,7 +2483,7 @@ static void modem_cb(button_data_t *b) {
     }
     snprintf(modem_to, sizeof(modem_to), "%s", jstr(next, "id"));
     snprintf(modem_to_name, sizeof(modem_to_name), "%s", jstr(next, "name"));
-    if (!job_start(modem_done, NULL, SUPERVISOR, "modem", modem_to, NULL)) {
+    if (!modem_job(modem_to)) {
         say("Wait, still busy");
         return;
     }
@@ -2952,6 +3124,71 @@ static void abort_cb(button_data_t *b) {
     }
 }
 
+static void aprs_view_cb(button_data_t *b) {
+    (void)b;
+    if (popup_first())
+        return;
+    if (listen_on || pat_busy() || sess_running || incoming || modem_moving) {
+        say("APRS needs an idle modem with Listen off");
+        return;
+    }
+    if (!winlink_on() || !mercury_selected() || strcmp(jstr(status, "mercury_running"), "1.9.25") ||
+        strcmp(jstr(status, "modem"), "ready")) {
+        say("APRS needs Winlink On and Mercury Legacy ready. Check the Winlink page");
+        refresh();
+        return;
+    }
+    const char *why = winlink_aprs_start();
+    if (why)
+        say("APRS: %s", why);
+    else
+        set_view(V_APRS);
+}
+
+static void aprs_move(int step) {
+    if (!aprs.count)
+        return;
+    aprs_sel = (aprs_sel + step + aprs.count) % aprs.count;
+    show();
+}
+
+static void aprs_step_cb(button_data_t *b) {
+    aprs_move(b == &btn_aprs_prev ? -1 : 1);
+}
+
+static void aprs_beacon_cb(button_data_t *b) {
+    (void)b;
+    if (view != V_APRS || popup_first())
+        return;
+    if (confirm_what == 3 && confirm_until && time(NULL) < confirm_until) {
+        char why[120];
+        confirm_until = 0;
+        if (winlink_aprs_send(beacon, why, sizeof(why)))
+            say("Position queued on Mercury");
+        else
+            say("APRS: %s", why);
+        return;
+    }
+
+    /* Preview and send exactly the same fix even if a new GPS report arrives. */
+    double lat, lon;
+    const char *src, *call = params.callsign.x;
+    if (!station_position(&lat, &lon, &src)) {
+        say("Set your QTH locator or wait for a GPS fix");
+        return;
+    }
+    if (cb_callsign(call) || !aprs_beacon(beacon, call, lat, lon)) {
+        say("Check your station callsign and position in Settings");
+        return;
+    }
+    char preview[100];
+    snprintf(preview, sizeof(preview), "%s   %s   %+.4f   %+.4f", call, src, lat, lon);
+    confirm_what = 3;
+    confirm_until = time(NULL) + CONFIRM_S;
+    say("#%06x Beacon again to transmit#   %s", theme_hex(TC_warn), preview);
+    note_until = confirm_until;
+}
+
 /* Listen (#357), page 3 or L: its page, which says what it does before it is turned on */
 static void listen_view_cb(button_data_t *b) {
     (void)b;
@@ -2960,6 +3197,15 @@ static void listen_view_cb(button_data_t *b) {
     }
     set_view(V_LISTEN);
     refresh();
+}
+
+static void monitor_cb(button_data_t *b) {
+    if (popup_first() || !mercury_selected())
+        return;
+    param_i_set(cfg_mail_monitor, !param_i_get(cfg_mail_monitor));
+    monitor_update();
+    buttons_refresh(b);
+    show();
 }
 
 /* Listen on: the radio, in USB-D on the dial's frequency, answers a station that calls, through the modem Pat runs.
@@ -2989,7 +3235,7 @@ static void listen_onoff_cb(button_data_t *b) {
         say("#%06x Not listening:# Pat and the modem are starting, try again in a moment", theme_hex(TC_warn));
     } else if (pat_busy()) {
         say("#%06x Not listening:# a connection is under way", theme_hex(TC_warn));
-    } else if (strcmp(transport, "ardop") && strcmp(transport, "varahf")) {
+    } else if (data2g_selected() || (strcmp(transport, "ardop") && strcmp(transport, "varahf"))) {
         say("#%06x Not listening:# %s cannot answer calls on this radio", theme_hex(TC_warn), modem_name());
     } else if (strcmp(jstr(status, "modem_state"), "running")) {
         /* Pat's listener would wait for a modem that is not there */
@@ -3241,6 +3487,14 @@ static void key_cb(lv_event_t *e) {
                     break;
             }
             break;
+        case V_APRS:
+            if (key == LV_KEY_DOWN || key == LV_KEY_RIGHT)
+                aprs_move(1);
+            else if (key == LV_KEY_UP || key == LV_KEY_LEFT)
+                aprs_move(-1);
+            else if (key == LV_KEY_ESC)
+                back_cb(NULL);
+            break;
         case V_SESSION:
         case V_LISTEN:
             if (key == LV_KEY_ESC) {
@@ -3268,11 +3522,38 @@ static void click_cb(lv_event_t *e) {
 
 /* ---- Open, close, the timer -------------------------------------------------------------------------------------- */
 
+/* Only renew our own choice. A browser tab can own a separate visit. */
+static void verityrf_page(unsigned visit, bool keep) {
+    FILE *f = fopen(WINLINK_VERITYRF_PAGE, "r");
+    if (f) {
+        char owner[64], expected[64];
+        const struct timespec expired[2] = {{0}, {0}};
+
+        snprintf(expected, sizeof(expected), "owner=mail-%d-%u\n", (int)getpid(), visit);
+        if (fgets(owner, sizeof(owner), f) && !strcmp(owner, expected)) {
+            futimens(fileno(f), keep ? NULL : expired);
+        }
+        fclose(f);
+    }
+}
+
 static void timer_cb(lv_timer_t *t) {
     time_t now = time(NULL);
 
     (void)t;
+    verityrf_page(gen, true);
     keep_editing();
+    if (view == V_APRS) {
+        uint8_t buf[1024];
+        int n = winlink_aprs_read(buf, sizeof(buf));
+        if (n < 0) {
+            back_cb(NULL);
+            say("APRS stopped. Check Mercury, frequency and USB-D");
+        } else if (aprs_receive(&aprs, buf, n, now)) {
+            aprs_sel = 0;
+            show();
+        }
+    }
     if (sess_result_status_at > 0 && now >= sess_result_status_at) {
         sess_result_status_at = -1;      /* view_done takes the supervisor's last_text */
         refresh();
@@ -3292,6 +3573,8 @@ static void timer_cb(lv_timer_t *t) {
             show();
         } else if (view == V_LISTEN && !listen_heard) {
             show();     /* "Pat has not said it listens yet" after LISTEN_SLOW_S */
+        } else if (view == V_LISTEN && mercury_selected() && param_i_get(cfg_mail_monitor)) {
+            show_listen();     /* new reports between polls of Pat */
         }
     }
     if (note[0] && now >= note_until) {
@@ -3310,6 +3593,7 @@ static void timer_cb(lv_timer_t *t) {
 
 static void construct_cb(lv_obj_t *parent) {
     dialog.obj = dialog_init(parent);
+    winlink_mail_page(true);
     gen++;
     job_busy       = false;
     refresh_wanted = false;
@@ -3347,6 +3631,8 @@ static void construct_cb(lv_obj_t *parent) {
 /* Closed: a connection under way goes on (Pat's, as one from the web mailbox), followed no more; its answers and
  * the jobs' come back to a newer gen and are dropped */
 static void destruct_cb(void) {
+    winlink_mail_page(false);
+    verityrf_page(gen, false);
     voice_lines_clear();
     said_view_seq = ~0u;
     said_prompt[0] = '\0';
@@ -3366,6 +3652,7 @@ static void destruct_cb(void) {
     /* Closed, also by another app opening: nobody looks at it now. A call that came in goes on, as a connection
      * begun here does; Pat stops listening within a second */
     listen_stop(NULL);
+    winlink_aprs_stop();
     incoming = false;
     tuned_drop();           /* closed after Connect's first press, with no call: the radio back where it was */
     if (sess_in >= 0) {

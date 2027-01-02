@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include "auto_answer.h"
 #include "qso.h"
 
 #define ME     "Q1QQQ"
@@ -55,7 +56,8 @@ static bool                     hound_on;
 static const char              *fox;        /* the Fox Hound calls */
 static char                     said[200];  /* -v: what was logged, said after the step that logged it */
 
-static void on_saved(const char *call, const char *grid, const int rcvd, const int sent_snr, bool aside) {
+static void on_saved(const char *call, const char *grid, const int rcvd, const int sent_snr, bool aside, ftx_tx_settings_t) {
+    ft8_aa_completed(call);
     logged.push_back({call, grid, rcvd, sent_snr, aside});
     snprintf(said, sizeof(said), "      logged %s %s rcvd %d sent %d%s\n", call, grid, rcvd, sent_snr,
              aside ? " (aside)" : "");
@@ -142,7 +144,7 @@ static void slot_end() {
 /* The queued message goes out (transmit(): the processor told, one repeat less, none left and it is cleared) */
 static void went() {
     if (tx.msg[0]) {
-        ftx_qso_processor_sent(qso, tx.msg);
+        ftx_qso_processor_sent(qso, tx.msg, {});
         sent.push_back(tx.msg);
         say("    tx %s\n", tx.msg);
         if (tx.repeats > 0) tx.repeats--;
@@ -623,6 +625,33 @@ static void report_out(void) {
 }
 
 /* ---- The QSOs put aside: how long, how many, once each ------------------------------------------------------ */
+
+/* TX CQ, or another station, pressed while our first report is on the air: transmit() reports it sent at its end only */
+static void report_on_air(void) {
+    auto on_air = [](bool whole, bool other) {
+        rx(ME " A1AAA IN80");
+        slot_end();
+        std::string text = tx.msg;
+        ftx_qso_processor_sending(qso, text.c_str());
+        if (other) press(rx("CQ B1BBB JN11"));
+        else tx_cq();
+        if (whole) ftx_qso_processor_sent(qso, text.c_str(), {});
+        else ftx_qso_processor_not_sent(qso);
+        slot_end();
+        rx(ME " A1AAA R-12");
+        slot_end();
+    };
+    begin("TX CQ during our first report: its R-report still logs it");
+    on_air(true, false);
+    check(logged_once("A1AAA", "IN80", -12, -10, false), "logged once");
+    check(next_is("A1AAA " ME " RR73"), "RR73 sent (%s)", tx.msg);
+    begin("another station pressed during our first report: the first one is still logged");
+    on_air(true, true);
+    check(logged_once("A1AAA", "IN80", -12, -10, true), "logged once");
+    begin("TX CQ during our first report, stopped before its end: never had it, not logged");
+    on_air(false, false);
+    check(logs_of("A1AAA") == 0, "not logged (%d)", logs_of("A1AAA"));
+}
 
 static void aside(void) {
     begin("Put aside 4 slots: A's RR73 then still logs it");
@@ -1810,12 +1839,122 @@ static void story_400(void) {
     check(next_is("A1AAA " ME " R-10"), "our R-report stays queued (%s)", tx.msg);
 }
 
+static std::vector<std::string> skipped;
+
+static void note_skip(const char *call) {
+    skipped.push_back(call);
+}
+
+static void auto_answer(void) {
+    begin("AA CQ: retry the report, move on, then receive a late RR73", true, 3);
+    ft8_aa_clear();
+    auto a = rx("CQ A1AAA IN80", 10);
+    auto b = rx("CQ B1BBB JN11", -5);
+    ft8_aa_heard(&a);
+    slot_end();
+    auto selected = ft8_aa_end_slot(qso, true, 0, note_skip);
+    press(selected);
+    our_slot();
+    rx(ME " A1AAA -05");
+    for (int i = 0; i < retries; i++) {
+        slot_end();
+        our_slot();
+    }
+    check(times_sent("A1AAA " ME " R-10") == retries && !tx.msg[0] && !ftx_qso_processor_ready_for_cq(qso),
+          "all configured retries sent, the last answer slot still open");
+    slot_end();
+    our_slot();
+    ft8_aa_heard(&a);
+    ft8_aa_heard(&b);
+    selected = ft8_aa_end_slot(qso, ftx_qso_processor_ready_for_cq(qso), 100, note_skip);
+    check(skipped == std::vector<std::string>{"A1AAA"} && !strcmp(selected.call_de, "B1BBB"),
+          "skip notice names the failed station, B selected");
+    press(selected);
+    our_slot();
+    rx(ME " A1AAA RR73");
+    check(logged_once("A1AAA", "IN80", -5, -10, true), "late completion logged while answering B");
+    for (int i = 0; i < retries; i++) {
+        slot_end();
+        our_slot();
+    }
+    ft8_aa_heard(&b);
+    ft8_aa_heard(&a);
+    slot_end();
+    selected = ft8_aa_end_slot(qso, ftx_qso_processor_ready_for_cq(qso), 200, note_skip);
+    check(times_sent("B1BBB " ME " JO21") == retries && skipped == std::vector<std::string>{"A1AAA", "B1BBB"} &&
+          !strcmp(selected.call_de, "A1AAA"), "late completion clears A only, unanswered B skipped");
+    /* A can call CQ again while the processor still remembers its QSO.
+     * Completing it twice produces just one log entry. */
+    for (int i = 0; i < 2; i++) {
+        press(selected);
+        our_slot();
+        rx(ME " A1AAA -05");
+        slot_end();
+        our_slot();
+        rx(ME " A1AAA RR73");
+        slot_end();
+        our_slot();
+        ft8_aa_heard(&a);
+        slot_end();
+        selected = ft8_aa_end_slot(qso, ftx_qso_processor_ready_for_cq(qso), 300 + i, note_skip);
+        check(!strcmp(selected.call_de, "A1AAA"), "completed A eligible again after sign-off %d", i + 1);
+    }
+    ft8_aa_clear();
+}
+
+static void typed_call(void) {
+    begin("#467: call without a decode, Auto on", true, 4, ME, true, "jo21cv");
+    const char *invalid[] = {"", ME, "CQ", "QRZ", "RR73", "JO21", "<...>", "HELLO", "1234", "A1", "A1AAA?",
+                             "A1AAA B1BBB", "A1AAA//P", "A1AAA/", "/A1AAA", "PA/A1AAA/123",
+                             "3D0ABC"};  /* decodes as 3DA0ABC */
+    for (auto call : invalid)
+        check(!ftx_qso_processor_start_call(qso, call, &tx) && !tx.msg[0] && !ftx_qso_processor_has_current(qso),
+              "refused '%s' without starting a QSO", call);
+
+    check(ftx_qso_processor_start_call(qso, "A1AAA", &tx) && next_is("A1AAA " ME " JO21") && tx.repeats == 4,
+          "normal CQ answer with our grid and retries (%s)", tx.msg);
+    our_slot();
+    check(!ftx_qso_processor_start_call(qso, "HELLO", &tx) && next_is("A1AAA " ME " JO21") && tx.repeats == 3,
+          "bad entry leaves the QSO and queued retries alone");
+    rx(ME " A1AAA -05", -9);
+    slot_end();
+    check(next_is("A1AAA " ME " R-09"), "report uses the real decode (%s)", tx.msg);
+    our_slot();
+    rx(ME " A1AAA RR73");
+    slot_end();
+    check(next_is("A1AAA " ME " 73") && tx.repeats == 1 && logged_once("A1AAA", "", -5, -9, false),
+          "73 once, logged with the exchanged reports and no invented grid");
+
+    begin("#467: no locator, Auto off", false, 3, ME, true, "");
+    check(ftx_qso_processor_start_call(qso, "A1AAA/P", &tx) && next_is("A1AAA/P " ME), "portable call without grid");
+    our_slot();
+    auto report = rx(ME " A1AAA/P -03", -8);
+    slot_end();
+    check(next_is("A1AAA/P " ME), "Auto still off");
+    press(report);
+    check(next_is("A1AAA/P " ME " R-08"), "pressed report advances the QSO");
+
+    begin("#467: compound calls");
+    check(ftx_qso_processor_start_call(qso, "PA/DL1ABC/P", &tx) && next_is("PA/DL1ABC/P " ME " JO21"),
+          "11-character compound destination");
+    begin("#467: compound station call", true, 3, "PA/" ME, false);
+    check(ftx_qso_processor_start_call(qso, "A1AAA", &tx) && next_is("<A1AAA> PA/" ME), "type 4 answer");
+    begin("#467: incompatible suffixes", true, 3, "K1A/R", true, "");
+    check(!ftx_qso_processor_start_call(qso, "W1B/P", &tx) && !tx.msg[0] && !ftx_qso_processor_has_current(qso),
+          "no fallback for /P and /R together");
+    begin("#467: missing station call", true, 3, "");
+    check(!ftx_qso_processor_start_call(qso, "W1AW", &tx) && !tx.msg[0], "no call without our own callsign");
+}
+
 int main(int argc, char **argv) {
     verbose = argc > 1 && !strcmp(argv[1], "-v");
     good_paths();
+    auto_answer();
+    typed_call();
     incomplete();
     moved_on();
     report_out();
+    report_on_air();
     aside();
     new_caller();
     force();

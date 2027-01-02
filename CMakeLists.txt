@@ -109,12 +109,23 @@ else()
         add_subdirectory(tilemix)     # x6100-maps' pictures (the MAPS tile)
         if(NOT HOST_BUILD)
                 add_subdirectory(btcat)       # the radio's own programs
+                add_subdirectory(dv)          # Digital voice network and speech helper
+                add_subdirectory(svxnode)     # the SvxLink repeater's node on a reflector (src/node.c)
                 add_subdirectory(bootanim)
                 # The base firmware writer (tools/base_update/base_flash.c): on the X6200 Settings > Info > Base
                 # firmware runs it, on the X6100 it is run over SSH (tools/base_update/flash.sh). It finds the radio
                 # in its device tree and takes only that radio's files
                 add_executable(x6x00-base-flash tools/base_update/base_flash.c)
                 install(TARGETS x6x00-base-flash DESTINATION sbin)
+        endif()
+        # Always in the radio images. The host can use a system installation instead.
+        option(BUILD_HFDL "Build the pinned dumphfdl for the host GUI and offline test" OFF)
+        if(NOT HOST_BUILD OR BUILD_HFDL)
+                add_subdirectory(third-party/hfdl)
+                if(HOST_BUILD)
+                        target_compile_definitions(x6100_gui PRIVATE DUMPHFDL="$<TARGET_FILE:dumphfdl>")
+                        add_dependencies(x6100_gui dumphfdl)
+                endif()
         endif()
         # The Winlink modems for Pat: ardopcf, and Mercury (experimental). On the PC too, where they are
         # built only when asked for by name, for the Winlink tests (tools/winlink)
@@ -147,8 +158,8 @@ endif()
         install(FILES ${OX_PO_FILES} DESTINATION share/x6100/i18n)
         # No folder theme is installed: themes/ has them to copy to /mnt/themes (themes/README.md); themes/RS is
         # cut from a screenshot of another maker's remote-control program (themes/make_rs.py, personal use only)
-        # Pat, the Winlink client: built outside, by tools/pat/build.sh (buildroot/local-build.sh
-        # passes its path), and installed as /usr/bin/pat, so the update bundle carries it too
+        # buildroot/local-build.sh passes the Pat binary from tools/pat/build.sh with prediction
+        # power (0018) and slim rmslist (0019) for both the image and the update bundle.
         set(PAT_BINARY "" CACHE FILEPATH "Pat for the radio (tools/pat/build.sh)")
         if(PAT_BINARY)
                 install(PROGRAMS ${PAT_BINARY} DESTINATION bin RENAME pat)
@@ -163,6 +174,19 @@ endif()
                 install(PROGRAMS ${XARA_BINARY} DESTINATION bin RENAME xara)
                 install(FILES ${XARA_DIR}/doc/LICENSE ${XARA_DIR}/doc/THIRD-PARTY
                         ${XARA_DIR}/doc/rust-std-COPYRIGHT.html.gz DESTINATION share/x6100/licenses/xara)
+        endif()
+        set(DATA2G_BINARY "" CACHE FILEPATH "Data2G for the radio (tools/data2g/build.sh)")
+        if(DATA2G_BINARY)
+                get_filename_component(DATA2G_DIR "${DATA2G_BINARY}" DIRECTORY)
+                install(PROGRAMS "${DATA2G_BINARY}" DESTINATION bin RENAME x6x00-data2g)
+                install(DIRECTORY "${DATA2G_DIR}/doc/" DESTINATION share/x6100/licenses/data2g)
+        endif()
+        # GPL-3.0-or-later, a separate process on the Winlink socket.
+        set(VERITYRF_BINARY "" CACHE FILEPATH "Headless VerityRF (tools/verityrf/build.sh)")
+        if(VERITYRF_BINARY)
+                get_filename_component(VERITYRF_DIR ${VERITYRF_BINARY} DIRECTORY)
+                install(PROGRAMS ${VERITYRF_BINARY} DESTINATION bin RENAME verityrf)
+                install(DIRECTORY ${VERITYRF_DIR}/doc/ DESTINATION share/x6100/licenses/verityrf)
         endif()
         # SVXConnect, the SVXConnect app's reflector client: built outside too, by tools/svxconnect/build.sh, and
         # installed as /usr/bin/svxconnect. Its licence and notices (the doc/ beside the binary) go to
@@ -185,6 +209,17 @@ endif()
         endif()
         # mbelib, the DMR app's voice decoder, linked into the GUI: its ISC notice goes with the binary
         install(FILES third-party/mbelib/COPYRIGHT DESTINATION share/x6100/licenses/mbelib)
+        # hfcast-predict, the prediction server for the Winlink gateway list (issue #153): built outside by
+        # tools/hfcast/build.sh with the same pinned Rust as XARA, and installed as /usr/bin/hfcast-predict.
+        # Install the licence and notices alongside the documentation for the CCIR maps.
+        # hfcast-predict loads the operator's maps at run time.
+        set(HFCAST_BINARY "" CACHE FILEPATH "hfcast-predict for the radio (tools/hfcast/build.sh)")
+        if(HFCAST_BINARY)
+                get_filename_component(HFCAST_DIR ${HFCAST_BINARY} DIRECTORY)
+                install(PROGRAMS ${HFCAST_BINARY} DESTINATION bin RENAME hfcast-predict)
+                install(FILES ${HFCAST_DIR}/doc/LICENSE ${HFCAST_DIR}/doc/NOTICE ${HFCAST_DIR}/doc/licence.md
+                        ${HFCAST_DIR}/doc/rust-std-COPYRIGHT.html.gz DESTINATION share/x6100/licenses/hfcast)
+        endif()
         # The apps' version, for the web configurator and the scripts. Read at configure time, so a
         # changed main.h must configure again: a plain rebuild left the old number in the file (and
         # in the update bundle, whose radios then thought they ran 0.1.0)

@@ -17,7 +17,7 @@
 #include <time.h>
 
 #include "../cfg/cfg_api.h"     /* cfg_ft8_protocol */
-#include "../params/params.h"
+#include "../audio.h"
 #include "../tx_player.h"       /* tx_player_play, tx_player_stream */
 #include "../tx_info.h"         /* tx_info_set_length: the slot in the strip */
 #include "ft2.h"                /* ftx_slot_time */
@@ -33,6 +33,10 @@
 /* Keyed so late that more than a fifth of the message would be left out (FT8 2.5 s, FT4 1.0 s), it is not sent: its
  * first Costas array and a fifth of its bits gone, the far end may not decode it (not checked on the air) */
 #define LATE_SHARE      5
+
+float tx_worker_ft8_limit(void) {
+    return TX_START_NS / 1e9f + FT8_NN * FT8_SYMBOL_PERIOD / LATE_SHARE;
+}
 
 /* The waveform handed to tx_player_stream, lined up with the slot at its first block */
 typedef struct {
@@ -105,7 +109,8 @@ static size_t slot_fill(int16_t *buf, size_t n, void *arg) {
 
 /* FT8/FT4 lined up with the slot, decided before keying: too late, not keyed at all; a moment before the slot (the
  * clock set back), its start waited for unkeyed */
-static tx_worker_rc_t slot_run(int16_t *samples, uint32_t n_samples, uint32_t rate, int proto, float base_gain_offset,
+static tx_worker_rc_t slot_run(int16_t *samples, uint32_t n_samples, uint32_t rate, int proto,
+                               int32_t offset_hz, float base_gain_offset,
                                tx_abort_fn_t abort_check, void *abort_check_ctx) {
     slot_tx_t t    = {.next = samples, .left = n_samples, .rate = rate, .slot = ftx_slot_time(proto)};
     int64_t   into = slot_into_ns(t.slot);
@@ -116,21 +121,30 @@ static tx_worker_rc_t slot_run(int16_t *samples, uint32_t n_samples, uint32_t ra
                 (double)past / rate);
         return TX_WORKER_LATE;
     }
-    if (into < 0) {
-        sleep_ns(-into);
-        if (abort_check && abort_check(abort_check_ctx)) return TX_WORKER_STOPPED;
-    }
+    if (into < 0) sleep_ns(-into);
+    if (abort_check && abort_check(abort_check_ctx)) return TX_WORKER_STOPPED;
     tx_info_set_length(t.slot);
-    return tx_player_stream(slot_fill, &t, (int32_t)params.ft8_tx_freq.x, base_gain_offset, abort_check,
+    return tx_player_stream(slot_fill, &t, offset_hz, base_gain_offset, abort_check,
                             abort_check_ctx)
                ? TX_WORKER_SENT
                : TX_WORKER_STOPPED;
+}
+
+tx_worker_rc_t tx_worker_ft8(const ftx_message_t *msg, tx_abort_fn_t abort_check, void *ctx) {
+    uint32_t n;
+    int16_t *samples = ftx_worker_ft8_samples(msg, TX_PLAYER_AUDIO_HZ, AUDIO_PLAY_RATE, &n);
+    if (!samples) return TX_WORKER_STOPPED;
+    tx_worker_rc_t rc = slot_run(samples, n, AUDIO_PLAY_RATE, FTX_PROTOCOL_FT8, TX_PLAYER_AUDIO_HZ,
+                                 tx_player_base_gain_offset(), abort_check, ctx);
+    free(samples);
+    return rc;
 }
 
 /* The FT8/FT4/FT2 message as audio, sent by tx_player.c (keying, level, power cap, VFO). FT8 and FT4 lined up with
  * the slot; FT2 from its first sample as soon as it is keyed: it starts before the slot's last decode (audio_worker.c)
  * and must end inside its 3.75 s */
 tx_worker_rc_t tx_worker_run(const char    *tx_text,
+                             int32_t        offset_hz,
                              int32_t        audio_sample_rate,
                              float          base_gain_offset,
                              tx_abort_fn_t  abort_check,
@@ -138,19 +152,19 @@ tx_worker_rc_t tx_worker_run(const char    *tx_text,
     int16_t       *samples   = NULL;
     uint32_t       n_samples = 0;
     int            proto     = param_i_get(cfg_ft8_protocol);
-    tx_worker_rc_t rc        = TX_WORKER_SENT;  /* no audio made: nothing sent, which is not a stop */
+    tx_worker_rc_t rc;
 
     if (!ftx_worker_generate_tx_samples(tx_text, TX_PLAYER_AUDIO_HZ, (uint32_t)audio_sample_rate, &samples,
                                         &n_samples))
-        return rc;
+        return TX_WORKER_STOPPED;
     if (proto == (int)FTX_PROTOCOL_FT2) {
         tx_info_set_length(ftx_slot_time(proto));
-        rc = tx_player_play(samples, n_samples, (int32_t)params.ft8_tx_freq.x, base_gain_offset, abort_check,
+        rc = tx_player_play(samples, n_samples, offset_hz, base_gain_offset, abort_check,
                             abort_check_ctx)
                  ? TX_WORKER_SENT
                  : TX_WORKER_STOPPED;
     } else {
-        rc = slot_run(samples, n_samples, (uint32_t)audio_sample_rate, proto, base_gain_offset, abort_check,
+        rc = slot_run(samples, n_samples, (uint32_t)audio_sample_rate, proto, offset_hz, base_gain_offset, abort_check,
                       abort_check_ctx);
     }
     free(samples);

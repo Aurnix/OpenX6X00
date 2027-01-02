@@ -65,6 +65,7 @@
 #include "tci_server.h"
 #include "tci_ask.h"
 #include "tci_audio.h"
+#include "network_tx.h"
 #include "tci_ws.h"
 #include "control_owner.h"
 #include "remote_sessions.h"
@@ -73,6 +74,7 @@
 #include "cfg/cfg_api.h"
 #include "cw_decoder/morse_code.h"
 #include "cw_encoder.h"
+#include "dsp.h"
 #include "msg_box.h"
 #include "radio.h"
 #include "scheduler.h"
@@ -109,6 +111,7 @@
 #define MAX_CLIENTS   4
 #define IN_SIZE       32768         /* a client's frame: commands, or TX audio (WSJT-X's: 64 + 2048 * 8 bytes) */
 #define OUT_SIZE      262144        /* queued output; RX audio takes up to audio_budget() of it */
+#define SPECTRUM_ROOM 16384         /* drop rows before they crowd out audio or control */
 #define URG_SIZE      2048          /* queued TX_CHRONO frames: 0.6 s of them, longer than TX_SILENCE_MS */
 #define NOTSENT_LOWAT 16384         /* what the kernel holds unsent for a client: the rest waits in out */
 #define TEXT_MAX      2048          /* a text message, fragments joined */
@@ -127,21 +130,18 @@
 #define FUNNEL_PING_MS  2000        /* over Funnel: silent this long, it is pinged (a page still open answers itself) */
 #define FUNNEL_STALE_MS 6000        /* over Funnel: silent this long, its page may be gone without a word */
 #define ASK_MS        (TCI_ASK_S * 1000)   /* a start asked on the screen: no answer this long is a No */
-#define TX_SILENCE_MS 500           /* keyed with TCI audio: unkeyed without frames this long */
-#define TX_LIMIT_MS   (180 * 1000)
 #define BT_PING_MS    2000          /* over Bluetooth: silent this long, it is pinged (its answer shows the link is up) */
 #define BT_TX_SILENT_MS 5000        /* over Bluetooth: silent this long while it transmits, its transmission ends. The
                                        link's own timeout (20 s by default) is too long for a knob carried out of range
                                        with the PTT down; keyed with its audio, TX_SILENCE_MS ends it sooner */
 #define BT_QUEUE      4             /* Bluetooth connections handed over, not taken by the socket thread yet */
-#define DRIVE_SPAN    (BOARD_PWR_MAX - BOARD_PWR_MIN)   /* drive 0..100 %: BOARD_PWR_MIN to BOARD_PWR_MAX */
 #define CW_QUEUE      1024          /* a client's CW text waiting for the keyer, as the keyer takes it */
 #define CW_STOP_MS    300           /* the keyer asked to stop a client's text and not seen stopped: asked again */
 #define CW_SAY_MS     5000          /* a note on the screen about a client's CW at most this often */
 
 /* The TCI audio frame header, 64 bytes, little endian. length counts the samples of all the
  * channels (TCI's "real samples"), so a frame holds length / channels samples of each */
-enum { AT_IQ = 0, AT_RX = 1, AT_TX = 2, AT_CHRONO = 3 };
+enum { AT_IQ = 0, AT_RX = 1, AT_TX = 2, AT_CHRONO = 3, AT_SPECTRUM = 4 };
 
 typedef struct {
     uint32_t receiver, sample_rate, format, codec, crc, length, type, channels;
@@ -179,6 +179,8 @@ typedef struct {
     char            text[TEXT_MAX];
     size_t          text_len;
     bool            rx_sensors, tx_sensors;
+    bool            spectrum_on;
+    uint32_t        spectrum_seq;   /* last waterfall row offered to this client */
     bool            audio_on;
     /* The audio format the client set (see audio_fmt): written by the socket thread under the
      * lock, read by the capture thread under it */
@@ -241,27 +243,30 @@ static float           speech_ring[SPEECH_RING];
 static atomic_uint     speech_head, speech_tail;
 static pthread_mutex_t speech_wlock = PTHREAD_MUTEX_INITIALIZER;
 /* The drive a client set, with the power the setting took from it: reported as long as the
- * setting still holds that power. A change from the front panel or another client then shows
+ * setting still holds that power on the same scale. A change of scale or power then shows
  * as the conversion of the actual power again (audit A17). One word: written on the GUI
  * thread, read on the socket thread */
-static atomic_uint_fast64_t drive_set;   /* drive + 1 in the high half (0: none), the power's float bits low */
+static atomic_uint_fast64_t drive_set;   /* full scale in W, drive %, power's float bits */
 
 static void drive_set_store(int drive, float pwr) {
     uint32_t bits;
 
     memcpy(&bits, &pwr, sizeof(bits));
-    atomic_store(&drive_set, ((uint64_t)(drive + 1) << 32) | bits);
+    atomic_store(&drive_set, ((uint64_t)cfg_pwr_scale_max() << 48) | ((uint64_t)drive << 32) | bits);
 }
 
 /* The drive to report for the actual power */
 static int drive_of(float pwr) {
     uint64_t v = atomic_load(&drive_set);
     uint32_t bits;
+    float    top = cfg_pwr_scale_max();
 
+    /* The socket thread can see the new scale just before PWR comes down to it. */
+    if (pwr > top) return 100;
     memcpy(&bits, &pwr, sizeof(bits));
-    if ((v >> 32) && (uint32_t)v == bits)
-        return (int)(v >> 32) - 1;
-    return (int)lroundf((pwr - BOARD_PWR_MIN) * 100.0f / DRIVE_SPAN);
+    if ((v >> 48) == (uint64_t)top && (uint32_t)v == bits)
+        return (uint16_t)(v >> 32);
+    return (int)lroundf((pwr - BOARD_PWR_MIN) * 100.0f / (top - BOARD_PWR_MIN));
 }
 /* A start is its client's from the moment its key is queued, and a second start is refused until
  * the first is over: a second one taking the owner while the first key was on its way to the LVGL
@@ -288,8 +293,7 @@ static struct {
     uint64_t    chrono_n;   /* TX_CHRONO frames since */
     uint32_t    chrono_gen; /* the client's format they were asked in */
     uint32_t    rate;       /* of the client's last TX frame */
-    double      pos;
-    int16_t     prev;
+    network_tx_t audio;
 } txs;
 
 /* A client's CW (cw_macros): its text keyed by the radio's own keyer (cw_encoder.c), the CW keyboard's and the stored
@@ -724,7 +728,7 @@ static void client_close(client_t *c) {
     c->ws = c->up = c->funnel = c->bt = false;
     c->token[0] = 0;
     c->out_head = c->out_len = c->out_cut = c->urg_len = c->in_len = c->text_len = 0;
-    c->audio_on = c->rx_sensors = c->tx_sensors = false;
+    c->audio_on = c->rx_sensors = c->tx_sensors = c->spectrum_on = false;
     c->local = c->seen = false;
     c->said   = SAID_NOTHING;
     c->app[0] = 0;
@@ -795,17 +799,11 @@ static void tx_unkey(bool tci, bool drain) {
     if (tci) {
         if (!atomic_load(&txs.keyed))
             return;
-        if (drain) {
-            uint64_t t = now_ms();
-            audio_play_wait();
-            if (now_ms() - t > 200)
-                LV_LOG_USER("tci: the unkey waited %llu ms for the audio to play out",
-                            (unsigned long long)(now_ms() - t));
-        } else {
-            audio_play_flush();
-        }
-        radio_set_modem(false);
-        audio_play_lowlat_end();
+        uint64_t t = now_ms();
+        network_tx_end(&txs.audio, drain);
+        if (drain && now_ms() - t > 200)
+            LV_LOG_USER("tci: the unkey waited %llu ms for the audio to play out",
+                        (unsigned long long)(now_ms() - t));
         atomic_store(&txs.keyed, false);
     } else {
         radio_set_ptt(false);
@@ -849,7 +847,7 @@ static void apply_cmd(void *arg) {
             param_i_set(cfg_rit, c->a);
             break;
         case C_DRIVE:
-            cfg_pwr_set(BOARD_PWR_MIN + c->a * DRIVE_SPAN / 100.0f);   /* saved, the radio follows the setting */
+            cfg_pwr_set(BOARD_PWR_MIN + c->a * (cfg_pwr_scale_max() - BOARD_PWR_MIN) / 100.0f);
             drive_set_store(c->a, param_f_get(cfg_pwr)); /* as the setting kept it */
             break;
         case C_WPM:
@@ -874,22 +872,8 @@ static void apply_cmd(void *arg) {
             if (waited > 300)
                 LV_LOG_USER("tci: start %d waited %llu ms for the GUI thread", c->a, (unsigned long long)waited);
             if (c->tci && takes_tx_audio(cparam_i_get(cfg_cur_mode))) {
-                if (!audio_play_lowlat_begin()) {
-                    LV_LOG_USER("tci: start %d refused: the network voice stream did not open", c->a);
-                    atomic_store(&key_refused, (uint32_t)c->a);
-                    break;
-                }
-                /* The modem bit first, keyed after: the socket thread's tick ends a keyed session whose bit is off
-                 * (the SWR guard or an app took it), and radio_set_modem waits for the key lock and the radio lock
-                 * before it sets the bit. Keyed first, a tick in between ended the start without a word to its
-                 * client and the radio keyed for an instant (bench X6100, 15 Nov: 4 starts in 7). A start the radio
-                 * does not transmit for (No TX there, no data from the base: tx_refused) sets no bit: refused */
-                txs.pos  = 0;
-                txs.prev = 0;
-                radio_set_modem(true);
-                if (!radio_get_modem()) {
-                    audio_play_lowlat_end();
-                    LV_LOG_USER("tci: start %d refused: the radio does not transmit there now", c->a);
+                if (!network_tx_begin(&txs.audio)) {
+                    LV_LOG_USER("tci: start %d refused: audio unavailable or radio refused TX", c->a);
                     atomic_store(&key_refused, (uint32_t)c->a);
                     break;
                 }
@@ -1629,6 +1613,15 @@ static void handle_cmd(int ci, char *line) {
         *p = (char)tolower((unsigned char)*p);
     if (c->funnel && !funnel_cmd_ok(c, name, a, n))
         return;
+    if (!strcmp(name, "spectrum_event")) {
+        if (n == 1 && !strcasecmp(a[0], "on") && !c->spectrum_on) {
+            c->spectrum_seq = 0;
+            c->spectrum_on = true;
+        } else if (n == 1 && !strcasecmp(a[0], "off")) {
+            c->spectrum_on = false;
+        }
+        return;
+    }
     state_read(&s);
 
     /* CW text (cw_macros:0,<text>;) for another transceiver, or with nothing in it the radio can key, is ignored, as
@@ -1862,33 +1855,6 @@ static void handle_text(int ci, char *text) {
 
 /* ---- TX audio from the client ------------------------------------------------------- */
 
-/* Linear interpolation from in_rate to AUDIO_PLAY_RATE, carried over between frames. 48 kHz
- * (WSJT-X, a browser's microphone) goes in as it is: simulated, a halfband down to 24 kHz first
- * changed nothing in the passband, where the worst product is this interpolation's own (-48 dBc
- * for a 2.9 kHz tone, the same from the knob's 24 kHz), and left 15 dB more above it */
-static size_t resample(const int16_t *in, size_t n, uint32_t in_rate, int16_t *out, size_t out_max) {
-    double step = (double)in_rate / AUDIO_PLAY_RATE;
-    size_t k    = 0;
-
-    while (k < out_max) {
-        double  p  = txs.pos;
-        size_t  i  = (size_t)p;
-        if (i >= n)
-            break;
-        double  fr = p - i;
-        int16_t a  = i == 0 ? txs.prev : in[i - 1];
-        int16_t b  = in[i];
-        /* p lies between in[i-1] (a) and in[i] (b); prev is the last sample of the previous frame */
-        out[k++]   = (int16_t)(a + (b - a) * fr);
-        txs.pos += step;
-    }
-    txs.pos -= n;
-    if (txs.pos < 0)
-        txs.pos = 0;
-    txs.prev = in[n - 1];
-    return k;
-}
-
 /* A TX frame as TCI lays it out: length samples of all the channels, in the header's type.
  * Two shapes are taken:
  *  - the payload is length samples (TCI's, the knob's, the browser microphone's); the
@@ -1903,7 +1869,6 @@ static size_t resample(const int16_t *in, size_t n, uint32_t in_rate, int16_t *o
 static void handle_tx_audio(int ci, const uint8_t *frame, size_t len) {
     audio_hdr_t h;
     int16_t     pcm[2048];
-    int16_t     out[2048 * 6 + 2];
 
     if (len < sizeof(h) || txs.owner != ci || !atomic_load(&txs.keyed))
         return;
@@ -1929,9 +1894,7 @@ static void handle_tx_audio(int ci, const uint8_t *frame, size_t len) {
     if (h.sample_rate >= 8000 && h.sample_rate <= 48000)
         txs.rate = h.sample_rate;
     txs.last_audio_ms = now_ms();
-    size_t k = resample(pcm, frames, txs.rate, out, sizeof(out) / sizeof(out[0]));
-    if (k)
-        audio_play_if_room(out, k);    /* full: dropped, the delay stays short */
+    network_tx_play(&txs.audio, pcm, frames, txs.rate);
 }
 
 /* Keyed with TCI audio: the pacing frames, and the watchdog. The radio's own PTT keyed from
@@ -2067,7 +2030,7 @@ static void *capture_thread(void *arg) {
     (void)arg;
 
     while (true) {
-        if (!atomic_load(&cap_wanted)) {
+        if (!atomic_load(&cap_wanted) || radio_rx_private()) {
             if (s) {
                 pa_simple_free(s);
                 s = NULL;
@@ -2086,7 +2049,7 @@ static void *capture_thread(void *arg) {
                 continue;
             }
         }
-        if (pa_simple_read(s, pcm, sizeof(pcm), NULL) < 0) {
+        if (pa_simple_read(s, pcm, sizeof(pcm), NULL) < 0 || radio_rx_private()) {
             pa_simple_free(s);
             s = NULL;
             continue;
@@ -2377,7 +2340,7 @@ static int client_add(int fd, const char *ip, bool bt) {
         c->app[0]      = 0;
         c->in_len = c->text_len = 0;
         c->out_head = c->out_len = c->out_cut = c->urg_len = 0;
-        c->rx_sensors = c->tx_sensors = c->audio_on = false;
+        c->rx_sensors = c->tx_sensors = c->audio_on = c->spectrum_on = false;
         c->fmt_rate    = 48000;         /* TCI's defaults until it asks (audio_fmt) */
         c->fmt_type    = TCI_FLOAT32;
         c->fmt_ch = c->fmt_samples = 0;
@@ -2454,9 +2417,40 @@ static void bt_handed(bool en) {
     }
 }
 
+/* The knob's type 4 extension: one RX waterfall snapshot for all subscribers.
+ * The two edges in Hz occupy words 8 and 9 of the usual 64-byte header. */
+static void spectrum_send(const rstate_t *s) {
+    static float db[WATERFALL_NFFT];
+    uint32_t center, width, seq;
+    int i = 0;
+
+    while (i < MAX_CLIENTS && !clients[i].spectrum_on)
+        i++;
+    if (i == MAX_CLIENTS || !dsp_spectrum_snapshot(db, WATERFALL_NFFT, &center, &width, &seq) || !width)
+        return;
+    if (!center)   /* No frequency from the base: use the same centre as the browser Panel. */
+        center = s->freq - param_i_get(cfg_band_if_shift) + cparam_i_get(cfg_mode_lo_offset);
+
+    /* A wide span at the bottom of the band can cross zero. The edges are unsigned,
+     * so leave out the bins below zero without stretching the rest. */
+    int64_t low = (int64_t)center - width / 2;
+    uint32_t first = low < 0 ? (-low * WATERFALL_NFFT + width - 1) / width : 0;
+    audio_hdr_t h = {.format = TCI_FLOAT32, .length = WATERFALL_NFFT - first, .type = AT_SPECTRUM, .channels = 1,
+                     .reserved = {low + (int64_t)first * width / WATERFALL_NFFT, low + width}};
+    for (; i < MAX_CLIENTS; i++) {
+        client_t *c = &clients[i];
+        if (!c->spectrum_on || c->spectrum_seq == seq)
+            continue;
+        c->spectrum_seq = seq;
+        client_frame_within(c, SPECTRUM_ROOM, WS_OP_BINARY, &h, sizeof(h), db + first, h.length * sizeof(float));
+    }
+}
+
 static void telemetry(uint64_t now, const rstate_t *s) {
     static uint64_t smeter_ms, txsens_ms;
 
+    if (!s->tx)
+        spectrum_send(s);
     if (!s->tx && now - smeter_ms >= SMETER_MS) {
         smeter_ms = now;
         int db = meter_get_raw_db();

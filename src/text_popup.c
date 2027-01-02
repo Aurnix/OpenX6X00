@@ -13,11 +13,19 @@
  * which sends, or closing the whole app (#280). */
 
 #include "text_popup.h"
+#include "voice_focus.h"
 #include "gui_events.h"
 #include "radio.h"
 #include "key_input.h"
 #include "gui_styles.h"
 #include "theme.h"
+#include <stdio.h>
+#include <string.h>
+
+#ifdef HOST_BUILD
+/* The standalone keyboard tests link this window without the focus reader. */
+#pragma weak voice_focus_hint
+#endif
 
 static lv_obj_t *window, *title, *field, *kbd;
 
@@ -143,6 +151,46 @@ static void kbd_cb(lv_event_t *e) {
     }
 }
 
+/* LVGL has already inserted the letter or switched layouts. Leave an explicit
+ * choice of layout alone, so ABC can still be used to type a callsign. */
+static void initial_capital_cb(lv_event_t *e) {
+    lv_obj_t *keys = lv_event_get_target(e);
+
+    if (lv_keyboard_get_mode(keys) == LV_KEYBOARD_MODE_TEXT_UPPER) {
+        const char *key = lv_btnmatrix_get_btn_text(keys, lv_btnmatrix_get_selected_btn(keys));
+        if (!key || key[0] < 'A' || key[0] > 'Z' || key[1]) {
+            return;
+        }
+        lv_keyboard_set_mode(keys, LV_KEYBOARD_MODE_TEXT_LOWER);
+    }
+    lv_obj_remove_event_cb(keys, initial_capital_cb);
+}
+
+void textarea_window_initial_capital(void) {
+    if (kbd) {
+        lv_obj_add_event_cb(kbd, initial_capital_cb, LV_EVENT_VALUE_CHANGED, NULL);
+    }
+}
+
+void textarea_window_digits(void) {
+    textarea_window_number(false);
+}
+
+void textarea_window_number(bool decimal) {
+    if (!window) return;
+    lv_textarea_set_accepted_chars(field, decimal ? "0123456789." : "0123456789");
+    if (!kbd) return;
+    lv_keyboard_set_mode(kbd, LV_KEYBOARD_MODE_NUMBER);
+    /* Keep the shared LVGL maps untouched. */
+    for (uint16_t i = 0; ; ++i) {
+        const char *key = lv_btnmatrix_get_btn_text(kbd, i);
+        if (!key || !*key) break;
+        if (!strcmp(key, "+/-") || (!decimal && !strcmp(key, "."))) {
+            lv_btnmatrix_set_btn_ctrl(kbd, i, LV_BTNMATRIX_CTRL_HIDDEN | LV_BTNMATRIX_CTRL_DISABLED);
+        }
+    }
+}
+
 static void make_kbd(void) {
     static const lv_event_code_t codes[] = {LV_EVENT_CANCEL, LV_EVENT_KEY, LV_EVENT_FOCUSED};
 
@@ -174,7 +222,7 @@ lv_obj_t *textarea_window_open(textarea_window_cb_t ok_cb, textarea_window_cb_t 
     row = lv_obj_create(window);
     lv_obj_set_layout(row, LV_LAYOUT_FLEX);
     lv_obj_remove_style(row, NULL, LV_PART_MAIN | LV_STATE_ANY);
-    /* at least the text's line high: at 35 px the fonts with a higher one (DejaVu, the default: 43) lost what goes
+    /* at least the text's line high: at 35 px the fonts with a higher one (43 px for DejaVu) lost what goes
      * under the baseline, and J showed as I, j as i (#220) */
     lv_obj_set_height(row, LV_MAX(35, lv_font_get_line_height(&sony_44)));
     lv_obj_set_width(row, 560);
@@ -218,14 +266,27 @@ lv_obj_t *textarea_window_open(textarea_window_cb_t ok_cb, textarea_window_cb_t 
     if (!kbd) {
         lv_group_add_obj(keyboard_group, field);
     }
-    /* the focus here: opened from a list (JS8 APRS, status, saved messages) it stayed on the
-     * list under the window and nothing could be typed */
-    lv_group_focus_obj(kbd ? kbd : field);
+    /* Move focus off the list under the window. An empty group already focused its first object
+     * when it was added, and a second announcement would cut off the title. */
+    lv_obj_t *target = kbd ? kbd : field;
+    if (lv_group_get_focused(keyboard_group) != target) lv_group_focus_obj(target);
     lv_group_set_editing(keyboard_group, true);
     return window;
 }
 
+static void hint_title(const char *text) {
+#ifdef HOST_BUILD
+    if (!voice_focus_hint) return;
+#endif
+    char said[64];
+    snprintf(said, sizeof(said), "%s", text ? text : "");
+    for (size_t n = strlen(said); n > 0 && (said[n - 1] == ' ' || said[n - 1] == ':'); n--) said[n - 1] = '\0';
+    if (said[0]) voice_focus_hint(said);
+}
+
 lv_obj_t *textarea_window_open_w_label(textarea_window_cb_t ok_cb, textarea_window_cb_t cancel_cb, const char *text) {
+    /* Opening the window focuses the field synchronously. Queue the title before that happens. */
+    hint_title(text);
     lv_obj_t *w = textarea_window_open(ok_cb, cancel_cb);
 
     lv_label_set_text(title, text);

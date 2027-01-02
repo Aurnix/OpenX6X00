@@ -71,6 +71,18 @@ void wifi_start_scan();
 
 bool wifi_scanning();
 
+/* LVGL thread. Credentials belong to this activation only. */
+typedef enum { HOTSPOT_OFF, HOTSPOT_STARTING, HOTSPOT_ON, HOTSPOT_STOPPING } hotspot_state_t;
+typedef struct {
+    hotspot_state_t state;
+    char ssid[24];
+    char password[13];
+} wifi_hotspot_t;
+
+const wifi_hotspot_t *wifi_hotspot(void);
+const char *wifi_hotspot_unavailable(void);
+const char *wifi_hotspot_set(bool on);
+
 /* NULL, or why the radio cannot join this network: said instead of asking for a password */
 const char *wifi_ap_refusal(const wifi_ap_info_t *ap);
 
@@ -88,7 +100,7 @@ void wifi_disconnect();
 
 bool wifi_get_ipaddr(char **ip_addr, char **gateway);
 
-/* Ethernet: the first wired adapter NetworkManager sees (a USB one), one saved profile */
+/* IPv4 settings shared by Ethernet and each saved WiFi network */
 
 enum { ETH_IP, ETH_MASK, ETH_GW, ETH_DNS, ETH_FIELDS };
 
@@ -97,6 +109,7 @@ typedef struct {
     char field[ETH_FIELDS][16];     /* dotted quads; gateway and DNS may be empty */
 } eth_cfg_t;
 
+/* Ethernet: the first wired adapter NetworkManager sees (a USB one), one saved profile */
 typedef struct {
     bool        present;            /* an adapter is plugged in */
     bool        connected;
@@ -128,4 +141,19 @@ void eth_apply(const eth_cfg_t *cfg);
 
 #ifdef __cplusplus
 }
+
+#include <string>
+#include <vector>
+
+/* LVGL thread only. A saved WiFi network need not be in range to set its address. */
+struct wifi_profile_t {
+    std::string uuid;
+    std::string name;
+    eth_cfg_t   cfg;
+    bool        active;
+};
+
+std::vector<wifi_profile_t> wifi_profiles();
+/* A checked set, as for eth_apply. NULL if the save started, otherwise the reason. */
+const char *wifi_apply_ip(const char *uuid, const eth_cfg_t *cfg);
 #endif

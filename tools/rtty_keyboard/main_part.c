@@ -171,20 +171,23 @@ bool cw_field_log_front_key(keypad_key_t key) {
 #define ab_key(tap, hold)          ((void)(tap), (void)(hold), other())
 #define param_i_get(p)             0
 #define backlight_switch()         other()
-#define cluster_client_stop()      ((void)0)
-#define radio_get_state()          0
-#define RADIO_RX                   0
-#define band_keep_end()            ((void)0)
-#define radio_poweroff()           other()
+#define sdr_ui_open()              false
+#define sdr_selected()             false
+#define power_off()                other()
 #define say_lock(v)                ((void)(v), other())
 #define toggle_freq_lock()         0
 #define lock_reset_start()         ((void)0)
 #define lock_reset_stop()          ((void)0)
 #define vnet_ptt_key(state)        false
 #define side_ptt_key(state)        ((void)(state), other())
+#define main_screen_toggle_split() other()
+#define marker_poll(now, hold)     ((void)(now), (void)(hold))     /* a hold of VOL for a marker: tools/calling_marks */
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-parameter"     /* the GUI is built without -Wextra */
+#define buttons_home_custom() false
+#define buttons_load_home() buttons_load_page_group(buttons_group_gen)
+#define assigned_press(ev) false    /* factory key assignments */
 #include "main_screen.inc"
 #pragma GCC diagnostic pop
 

@@ -22,7 +22,7 @@ extern dialog_t *dialog_apps;
 
 /* The apps hidden in Settings > Apps, as cfg/apps_list.h's set (bit app_id_t): they have no tile here and no
  * button on the APP pages (button_bar.cpp); everything else that opens them works as before (#351) */
-uint32_t apps_menu_hidden(void);
+uint64_t apps_menu_hidden(void);
 
 #ifdef __cplusplus
 }

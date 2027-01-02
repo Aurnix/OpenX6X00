@@ -31,8 +31,8 @@
 #include "button_bar.h"
 #include "cfg/cfg_api.h"
 #include "clock.h"
+#include "clock_sync.h"
 #include "countries.h"
-#include "ft8/utils.h"
 #include "gps.h"
 #include "gui_events.h"
 #include "gui_styles.h"
@@ -69,7 +69,6 @@
 #define LABEL_W     190     /* a row's name */
 #define ROW_H       44
 #define ITEMS       10
-#define GPS_AGE_S   10      /* a fix this recent is where the radio is, as station_qth() takes it */
 #define TIME_SYNC   "/var/run/time-sync"    /* ntpdate set the clock when the network came up (99-ntp-sync.sh) */
 
 enum { STEP_LANG, STEP_KEYBOARD, STEP_WIFI, STEP_STATION, STEP_COUNTRY, STEP_TIME, STEP_DONE, STEPS };
@@ -146,7 +145,7 @@ static void gps_locator(char *grid) {
     char   full[9];
 
     grid[0] = 0;
-    if (gps_last_fix(&lat, &lon, &age) && age < GPS_AGE_S) {
+    if (gps_last_fix(&lat, &lon, &age) && age < GPS_FRESH_S) {
         qth_pos_to_str(lat, lon, full);
         snprintf(grid, 7, "%s", full);
     }
@@ -155,13 +154,12 @@ static void gps_locator(char *grid) {
 /* What keeps the clock right: the GPS (gpsd feeds ntpd, as FT8's Time Sync takes it), NTP (ntpd, or ntpdate when the
  * network came up), NULL nothing */
 static const char *clock_kept_by(void) {
-    double lat, lon;
-    int    age;
+    clock_by_t keeper = clock_sync_keeper(NULL);
 
-    if (gps_last_fix(&lat, &lon, &age) && age <= GPS_AGE_S) {
+    if (keeper == CLOCK_BY_GPS) {
         return "the GPS";
     }
-    if (ftx_clock_synced(NULL) || access(TIME_SYNC, F_OK) == 0) {
+    if (keeper == CLOCK_BY_NTP || access(TIME_SYNC, F_OK) == 0) {
         return "NTP";
     }
     return NULL;
@@ -849,28 +847,19 @@ static const char *suggestion(void) {
     return "";
 }
 
-/* The clock's zone from the country: the zone of the list with its time (the same string, else the same offsets and
- * rules), when no zone was ever chosen (a new card, a factory reset) or this guide set it from a country before. The
+/* The clock's zone from the country: the nearest zone of the list with its time (the same string, else the same offsets
+ * and rules), when no zone was ever chosen (a new card, a factory reset) or this guide set it from a country before. The
  * clock step shows it, to be changed there */
 static void zone_from_country(void) {
     const country_t *c = country_now();
-    int              z = -1;
+    int              z;
 
     if (!c || (clock_tz_chosen() && !zone_by_country)) {
         return;
     }
-    for (size_t i = 0; i < clock_zones_n && z < 0; i++) {
-        if (!strcmp(clock_zones[i].posix, c->tz)) {
-            z = i;
-        }
-    }
-    for (size_t i = 0; i < clock_zones_n && z < 0; i++) {
-        if (tz_alike(clock_zones[i].posix, c->tz)) {
-            z = i;
-        }
-    }
+    z = clock_zone_find(c->tz, c->lat, c->lon);
     if (z >= 0) {
-        clock_tz_set(clock_zones[z].posix);
+        clock_tz_set(z);
         zone_by_country = true;
     }
 }
@@ -1016,7 +1005,7 @@ static void dt_rtc_cb(lv_event_t *e) {
 
 static void zone_cb(lv_event_t *e) {
     zone_by_country = false;    /* chosen here: a country chosen again leaves it */
-    clock_tz_set(clock_zones[lv_dropdown_get_selected(lv_event_get_target(e))].posix);
+    clock_tz_set(lv_dropdown_get_selected(lv_event_get_target(e)));
     clock_show();
     dt_show();
 }
@@ -1046,7 +1035,7 @@ static void dt_fields(lv_obj_t *r, int first) {
 }
 
 static void build_time(void) {
-    static char options[1024];
+    static char options[8192];     /* clock_zones_test: the zones fit */
     char        line[96];
     lv_obj_t   *r;
     size_t      n = 0;
@@ -1153,7 +1142,7 @@ static void build_done(void) {
         snprintf(s, sizeof(s), _("http://%s.local, in a browser on the same network"), name);
     }
     summary("Web configurator", TC(text_value), s);
-    summary("Manual", TC(text_value), "github.com/Guru-RF/OpenX6X00, and a PDF with each release");
+    summary("User manual", TC(text_value), "github.com/Guru-RF/OpenX6X00, and a PDF with each release");
     summary("This guide", TC(text_dim), "Settings > General > STATION runs it again");
 }
 

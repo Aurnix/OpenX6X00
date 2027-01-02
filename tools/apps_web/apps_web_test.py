@@ -16,10 +16,8 @@ See the Makefile:
    app's own branch, which wants operate and control: after it, a viewer's "ft8 wf 1" was refused as an unknown
    command. "js8 send TEXT" is taken before the words are split (its text has spaces), a text message of 500
    characters fits TEXT_MAX, and the JS8 page's ring and lines are as the page reads them.
-5. Each Apps page opens its app on the radio by itself, once (RadioSession.autoOpen in radio_session.js, from
-   OlivLoze's fork): auto_open.js runs it under node on a clock of its own (opened after the wait for the role, never
-   over another app, not paired said without a dialog, once only, a timeout said); each page calls it with its own
-   command and its app's names, on its app's message and on the radio's state.
+5. JS8 and WeFax call RadioSession.autoOpen once. auto_open.js tests the shared helper under Node with a simulated
+   clock. FT8 waits for the operator to press Open, including when another app is already running.
 Its files go in build/ (the Makefile empties it first).
 """
 import io
@@ -33,6 +31,7 @@ import subprocess
 import sys
 import types
 import unittest
+from unittest.mock import patch
 from wsgiref.util import setup_testing_defaults
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -91,13 +90,13 @@ def write_channels(path, channels):
                                               for c in channels]}, f)
 
 
-def wsgi_request(path, headers=None, data=None):
-    """GET or JSON POST through Bottle's WSGI app: (status, body, headers)."""
+def wsgi_request(path, headers=None, data=None, method="POST"):
+    """GET or JSON POST/PUT through Bottle's WSGI app: (status, body, headers)."""
     env = {"REQUEST_METHOD": "GET", "PATH_INFO": path, "HTTP_HOST": "127.0.0.1"}
     env.update(headers or {})
     if data is not None:
         payload = json.dumps(data).encode()
-        env.update(REQUEST_METHOD="POST", CONTENT_TYPE="application/json", CONTENT_LENGTH=str(len(payload)))
+        env.update(REQUEST_METHOD=method, CONTENT_TYPE="application/json", CONTENT_LENGTH=str(len(payload)))
         env["wsgi.input"] = io.BytesIO(payload)
     setup_testing_defaults(env)
     got = {}
@@ -108,6 +107,143 @@ def wsgi_request(path, headers=None, data=None):
 
     out = b"".join(apps.app(env, start))
     return got["status"], out, got["headers"]
+
+
+@unittest.skipIf(apps is None, "no bottle: give BOTTLE=<a folder with bottle.py>")
+class KeysPage(unittest.TestCase):
+    def test_assignments(self):
+        calls = []
+
+        def gui(cmd):
+            calls.append(cmd)
+            if cmd["cmd"] == "keys_get":
+                return dict(t="keys", rows=[dict(name="main_f1", label="F1", section="main", val=17)])
+            return dict(t="ok")
+
+        with patch.object(config_pages, "display_call", gui):
+            page = wsgi_request("/keys")[1]
+            self.assertIn(b'href="/keys"', page)
+            self.assertIn(b'id="reset-keys"', page)
+            url = "/api/keys"
+            self.assertEqual(json.loads(wsgi_request(url)[1])["rows"][0]["val"], 17)
+            for bad in [{"name": "tap_fst", "val": True}, {"name": "tap_ab", "val": 256}, {"reset": 1},
+                        {"reset": False}, {"reset": True, "name": "tap_fst"}, {"cmd": "keys_reset"}]:
+                self.assertEqual(wsgi_request(url, data=bad)[0], 400)
+            self.assertEqual(calls, [{"cmd": "keys_get"}])
+            self.assertEqual(wsgi_request(url, data={"name": "tap_fst", "val": 17})[0], 200)
+            self.assertEqual(calls[-1], {"cmd": "keys_set", "name": "tap_fst", "val": 17})
+            self.assertEqual(wsgi_request(url, data={"reset": True})[0], 200)
+            self.assertEqual(calls[-1], {"cmd": "keys_reset"})
+        with patch.object(config_pages, "display_call", return_value=dict(t="err", err="Invalid key or action")):
+            self.assertEqual(wsgi_request(url, data={"name": "tap_ptt", "val": 17})[0], 409)
+
+
+@unittest.skipIf(apps is None, "no bottle: give BOTTLE=<a folder with bottle.py>")
+class NetworkPage(unittest.TestCase):
+    def test_hotspot(self):
+        calls = []
+
+        def gui(cmd):
+            calls.append(cmd)
+            if cmd["cmd"] == "hotspot_get":
+                return dict(t="hotspot", state="off", reason="")
+            return dict(t="ok")
+
+        self.addCleanup(setattr, apps, "display_call", apps.display_call)
+        apps.display_call = gui
+        self.assertIn(b'id="hotspot"', wsgi_request("/network")[1])
+        url = "/api/network/hotspot"
+        self.assertEqual(json.loads(wsgi_request(url)[1]), dict(state="off", reason=""))
+        self.assertEqual(wsgi_request(url, {"HTTP_HOST": "other.invalid"}, {"on": True})[0], 403)
+        for invalid in [None, 1, "false"]:
+            self.assertEqual(wsgi_request(url, data={"on": invalid})[0], 400)
+        self.assertEqual(calls, [{"cmd": "hotspot_get"}])
+        for on in (True, False):
+            self.assertEqual(wsgi_request(url, data={"on": on})[0], 200)
+            self.assertEqual(calls[-1], {"cmd": "hotspot_set", "on": on})
+        apps.display_call = lambda cmd: dict(t="err", err="AP unsupported")
+        self.assertEqual(wsgi_request(url, data={"on": True})[0], 409)
+
+    def test_wifi_profile(self):
+        uuid = "11111111-2222-3333-4444-555555555555"
+        profile = dict(uuid=uuid, name="Home", dhcp=True, active=True)
+        calls = []
+
+        def gui(cmd):
+            calls.append(cmd)
+            if cmd["cmd"] == "wifi_get":
+                return dict(t="wifi", profiles=[profile])
+            return dict(t="ok")
+
+        self.addCleanup(setattr, apps, "display_call", apps.display_call)
+        apps.display_call = gui
+        page = wsgi_request("/network")[1]
+        self.assertIn(b'id="wifi-mode"', page)
+        self.assertIn(b'id="mode"', page)
+        url = "/api/network/wifi"
+        self.assertEqual(wsgi_request(url, {"HTTP_HOST": "other.invalid"})[0], 403)
+        self.assertEqual(json.loads(wsgi_request(url)[1]), dict(profiles=[profile]))
+        static = dict(uuid=uuid, dhcp=False, ip="192.168.3.22", mask="/24", gw="192.168.3.1", dns="1.1.1.1")
+        self.assertEqual(wsgi_request(url, data=static)[0], 200)
+        self.assertEqual(calls[-1], dict(static, cmd="wifi_set"))
+        self.assertEqual(wsgi_request(url, data=dict(uuid=uuid, dhcp=True))[0], 200)
+        self.assertEqual(calls[-1], dict(cmd="wifi_set", uuid=uuid, dhcp=True, ip="", mask="", gw="", dns=""))
+        self.assertEqual(wsgi_request(url, data=dict(dhcp=True))[0], 400)
+        self.assertEqual(wsgi_request(url, data=dict(static, mask="x" * 16))[0], 400)
+        self.assertEqual(len(calls), 3)
+        self.assertEqual(wsgi_request("/api/network", data=dict(dhcp=True))[0], 200)
+        self.assertEqual(calls[-1]["cmd"], "eth_set")
+
+
+@unittest.skipIf(apps is None, "no bottle: give BOTTLE=<a folder with bottle.py>")
+class MarkerPage(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(setattr, config_pages, "display_call", config_pages.display_call)
+        config_pages.display_call = self.gui
+        self.region = 1
+        self.east = [14285000, "East", 1, 0]
+        self.west = [14285000, "West", 2, 1]
+        self.shared = [7090000, "Shared", 0, 2]
+        self.rows = [self.east, self.west, self.shared]
+        self.writes = 0
+
+    def gui(self, cmd):
+        if cmd["cmd"] == "calling_marks_get":
+            return dict(t="calling_marks", plan="Region 1", region=1, enabled=True, custom_enabled=True,
+                        rows=[dict(hz=14285000, label="14.285 SSB QRP")])
+        if cmd["cmd"] == "markers_set":
+            self.writes += 1
+            if cmd["before"] != self.rows or cmd["region"] != self.region:
+                return dict(t="err", err="Markers changed. Reload before saving")
+            self.rows = cmd["rows"]
+        else:
+            self.assertEqual(cmd["cmd"], "markers_get")
+        return dict(t="markers", region=self.region, rows=self.rows)
+
+    def test_references_are_read_only(self):
+        url = "/api/markers/calling"
+        self.assertIn(b"14.285 SSB QRP", wsgi_request(url)[1])
+        self.assertEqual(wsgi_request(url, data={}, method="PUT")[0], 405)
+        backup = wsgi_request("/api/markers.csv")[1]
+        self.assertIn(b"West", backup)
+        self.assertNotIn(b"SSB QRP", backup)
+        self.assertEqual(self.writes, 0)
+
+    def test_regional_snapshot(self):
+        url = "/api/markers"
+        first = json.loads(wsgi_request(url)[1])
+        self.assertEqual(first["rows"], [self.east, self.shared])
+        self.assertEqual(first["hidden"], 1)
+        change = dict(before=first["rows"], region=first["region"], rows=[])
+        self.region = 2
+        self.assertEqual(json.loads(wsgi_request(url)[1])["rows"], [self.west, self.shared])
+        self.assertEqual(wsgi_request(url, data=change, method="PUT")[0], 409)
+        self.region = 1
+        self.assertEqual(wsgi_request(url, data=dict(change, rows=[self.west]), method="PUT")[0], 400)
+        self.assertEqual(wsgi_request(url, data=change, method="PUT")[0], 200)
+        self.assertEqual(self.rows, [self.west])
+        self.assertEqual(wsgi_request(url, data=change, method="PUT")[0], 409)
+        self.assertEqual(self.writes, 1)
 
 
 @unittest.skipIf(apps is None, "no bottle: give BOTTLE=<a folder with bottle.py>")
@@ -186,6 +322,89 @@ class ClusterActivity(unittest.TestCase):
 
 
 @unittest.skipIf(apps is None, "no bottle: give BOTTLE=<a folder with bottle.py>")
+class Readiness(unittest.TestCase):
+    def setUp(self):
+        d = fresh_dir()
+        for module, name, value in [(settings, "FILEBROWSER_PATH", d), (apps, "WINLINK_CONF", d + "/conf"),
+                                    (apps, "WINLINK_STATUS", d + "/status"), (apps, "WINLINK_RADIO", d + "/radio"),
+                                    (apps, "display_call", lambda cmd: self.radio.copy() if cmd == {"cmd": "readiness_get"} else None)]:
+            self.addCleanup(setattr, module, name, getattr(module, name))
+            setattr(module, name, value)
+        self.radio = dict(t="readiness", callsign="", grid="", clock="", mic="Hand", app="JS8", mode="USB-D",
+                          train=True, refusal="")
+
+    def read(self):
+        code, body, _ = wsgi_request("/api/station/readiness")
+        self.assertEqual(code, 200)
+        return json.loads(body)
+
+    def test_winlink_needs_live_modem_audio(self):
+        self.assertIn("off", self.read()["winlink"])
+        with open(apps.WINLINK_CONF, "w") as f:
+            f.write("enabled=1\nmycall=ON6URE\nmodem=xara\n")
+        with open(apps.WINLINK_STATUS, "w") as f:
+            f.write("state=running\npat=running\nxara=running\nmodem=ready\nservice=running\n")
+        self.assertIn("waiting for radio audio", self.read()["winlink"])
+        with open(apps.WINLINK_RADIO, "w") as f:
+            f.write("modem=connected\nsimplex=turn off split\n")
+        wl = self.read()["winlink"]
+        self.assertIn("XARA", wl)
+        self.assertIn("ON6URE", wl)
+        self.assertIn("JS8", wl)
+        self.assertIn("audio connected", wl)
+        self.assertIn("split", wl)
+        self.assertNotIn("callsign", wl)  # Winlink has its own
+        os.utime(apps.WINLINK_RADIO, (1, 1))
+        self.assertIn("waiting for radio audio", self.read()["winlink"])
+        with open(apps.WINLINK_CONF, "w") as f:
+            f.write("enabled=1\nmodem=ardop\n")
+        wl = self.read()["winlink"]
+        self.assertIn("XARA", wl)
+        self.assertIn("ARDOP", wl)
+
+    def test_last_sync_and_card(self):
+        self.radio.update(last_sync=1767225600, last_by="FT8", mode="CWR", train=False, app="")
+        fs = types.SimpleNamespace(f_flag=os.ST_RDONLY, f_bavail=256, f_frsize=4096)
+        with patch("os.statvfs", return_value=fs):
+            s = self.read()
+            self.assertIn("FT8", s["clock"])
+            self.assertIn("2026-01-01 00:00 UTC", s["clock"])
+            self.assertIn("read-only", s["storage"])
+            self.assertIn("1.0 MB free", s["storage"])
+            self.assertIn("logging", s["ft8"])
+            self.assertIn("storage", s["winlink"])
+            self.assertEqual(s["cw"], "CWR · Train off")
+            fs.f_flag = fs.f_bavail = 0
+            self.assertIn("full", self.read()["storage"])
+
+    def test_unavailable(self):
+        self.radio = {}
+        self.assertEqual(wsgi_request("/api/station/readiness")[0], 503)
+        self.assertNotIn('id="readiness"', bottle.template("remote", funnel=True, funnel_host=""))
+
+    def test_station(self):
+        s = self.read()
+        self.assertIn("callsign", s["ft8"])
+        self.assertIn("unknown accuracy", s["clock"])
+        self.assertIn("sync", s["ft8"])
+        self.assertIn("JS8", s["ft8"])
+        self.assertIn("Train", s["cw"])
+        self.assertIn("USB-D", s["cw"])
+        self.assertEqual(s["mic"], "Hand")
+        self.assertIn("writable", s["storage"])
+        self.assertIn("free", s["storage"])
+
+        self.radio.update(callsign="ON6URE", grid="JO20", clock="GPS", app="FT8", train=False)
+        s = self.read()
+        self.assertEqual(s["station"], "ON6URE · JO20")
+        self.assertEqual(s["clock"], "GPS")
+        self.assertNotIn("sync", s["ft8"])
+        self.assertIn("FT8", s["cw"])
+        self.radio.update(refusal="receive only")
+        self.assertIn("receive only", self.read()["ft8"])
+
+
+@unittest.skipIf(apps is None, "no bottle: give BOTTLE=<a folder with bottle.py>")
 class Pages(unittest.TestCase):
     def setUp(self):
         d = fresh_dir()
@@ -219,10 +438,18 @@ class Pages(unittest.TestCase):
             code, page, _ = self.req("/" + name)
             self.assertEqual(code, 200)
             self.assertIn(b'<a href="/%s"' % name.encode(), page)
-            m = re.search(rb"const MYCALL = (.*?)\.toUpperCase\(\), MYGRID = (.*?)\.toUpperCase\(\);", page)
+            if name == "ft8":
+                m = re.search(rb"startFt8Mobile\((.*?), (.*?)\);", page)
+                self.assertIn(b'src="/static/js/ft8_mobile.js?', page)
+                code, client, _ = self.req("/static/js/ft8_mobile.js")
+                self.assertEqual(code, 200)
+            else:
+                m = re.search(rb"const MYCALL = (.*?)\.toUpperCase\(\), MYGRID = (.*?)\.toUpperCase\(\);", page)
+                client = page
+            self.assertIsNotNone(m, name)
             self.assertEqual((json.loads(m.group(1)), json.loads(m.group(2))), ('ON0X"</script>', "JO20sv"), name)
             self.assertNotIn(b"</", m.group(0))
-            self.assertIn(b'"%s wf 1"' % name.encode(), page)
+            self.assertIn(b'"%s wf 1"' % name.encode(), client)
 
     def test_js8_page_room(self):
         """The box takes what the radio sends (TX_TEXT_MAX in js8_window.c), and no more; the chat's the room left
@@ -232,6 +459,58 @@ class Pages(unittest.TestCase):
         self.assertIn(b'id="msg" maxlength="%d"' % tx_max, page)
         self.assertIn(b"const MAXTX = %d;" % tx_max, page)
         self.assertEqual(apps.JS8_SAVED_MAX, tx_max)
+
+    def test_js8_settings(self):
+        path = os.path.join(fresh_dir(), "js8_texts.txt")
+        self.addCleanup(setattr, settings, "JS8_TEXTS_FILE", settings.JS8_TEXTS_FILE)
+        settings.JS8_TEXTS_FILE = path
+        api = "/api/js8_texts"
+
+        def save(**fields):
+            return wsgi_request(api, data=fields, method="PUT")[0]
+
+        page = self.req("/js8")[1]
+        for field in ("groups", "info", "status"):
+            self.assertIn(b'id="js8-%s"' % field.encode(), page)
+        self.assertIn(api.encode(), page)
+        self.assertEqual(json.loads(self.req(api)[1])["groups"], "@X6100")
+        self.assertFalse(os.path.exists(path))
+        keep = b"ALERTS=TEST\r\nSPOTNOTE=HELLO=THERE\n# other settings\n"
+        with open(path, "wb") as f:
+            f.write(b"GROUPS=net, @net,abc\nINFO=FIRST\nINFO=LAST\n" + keep)
+        initial = json.loads(self.req(api)[1])
+        self.assertEqual(initial["groups"], "@X6100 @NET @ABC")
+        self.assertEqual(initial["info"], "LAST")
+        self.assertEqual(save(groups="one,@TWO @ one", info="<MYCALL>", status="A=B"), 200)
+        self.assertEqual(json.loads(self.req(api)[1]), dict(groups="@ONE @TWO", info="<MYCALL>", status="A=B", max=64))
+        self.assertEqual(save(info="NEW", status=""), 200)  # old Macros client
+        with open(path, "rb") as f:
+            before = f.read()
+        self.assertIn(keep, before)
+        self.assertIn(b"GROUPS=@ONE @TWO\nX6100GROUP=1\n", before)
+        for bad in (dict(info="a\nGROUPS=@Z"), dict(status="x" * 65), dict(groups="@\x00"), dict(groups=None),
+                    dict(groups="a" * 95), dict(groups="a b c d e f g h i j k")):
+            self.assertEqual(save(**bad), 400)
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), before)
+        self.assertEqual(save(groups=""), 200)
+        self.assertEqual(json.loads(self.req(api)[1]), dict(groups="", info="NEW", status="", max=64))
+
+    def test_js8_inbox_download(self):
+        self.addCleanup(setattr, settings, "FILEBROWSER_PATH", settings.FILEBROWSER_PATH)
+        settings.FILEBROWSER_PATH = fresh_dir()
+        path = os.path.join(settings.FILEBROWSER_PATH, "js8_inbox.txt")
+        url = "/files/js8_inbox.txt"
+        self.assertIn(url.encode(), self.req("/js8")[1])
+        self.assertEqual(self.req(url)[0], 404)
+        msg = b"1\t1000\tU\tW1ABC\t@NET\tW1ABC\tHELLO\n"
+        with open(path, "wb") as f:
+            f.write(msg)
+        code, data, headers = self.req(url)
+        self.assertEqual((code, data), (200, msg))
+        self.assertIn("attachment", headers["Content-Disposition"])
+        with open(path, "rb") as f:
+            self.assertEqual(f.read(), msg)
 
     def test_js8_saved(self):
         """The radio's saved messages as its load_saved reads them: ten lines at most, in capitals, an empty line
@@ -364,10 +643,48 @@ class Countries(unittest.TestCase):
         self.assertEqual(diff[:10], [], "%d of %d differ" % (len(diff), len(radio)))
 
 
+class RemoteReadiness(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "no node")
+    def test_listen_offline(self):
+        r = subprocess.run(["node", os.path.join(HERE, "readiness.js")], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
+class BrowserOutcomes(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "no node")
+    def test_outcomes(self):
+        r = subprocess.run(["node", os.path.join(HERE, "outcomes.js")], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
+class PanelKeyboard(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "no node")
+    def test_frequency_and_filters(self):
+        r = subprocess.run(["node", os.path.join(HERE, "panel_tuning.js")], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "no node")
+    def test_radio_shortcuts(self):
+        r = subprocess.run(["node", os.path.join(HERE, "for_radio.js")], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "no node")
+    def test_front_keys_and_tabs(self):
+        r = subprocess.run(["node", os.path.join(HERE, "panel_keys.js")], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
 class PanelToggles(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "no node")
     def test_ft8_and_setting_commands(self):
         r = subprocess.run(["node", os.path.join(HERE, "panel_toggles.js")], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
+class PanelLog(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "no node")
+    def test_activation_and_receipts(self):
+        r = subprocess.run(["node", os.path.join(HERE, "panel_log.js")], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
 
@@ -416,12 +733,11 @@ class AutoOpen(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("auto_open: 16 checks, 0 failed", r.stdout)
 
-    def test_each_page_calls_it(self):
-        """With its own command and the names the radio gives its app (screen_main.c app_name: the FT8 app is FT8,
-        FT4 or FT2), on its app's message and on "state"; the pages load the radio_session.js that has it"""
+    def test_js8_and_wefax_auto_open(self):
+        """Check automatic opening on the app message and the radio state for JS8 and WeFax."""
         views = os.path.join(TOP, "webserver", "src", "x6100_webserver", "views")
-        names = {"ft8": "PROTOS", "js8": '["JS8"]', "wefax": '["WeFax"]'}
-        for app in APPS:
+        names = {"js8": '["JS8"]', "wefax": '["WeFax"]'}
+        for app in names:
             with open(os.path.join(views, app + ".html")) as f:
                 page = f.read()
             self.assertIn('RadioSession.autoOpen({cmd: "%s", names: %s' % (app, names[app]), page, app)
@@ -430,11 +746,57 @@ class AutoOpen(unittest.TestCase):
                             app)
             self.assertTrue(re.search(r'head === "state"\)(?:[^\n]*\n){0,2}[^\n]*autoOpen\(\)', page), app)
             self.assertIn("/static/js/radio_session.js?v=9", page, app)
-        self.assertIn('PROTOS = ["FT4", "FT8", "FT2"]', open(os.path.join(views, "ft8.html")).read())
         self.assertIn("autoOpen: autoOpen", open(os.path.join(STATIC, "js", "radio_session.js")).read())
+
+    @unittest.skipUnless(shutil.which("node"), "no node")
+    def test_js8_band_line(self):
+        r = subprocess.run(["node", os.path.join(HERE, "js8_band.js")], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    @unittest.skipUnless(shutil.which("node"), "no node")
+    def test_js8_settings_refresh(self):
+        r = subprocess.run(["node", os.path.join(HERE, "js8_settings.js")], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_ft8_waits_for_open(self):
+        """FT8 has one explicit Open action and leaves other running apps alone."""
+        with open(os.path.join(TOP, "webserver", "src", "x6100_webserver", "views", "ft8.html")) as f:
+            page = f.read()
+        with open(os.path.join(STATIC, "js", "ft8_mobile.js")) as f:
+            client = f.read()
+        with open(os.path.join(STATIC, "js", "ft8_desk.js")) as f:
+            desk = f.read()
+        self.assertIn("/static/js/radio_session.js?v=9", page)
+        self.assertIn("/static/js/ft8_desk.js?", page)
+        self.assertIn('PROTOS = ["FT4", "FT8", "FT2"]', desk)
+        self.assertNotIn("autoOpen(", page + client + desk)
+        self.assertIn('id="b-open"', page)
+        self.assertEqual(client.count('"ft8 open"'), 1)
+        action = client.split('control("b-open",', 1)[1].split("\n  });", 1)[0]
+        self.assertIn("otherApp()", action)
+        self.assertIn('request(open ? "ft8 open" : "ft8 close"', action)
 
 
 class DisplayPage(unittest.TestCase):
+    def test_vol_marker_help(self):
+        """A hold opens a draft. Both knob descriptions must mention the shortcut."""
+        with open(os.path.join(TOP, "webserver", "src", "x6100_webserver", "views", "display.html")) as f:
+            rows = dict(re.findall(r'\["(marker_hold|knob_press_next)", "[^"]+", "([^"]+)"', f.read()))
+        self.assertIn("open the marker prompt", rows["marker_hold"])
+        self.assertIn("Confirm the name to save", rows["marker_hold"])
+        self.assertIn("without saving", rows["marker_hold"])
+        self.assertIn("Hold VOL to mark takes priority", rows["knob_press_next"])
+
+        with open(os.path.join(TOP, "docs", "MANUAL.md")) as f:
+            manual = f.read()
+        self.assertRegex(manual, r"(?m)^#+ Controls$")
+        entries = [p for p in manual.split("\n- ") if p.startswith(("A press of VOL", "Knob press: next control"))]
+        self.assertEqual(len(entries), 3)
+        for paragraph in entries:
+            self.assertIn("[Hold VOL to mark](#waterfall)", paragraph)
+            self.assertIn("marker prompt", " ".join(paragraph.split()))
+        self.assertIn("[Controls](#controls)", entries[-1])
+
     def test_each_row_is_an_option_of_the_radio(self):
         """Every row of the Display page's cards is an option the GUI's socket knows by that name (cfg_socket.cpp:
         disp_get reports it, disp_set takes it); a row it does not report is never shown. The walkie screen's mini

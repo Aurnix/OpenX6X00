@@ -8,7 +8,8 @@
  *  lines itself, telling the session what they mean with the vnet_ calls below; zello.c and svx.c are those two.
  *
  *  Apart from the window (dialog_zello.c, dialog_svx.c): with the app's link on the session stays when the window
- *  closes.
+ *  closes. The SvxLink repeater (node.c) has no window at all: it is that link alone, turned on in Settings, with its
+ *  own rules for where it may run (vnet_node_t).
  *
  *  Copyright (c) 2026 Joeri Van Dooren ON6URE / Guru-RF
  */
@@ -16,6 +17,7 @@
 
 #include "audio.h"
 #include "cfg/parameter_api.h"
+#include "voice_link.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -35,6 +37,16 @@ typedef enum {
 /* What the helper said of a message: started, ended, or not taken (its words why) */
 typedef enum { VNET_TALK_ON, VNET_TALK_OFF, VNET_TALK_REFUSED } vnet_talk_t;
 
+/* A node's part of an app (node.c): a link without a window. The PTT key stays the radio's, and what the network says
+ * goes on the air or nowhere, never to the speaker, which would take the receiver's place. Any thread */
+typedef struct {
+    /* The link as it is to be now: its directions, its limits, its ID. A direction taken away ends at once, with no ID
+     * after it unless id_on says so */
+    void (*cfg)(vlink_cfg_t *c);
+    /* It may transmit and listen on hz; xvtr: a transverter that is on covers it. On top of the amateur bands */
+    bool (*band)(int32_t hz, bool xvtr);
+} vnet_node_t;
+
 typedef struct {
     const char *name;           /* the app, in its messages: "Zello", "SVXConnect" */
     const char *net;            /* the network in the link's words: "Zello to RF", "RF to SVX" */
@@ -44,6 +56,7 @@ typedef struct {
     audio_user_t user;          /* its stream and claims on the speaker (audio_owner.h): AUDIO_USER_ZELLO, _SVX */
     /* Its settings: the mic to talk with, the link's two directions, its time limit, its pause, its CW ID */
     ParamInt *const *talk_bt, *const *to_rf, *const *to_net, *const *limit, *const *pause, *const *id, *const *id_min;
+    const vnet_node_t *node;    /* a node, which has none of those settings and no speaker; NULL an app */
     /* The helper's command line, argv[0] the program; NULL: it cannot start (GUI thread) */
     char *const *(*argv)(void);
     /* Where the helper's stderr goes, NULL nowhere */
@@ -57,6 +70,10 @@ typedef struct {
     void (*talk)(bool start, bool bt, bool link);
     /* Every TIMER_MS on the GUI thread while the session runs */
     void (*tick)(void);
+    /* Optional. Consume a PTT press for setup before talking (GUI thread). */
+    bool (*ptt_setup)(void);
+    /* Optional. False: this network may not key the radio now, whatever to_rf says. Any thread */
+    bool (*may_key)(void);
 } vnet_app_t;
 
 typedef struct {
@@ -73,6 +90,10 @@ typedef struct {
     vnet_show_t show;
 } vnet_status_t;
 
+/* The frequency the receiver is on, the VFO in use; a voice mode (LSB, USB, AM, FM). Any thread */
+int32_t vnet_rx_freq(void);
+bool    vnet_voice_mode(void);
+
 /* GUI thread */
 void vnet_status(const vnet_app_t *a, vnet_status_t *out);
 /* The app whose session is on or about to be, NULL none */
@@ -84,6 +105,9 @@ void vnet_disconnect(const vnet_app_t *a);
 /* The app's window opened, and closed: the session ends then, unless its Simplex repeater is on */
 void vnet_window_opened(const vnet_app_t *a);
 void vnet_window_closed(const vnet_app_t *a);
+bool vnet_window_open(void);
+/* A local voice window uses the same press/release ownership without a network session. NULL on close. */
+void vnet_local_ptt(void (*key)(bool down));
 /* A message from the user: Talk, or the PTT key with the app open */
 void vnet_talk_start(const vnet_app_t *a, bool by_ptt);
 void vnet_talk_stop(const vnet_app_t *a);

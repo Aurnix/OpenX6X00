@@ -103,6 +103,8 @@ function modemRow(st) {
   p.eval('renderConnections(st)');
   return p.$('#c-modem').text() + ', ' + p.$('#c-modem-n').text();
 }
+row = modemRow({modem_choice: 'ardop', data2g: 'running'});
+check('temporary Data2G overrides the saved modem in status', row === "Ready, Data2G on the radio's audio", row);
 row = modemRow({modem_choice: 'xara'});
 check("XARA ready, its REGISTERED line not read yet", row === "Ready, XARA on the radio's audio", row);
 row = modemRow({modem_choice: 'xara', speed: 'free'});
@@ -171,6 +173,19 @@ function refreshed(st) {
 answer({});
 row = station();
 check('the first answer: ARDOP', row === 'ardop (#row-bandwidth)', row);
+q.$('#modem').val('verityrf').trigger('change');
+q.$('#conf').trigger('submit');
+const selection = q.$.requests.pop();
+check('Save chooses VerityRF', selection.body.modem_choice === 'verityrf');
+selection.ok(Object.assign({}, ST, {modem_choice: 'verityrf'}));
+check('no XARA licence or other modem settings', station() === 'verityrf ()', station());
+let leave;
+q.ctx.fetch = (url, opts) => { leave = JSON.parse(opts.body); return Promise.resolve(); };
+q.win.dispatchEvent(new q.Event('pagehide'));
+check('leaving releases this visit', leave && leave.verityrf_keep === false &&
+      leave.verityrf_page === selection.body.verityrf_page);
+row = refreshed({});
+check('back to ARDOP', row === 'ardop (#row-bandwidth)', row);
 row = refreshed({modem_choice: 'xara'});
 check("Pat's VARA HF connection switched to XARA: the row follows, nothing to save",
       row === 'xara (#row-xara-bandwidth #row-vara-licence)', row);

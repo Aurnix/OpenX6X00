@@ -9,6 +9,8 @@
 
 #include "params.h"
 #include "../board.h"
+#include "../fonts/font_select.h"
+#include "../key_bindings.h"
 
 #include "db.h"
 
@@ -77,6 +79,7 @@ params_t params = {
     .rtty_shift = 450, .rtty_rate = 5000, .rtty_reverse = true,
     .rtty_bits              = 5,
     .rtty_snr               = 3.0f,
+    .rtty_mark              = { .x = false,     .name = "rtty_mark" },
 
     .ft8_tx_freq            = { .x = 1325,      .name = "ft8_tx_freq" },
     .js8_tx_freq           = { .name = "js8_tx_freq", .x = 1500 },
@@ -92,6 +95,7 @@ params_t params = {
     .js8_alerts            = { .name = "js8_alerts", .x = 7, .min = 0, .max = 31 }, /* beep, to me, inbox */
     .js8_speed             = { .name = "js8_speed", .x = 0, .min = 0, .max = 3 },   /* Normal */
     .js8_rx_all            = { .name = "js8_rx_all", .x = true },
+    .js8_text_large        = { .name = "js8_text_large", .x = false },
     .js8_ghostnet          = { .name = "js8_ghostnet", .x = false },
     .js8_custom_on         = { .name = "js8_custom_on", .x = false },
     .js8_custom_hz         = { .name = "js8_custom_hz", .x = 0 },
@@ -106,6 +110,7 @@ params_t params = {
 #else
     .ft8_output_gain_offset = { .x = 0.0f,      .name = "ft8_output_gain_offset" },
 #endif
+    .ft8_output_gain_base   = { .x = "",        .name = "ft8_output_gain_base" },
     .ft8_cq_modifier        = { .x = "",        .name = "ft8_cq_modifier"},
     .sstv_denoise           = { .x = true,      .name = "sstv_denoise" },
     .sstv_reply_rx          = { .x = true,      .name = "sstv_reply_rx" },
@@ -120,24 +125,6 @@ params_t params = {
     .cw_bcn_sends           = { .x = 10,        .name = "cw_bcn_sends" },
     .cw_bcn_end             = { .x = -1,        .name = "cw_bcn_end" },
 
-    .long_gen               = ACTION_SCREENSHOT,
-    .long_app               = ACTION_APP_RECORDER,
-    .long_key               = ACTION_NONE,
-    .long_msg               = ACTION_RECORDER,
-    .long_dfn               = ACTION_VOICE_MODE,    /* speech: screen off only, always, off; how a blind operator turns it on */
-    /* The full-screen waterfall out of the box (#302): DFL had no action, and its page (the filter) is the one of
-     * the free keys that has to do with the waterfall. A radio whose DFL was given an action, None too, keeps
-     * it: only a setting never changed is not in the settings' file */
-    .long_dfl               = ACTION_WF_FULL,
-    .long_fst               = ACTION_STEP_DOWN, /* as before it could be set; the stock firmware locks the dial */
-
-    .press_f1               = ACTION_STEP_UP,
-    .press_f2               = ACTION_NONE,
-    .press_f3               = ACTION_NONE,
-    .long_f1                = ACTION_STEP_DOWN,
-    .long_f2                = ACTION_NONE,
-    .long_f3                = ACTION_NONE,
-
     .play_gain_db_f         = { .x = 0.0f, .name = "play_gain_db_f"},
     .rec_gain_db_f          = { .x = 0.0f, .name = "rec_gain_db_f"},
 
@@ -150,7 +137,7 @@ params_t params = {
     .theme                  = { .x = THEME_SIMPLE, .name="theme"},
     .theme_name             = { .x = "RF.Guru", .max_len = 31, .name = "theme_name" },
     .language               = { .x = "", .max_len = 15, .name = "language" },
-    .font                  = { .x = 2, .name="font"},     /* FONT_DEJAVU */
+    .font                  = { .x = FONT_HACK, .name="font"},
 };
 
 
@@ -205,6 +192,7 @@ static bool params_load_js8(params_t *p, const char *name, int32_t i) {
         params_load_uint8(&p->js8_alerts, name, i) ||
         params_load_uint8(&p->js8_speed, name, i) ||
         params_load_bool(&p->js8_rx_all, name, i) ||
+        params_load_bool(&p->js8_text_large, name, i) ||
         params_load_bool(&p->js8_ghostnet, name, i) ||
         params_load_bool(&p->js8_custom_on, name, i) ||
         params_load_int32(&p->js8_custom_hz, name, i) ||
@@ -296,32 +284,9 @@ static bool params_load() {
             params.clock_power_timeout = i;
         } else if (strcmp(name, "clock_tx_timeout") == 0) {
             params.clock_tx_timeout = i;
-        } else if (strcmp(name, "long_gen") == 0) {
-            params.long_gen = i;
-        } else if (strcmp(name, "long_app") == 0) {
-            params.long_app = i;
-        } else if (strcmp(name, "long_key") == 0) {
-            params.long_key = i;
-        } else if (strcmp(name, "long_msg") == 0) {
-            params.long_msg = i;
-        } else if (strcmp(name, "long_dfn") == 0) {
-            params.long_dfn = i;
-        } else if (strcmp(name, "long_dfl") == 0) {
-            params.long_dfl = i;
-        } else if (strcmp(name, "long_fst") == 0) {
-            params.long_fst = i;
-        } else if (strcmp(name, "press_f1") == 0) {
-            params.press_f1 = i;
-        } else if (strcmp(name, "press_f2") == 0) {
-            params.press_f2 = i;
-        } else if (strcmp(name, "press_f3") == 0) {
-            params.press_f3 = i;
-        } else if (strcmp(name, "long_f1") == 0) {
-            params.long_f1 = i;
-        } else if (strcmp(name, "long_f2") == 0) {
-            params.long_f2 = i;
-        } else if (strcmp(name, "long_f3") == 0) {
-            params.long_f3 = i;
+        } else {
+            const key_binding_t *key = key_by_name(name);
+            if (key && i >= 0 && i <= UINT8_MAX) *key->value = i;
         }
 
         if (params_load_float(&params.play_gain_db_f, name, f)) continue;
@@ -335,6 +300,7 @@ static bool params_load() {
         if (params_load_bool(&params.icon_menus, name, i)) continue;
         if (params_load_js8(&params, name, i)) continue;
         if (params_load_cw_beacon(&params, name, i)) continue;
+        if (params_load_bool(&params.rtty_mark, name, i)) continue;
         if (params_load_bool(&params.sstv_denoise, name, i)) continue;
         if (params_load_bool(&params.sstv_reply_rx, name, i)) continue;
         if (params_load_uint8(&params.sstv_tx_mode, name, i)) continue;
@@ -357,6 +323,7 @@ static bool params_load() {
         if (params_load_bool(&params.waterfall_zoom, name, i)) continue;
         if (params_load_bool(&params.spmode, name, i)) continue;
         if (params_load_float(&params.ft8_output_gain_offset, name, f)) continue;
+        if (params_load_str(&params.ft8_output_gain_base, name, t)) continue;
         if (params_load_str(&params.ft8_cq_modifier, name, t)) continue;
 
         if (params_load_uint8(&params.freq_accel, name, i)) continue;
@@ -415,6 +382,7 @@ static void params_save_js8(params_t *p) {
     params_save_uint8(&p->js8_alerts);
     params_save_uint8(&p->js8_speed);
     params_save_bool(&p->js8_rx_all);
+    params_save_bool(&p->js8_text_large);
     params_save_bool(&p->js8_ghostnet);
     params_save_bool(&p->js8_custom_on);
     params_save_int32(&p->js8_custom_hz);
@@ -469,20 +437,10 @@ static bool params_save() {
     if (params.dirty.clock_power_timeout)   params_write_int("clock_power_timeout", params.clock_power_timeout, &params.dirty.clock_power_timeout);
     if (params.dirty.clock_tx_timeout)      params_write_int("clock_tx_timeout", params.clock_tx_timeout, &params.dirty.clock_tx_timeout);
 
-    if (params.dirty.long_gen)              params_write_int("long_gen", params.long_gen, &params.dirty.long_gen);
-    if (params.dirty.long_app)              params_write_int("long_app", params.long_app, &params.dirty.long_app);
-    if (params.dirty.long_key)              params_write_int("long_key", params.long_key, &params.dirty.long_key);
-    if (params.dirty.long_msg)              params_write_int("long_msg", params.long_msg, &params.dirty.long_msg);
-    if (params.dirty.long_dfn)              params_write_int("long_dfn", params.long_dfn, &params.dirty.long_dfn);
-    if (params.dirty.long_dfl)              params_write_int("long_dfl", params.long_dfl, &params.dirty.long_dfl);
-    if (params.dirty.long_fst)              params_write_int("long_fst", params.long_fst, &params.dirty.long_fst);
-
-    if (params.dirty.press_f1)              params_write_int("press_f1", params.press_f1, &params.dirty.press_f1);
-    if (params.dirty.press_f2)              params_write_int("press_f2", params.press_f2, &params.dirty.press_f2);
-    if (params.dirty.press_f3)              params_write_int("press_f3", params.press_f3, &params.dirty.press_f3);
-    if (params.dirty.long_f1)               params_write_int("long_f1", params.long_f1, &params.dirty.long_f1);
-    if (params.dirty.long_f2)               params_write_int("long_f2", params.long_f2, &params.dirty.long_f2);
-    if (params.dirty.long_f3)               params_write_int("long_f3", params.long_f3, &params.dirty.long_f3);
+    for (size_t i = 0; i < key_binding_count; i++) {
+        const key_binding_t *key = &key_bindings[i];
+        if (*key->dirty) params_write_int(key->name, *key->value, key->dirty);
+    }
 
     params_save_float(&params.play_gain_db_f);
     params_save_float(&params.rec_gain_db_f);
@@ -500,6 +458,7 @@ static bool params_save() {
     params_save_bool(&params.icon_menus);
     params_save_js8(&params);
     params_save_cw_beacon(&params);
+    params_save_bool(&params.rtty_mark);
     params_save_bool(&params.sstv_denoise);
     params_save_bool(&params.sstv_reply_rx);
     params_save_uint8(&params.sstv_tx_mode);
@@ -522,6 +481,7 @@ static bool params_save() {
     params_save_bool(&params.waterfall_zoom);
     params_save_bool(&params.spmode);
     params_save_float(&params.ft8_output_gain_offset);
+    params_save_str(&params.ft8_output_gain_base);
     params_save_str(&params.ft8_cq_modifier);
 
     params_save_str(&params.qth);
@@ -571,7 +531,7 @@ void params_flush() {
 }
 
 void params_init() {
-    int rc;
+    key_defaults(false);
     if (database_init()) {      /* cfg_db_init with it: the new cfg statements */
         // Init the new SettingsManager-backed C-API: loads global/band/mode
         // params into cfg_sm and fills the cfg_* handles (Stage 1 migration).
@@ -731,6 +691,8 @@ inline char * params_iambic_mode_str_ger(radio_iambic_mode_t val) {
             return "A";
         case radio_iambic_b:
             return "B";
+        case radio_iambic_ultimatic:
+            return "Ultimatic";
     }
 }
 

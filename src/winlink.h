@@ -3,7 +3,7 @@
  *
  *  OpenX6X00 - Winlink: the radio's side of the Winlink modems and Pat (winlink.c)
  *
- *  The modem, ardopcf (ARDOP), x6x00-mercury (Mercury) or xara (XARA), has no sound card here: it connects
+ *  The modem (ardopcf, x6x00-mercury, xara, VerityRF or x6x00-data2g) has no sound card here. It connects
  *  to the GUI on a UNIX socket, hears the receiver through it and sends its audio and its PTT back, and the
  *  GUI keys the transmitter as for its own digital modes. Pat, the mail client, tunes the radio
  *  through a rigctld of the GUI's own on 127.0.0.1. Both listen from the start and do nothing until
@@ -15,6 +15,7 @@
 #pragma once
 
 #include "board.h"
+#include "aprs.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -25,13 +26,20 @@ extern "C" {
 #endif
 
 /* The modem's audio and PTT: SOCK_SEQPACKET, 0600 (ardopcf ... SOCK:/run/ardop.sock, x6x00-mercury
- * SOCK:/run/ardop.sock, xara --audio x6x00 --capture /run/ardop.sock) */
+ * SOCK:/run/ardop.sock, xara --audio x6x00 --capture /run/ardop.sock, x6x00-data2g /run/ardop.sock ...) */
 #ifndef WINLINK_ARDOP_SOCK
 #ifdef HOST_BUILD
 #define WINLINK_ARDOP_SOCK  BOARD_DATA "/run/ardop.sock"
 #else
 #define WINLINK_ARDOP_SOCK  "/run/ardop.sock"
 #endif
+#endif
+
+/* Temporary modem choice made in APP > Mail or a Winlink browser tab. */
+#ifdef HOST_BUILD
+#define WINLINK_VERITYRF_PAGE BOARD_DATA "/run/winlink/verityrf.page"
+#else
+#define WINLINK_VERITYRF_PAGE "/run/winlink/verityrf.page"
 #endif
 
 /* The radio's state for the Winlink web page and the supervisor, key=value lines, while a modem is connected */
@@ -52,6 +60,17 @@ extern "C" {
 #define WINLINK_LISTEN_FILE "/run/winlink/listen"
 #endif
 #endif
+
+/* The Mail page owns the temporary Data2G choice. The supervisor checks this lock
+ * so even a GUI exit without a destruct callback releases the choice. */
+#ifndef WINLINK_MAIL_MODEM
+#ifdef HOST_BUILD
+#define WINLINK_MAIL_MODEM BOARD_DATA "/run/winlink/mail-modem"
+#else
+#define WINLINK_MAIL_MODEM "/run/winlink/mail-modem"
+#endif
+#endif
+void winlink_mail_page(bool active);
 
 /* Held shared (flock) by Pat while a connection is under way (tools/pat, 0013; x6100-winlink's SESSION_LOCK) */
 #ifndef WINLINK_SESSION_LOCK
@@ -115,6 +134,18 @@ void winlink_listen_stop(void);
 
 /* The frequency listened on, 0 when off */
 int32_t winlink_listen_hz(void);
+
+/* APP > Mail > APRS, LVGL thread. Start returns NULL on success. A nonblocking read
+ * returns bytes, zero for idle, -1 for a lost modem or a change of frequency/mode. */
+const char *winlink_aprs_start(void);
+int winlink_aprs_read(uint8_t *buf, size_t size);
+bool winlink_aprs_send(const uint8_t beacon[APRS_BEACON_SIZE], char *why, size_t size);
+void winlink_aprs_stop(void);
+
+/* Mail Listen, LVGL thread. Apply the saved Monitor switch when Pat is listening on Mercury
+ * and idle. The two most recent identified stations for the Listen page, empty when off. */
+void winlink_monitor_update(bool ready);
+void winlink_monitor_text(char *out, size_t n);
 
 #ifdef __cplusplus
 }

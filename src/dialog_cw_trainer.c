@@ -3,10 +3,10 @@
  *
  *  CW trainer. Runs only with the keyer in train mode (sidetone, no TX).
  *  Learn (Koch): the radio keys a group with the sidetone, the user keys it
- *  back with the paddle and the decoder (listening to the sidetone) tells
- *  if it was right. Practice: the keyed text is shown large.
+ *  back with the paddle. Read the GUI's key directly, the base's KEY jack
+ *  through the sidetone. Practice: the keyed text is shown large.
  *  Calls (RufzXP style): the radio keys a callsign, the user keys it back;
- *  right: speed +1 WPM, wrong: -1 WPM. 50 calls make a run.
+ *  Adaptive: right +1 WPM, wrong -1 WPM. Held: set by hand. 50 calls make a run.
  *  Copy (#290): the radio keys a group, the user types it on a USB or
  *  Bluetooth keyboard (or picks it with the MFK from keys on screen). Learn
  *  could be passed by keying back the dits and dahs heard, the character
@@ -41,6 +41,7 @@
 #include "cw_decoder.h"
 #include "cw_encoder.h"
 #include "cw_trainer_answer.h"
+#include "cw_trainer_key.h"
 #include "cw_trainer_score.h"
 #include "dialog.h"
 #include "events.h"
@@ -54,6 +55,7 @@
 #include "screen_light.h"
 #include "styles.h"
 #include "theme.h"
+#include "util.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -73,8 +75,6 @@
 #define TARGET_MAX  16
 #define HIST_N      CWT_HIST    /* tries kept per character */
 #define CALLS_RUN   50
-#define CALLS_MIN   10      /* WPM */
-#define CALLS_MAX   50
 #define RESET_MS    3000    /* second press of Reset stats within this time */
 
 #ifndef CWT_STATS_FILE
@@ -144,6 +144,7 @@ static char     heard[HEARD_MAX];
 static int      heard_n;        /* decoded characters in heard[] */
 static bool     heard_end;      /* word gap after the answer (Learn; cwt_space_ends) */
 static uint32_t listen_t, last_rx_t;
+static bool     keyed_answer;
 static int      told_wpm;       /* the speed the decoder was told (cw_trainer_speed), 0 none */
 static bool     last_ok;
 static bool     autoplay;       /* Start: groups follow each other until Pause */
@@ -168,8 +169,7 @@ static uint32_t reset_t;
 /* Calls */
 static int      call_no;        /* 1..CALLS_RUN, 0 before the first */
 static int      call_wpm;       /* speed of the current call */
-static int      next_wpm;
-static int      prev_wpm;       /* result line: speed before the change */
+static int      next_wpm;       /* may be adjusted while this call is still being answered */
 static int      base_wpm;       /* the user's keyer speed, given back on leaving */
 static bool     speed_saved;
 static uint32_t score;
@@ -207,6 +207,8 @@ static void close_cb(button_data_t *b);
 static void level_up_cb(button_data_t *b);
 static void level_down_cb(button_data_t *b);
 static void group_cb(button_data_t *b);
+static void call_speed_cb(button_data_t *b);
+static void call_step_cb(button_data_t *b);
 static bool tx_fixed(void);
 static void stats_cb(button_data_t *b);
 static void reset_cb(button_data_t *b);
@@ -216,6 +218,7 @@ static const char *mode_label(void);
 static const char *level_up_label(void);
 static const char *level_down_label(void);
 static const char *group_label(void);
+static const char *call_speed_label(void);
 static const char *skip_label(void);
 static const char *stats_label(void);
 static const char *reset_label(void);
@@ -234,11 +237,15 @@ static button_data_t btn_close2 = {.type = BTN_TEXT, .label = "Close", .press = 
 static button_data_t btn_stats = {.type = BTN_TEXT_FN, .label_fn = stats_label, .press = stats_cb};
 static button_data_t btn_reset = {.type = BTN_TEXT_FN, .label_fn = reset_label, .press = reset_cb};
 static button_data_t btn_clear = {.type = BTN_TEXT, .label = "Clear", .press = clear_cb};
+static button_data_t btn_speed = {.type = BTN_TEXT_FN, .label_fn = call_speed_label, .press = call_speed_cb};
+static button_data_t btn_faster = {.type = BTN_TEXT, .label = "WPM +", .press = call_step_cb, .ctrl = 1};
+static button_data_t btn_slower = {.type = BTN_TEXT, .label = "WPM -", .press = call_step_cb, .ctrl = -1};
 static button_data_t btn_close3 = {.type = BTN_TEXT, .label = "Close", .press = close_cb};
 
 static buttons_page_t page_1 = {{&btn_p1, &btn_play, &btn_skip, &btn_mode, &btn_close}};
 static buttons_page_t page_2 = {{&btn_p2, &btn_lvl_u, &btn_lvl_d, &btn_group, &btn_close2}};
 static buttons_page_t page_3 = {{&btn_p3, &btn_stats, &btn_reset, &btn_clear, &btn_close3}};
+static buttons_page_t page_3_calls = {{&btn_p3, &btn_speed, &btn_faster, &btn_slower, &btn_close3}};
 
 static dialog_t dialog = {
     .run          = false,
@@ -278,7 +285,13 @@ static void in_use(void) {
     backlight_tick();
 }
 
-/* Decoder */
+/* The GUI's key includes the trainer's prompts. The encoder owns the line through the last
+ * key-up. An answer can start after that, before the next 100 ms tick sees it idle. */
+static void key_edge(bool down, uint32_t ms) {
+    if (!cw_encoder_sending()) cwt_key_edge(down, ms, param_i_get(cfg_key_speed));
+}
+
+/* Decoder for the base's KEY jack */
 
 static void on_text(void *arg);
 static void on_wpm(void *arg);
@@ -286,7 +299,7 @@ static void on_wpm(void *arg);
 /* Audio thread: hand over to the LVGL thread. Our own group is not the answer, however late
  * the decoder ends its last character (cw_trainer_own) */
 static void sink_text(const char *t, bool own) {
-    if (own) return;
+    if (own || cwt_key_used()) return;
     scheduler_put(on_text, (void *)t, strlen(t) + 1);
 }
 
@@ -327,18 +340,15 @@ static void morse_line(const char *s, char *out, size_t size) {
 }
 
 static void on_wpm(void *arg) {
-    if (!active) return;
+    if (!active || cwt_key_used()) return;
     wpm_seen = *(int *)arg;
     if (mode == MODE_PRACTICE) refresh_ui();
 }
 
-static void on_text(void *arg) {
-    const char *t = arg;
-    if (!active || mode == MODE_COPY) return;   /* Copy: the answer is typed, keying is none */
-
+static void take_text(const char *t) {
     if (mode == MODE_PRACTICE) {
         size_t n = strlen(text), l = strlen(t);
-        in_use();                   /* the user keys: what the decoder hears of it */
+        in_use();
         if (n + l >= TEXT_MAX) {    /* drop the oldest quarter, a letter of two bytes (Å) whole */
             size_t drop = TEXT_MAX / 4;
 
@@ -351,8 +361,6 @@ static void on_text(void *arg) {
         return;
     }
 
-    /* Learn, Calls: only while listening, and not our own sidetone */
-    if (st != ST_LISTEN || lv_tick_elaps(listen_t) < GUARD_MS) return;
     in_use();       /* the answer keyed */
     last_rx_t = lv_tick_get();
     if (t[0] == ' ') {
@@ -362,6 +370,13 @@ static void on_text(void *arg) {
         heard_n++;
     }
     refresh_ui();
+}
+
+static void on_text(void *arg) {
+    /* Check again here: a sidetone can already be queued when the first key-down arrives. */
+    if (!active || mode == MODE_COPY || cwt_key_used()) return;
+    if (mode != MODE_PRACTICE && (st != ST_LISTEN || lv_tick_elaps(listen_t) < GUARD_MS)) return;
+    take_text(arg);
 }
 
 /* Stats */
@@ -590,6 +605,8 @@ static bool play(void) {
 
     tell_speed(wpm < key ? wpm : key);
     cw_encoder_send_wpm(target, wpm);
+    cwt_key_reset(mode != MODE_COPY);
+    keyed_answer = false;
     return true;
 }
 
@@ -598,6 +615,7 @@ static bool play(void) {
  * listening. Start's group or call is chosen at the press (Calls: its number and speed in the head line at once), and
  * so is Replay's, the same again. Up to v0.3.12 Start keyed the first one at once */
 static void play_after_press(bool start) {
+    cwt_key_reset(false);
     cw_encoder_stop();
     st        = ST_PLAYING;
     play_due  = true;
@@ -679,9 +697,13 @@ static bool tx_fixed(void) {
     return param_i_get(cfg_cwt_tx_fixed) != 0;
 }
 
+static bool speed_held(void) {
+    return param_i_get(cfg_cwt_speed_held) != 0;
+}
+
 static void calls_enter(void) {
-    /* A new run keeps the speed saved when Calls was entered; with TX speed Fixed the key speed is the user's all
-     * along, and the new run starts from it */
+    /* Enter Calls at the user's key speed. A new run in Held keeps the selected speed. */
+    bool keep_speed = speed_saved && speed_held();
     if (!speed_saved || tx_fixed()) {
         base_wpm    = param_i_get(cfg_key_speed);
         speed_saved = true;
@@ -690,8 +712,8 @@ static void calls_enter(void) {
     score       = 0;
     calls_right = 0;
     run_done    = false;
-    next_wpm    = base_wpm < CALLS_MIN ? CALLS_MIN : (base_wpm > CALLS_MAX ? CALLS_MAX : base_wpm);
-    call_wpm    = next_wpm;
+    if (!keep_speed) next_wpm = cwt_clamp_call_wpm(base_wpm);
+    call_wpm = next_wpm;
 }
 
 /* The key speed is also the paddle speed: give the user's back (TX speed Fixed never moved it) */
@@ -711,8 +733,7 @@ static void tx_speed_toggle(void) {
     else base_wpm = param_i_get(cfg_key_speed);
 }
 
-/* Next call of the run, keyed at the speed the last answer earned: at once after a result, PRESS_MS after the press
- * of Start (pressed) */
+/* Latch the speed for this call, its replays and its score. */
 static void start_call(bool pressed) {
     call_no++;
     call_wpm = next_wpm;
@@ -728,14 +749,11 @@ static void start_call(bool pressed) {
 
 static void evaluate_call(void) {
     last_ok  = strcmp(heard, target) == 0;
-    prev_wpm = call_wpm;
+    next_wpm = cwt_next_call_wpm(call_wpm, next_wpm, speed_held(), last_ok);
     if (last_ok) {
         calls_right++;
         score += strlen(target) * call_wpm;
-        next_wpm = call_wpm < CALLS_MAX ? call_wpm + 1 : CALLS_MAX;
         if (call_wpm > stats.best_wpm) stats.best_wpm = call_wpm;
-    } else {
-        next_wpm = call_wpm > CALLS_MIN ? call_wpm - 1 : CALLS_MIN;
     }
     if (score > stats.best_score) stats.best_score = score;
     roll_today();
@@ -772,6 +790,17 @@ static void tick_cb(lv_timer_t *t) {
         refresh_ui();
     }
 
+    if ((mode == MODE_PRACTICE || st == ST_LISTEN) && cwt_key_used()) {
+        if (mode != MODE_PRACTICE && !keyed_answer) {
+            /* Discard any audio already heard for this answer. GUARD_MS is only for audio. */
+            heard[0] = 0;
+            heard_n = 0;
+            heard_end = false;
+            keyed_answer = true;
+        }
+        wpm_seen = param_i_get(cfg_key_speed);
+        cwt_key_poll(get_time(), take_text);
+    }
     if (mode == MODE_PRACTICE) return;
     if (play_due) {
         if (lv_tick_elaps(play_t) >= PRESS_MS) {
@@ -782,6 +811,8 @@ static void tick_cb(lv_timer_t *t) {
                 } else {
                     st       = ST_LISTEN;
                     listen_t = last_rx_t = lv_tick_get();
+                    cwt_key_reset(mode != MODE_COPY);
+                    keyed_answer = false;
                 }
             }
             refresh_ui();
@@ -811,6 +842,7 @@ static void tick_cb(lv_timer_t *t) {
                (heard_n >= (int)strlen(target) || heard_end ||
                 lv_tick_elaps(last_rx_t) > cwt_answer_ms(param_i_get(cfg_key_speed), wpm_seen,
                                                          param_f_get(cfg_key_ratio)))) {
+        cwt_key_reset(false);
         if (mode == MODE_CALLS) evaluate_call();
         else evaluate();
         refresh_ui();
@@ -934,6 +966,7 @@ static bool copy_key(uint32_t key) {
 
 /* Nothing of a round stays when the mode or the view changes */
 static void stop_round(void) {
+    cwt_key_reset(false);
     cw_encoder_stop();
     cw_trainer_own(0);
     autoplay   = false;
@@ -992,6 +1025,11 @@ static void mode_cb(button_data_t *b) {
     stop_round();
     calls_leave();
     mode       = (tmode_t)((mode + 1) % 4);
+    if (mode == MODE_PRACTICE) {
+        cwt_key_reset(true);
+        /* No prompt to set the decoder's speed before the first KEY jack character. */
+        tell_speed(param_i_get(cfg_key_speed));
+    }
     stats_view = false;
     reset_armed = false;
     text[0]    = 0;
@@ -1027,14 +1065,27 @@ static void group_cb(button_data_t *b) {
     refresh_ui();
 }
 
-/* The key speed is also the paddle speed of the keyer. Calls sets it itself, but with TX speed Fixed: there it is the
- * user's own, and before the run's first call the calls start from it too */
+static void call_speed_cb(button_data_t *b) {
+    (void)b;
+    param_i_set(cfg_cwt_speed_held, !speed_held());
+    refresh_ui();
+}
+
+static void call_step_cb(button_data_t *b) {
+    if (!speed_held()) return;
+    next_wpm = cwt_clamp_call_wpm(next_wpm + b->ctrl);
+    if (voice_auto_active()) voice_say_text_fmt("%i W P M", next_wpm);
+    refresh_ui();
+}
+
+/* With TX speed Fixed the knob sets the user's key speed. Adaptive starts from it before the first call. */
 static void change_speed(int d) {
     if (mode == MODE_CALLS && !tx_fixed()) return;
     int v = param_i_get(cfg_key_speed) + d;
     if (v < 5 || v > 50) return;
     param_i_set(cfg_key_speed, v);
-    if (mode == MODE_CALLS && call_no == 0) next_wpm = v < CALLS_MIN ? CALLS_MIN : v;
+    if (mode == MODE_PRACTICE) tell_speed(v);
+    if (mode == MODE_CALLS && call_no == 0 && !speed_held()) next_wpm = cwt_clamp_call_wpm(v);
     refresh_ui();
 }
 
@@ -1070,6 +1121,7 @@ static void reset_cb(button_data_t *b) {
 
 static void clear_cb(button_data_t *b) {
     (void)b;
+    cwt_key_reset(true);
     text[0] = 0;
     refresh_ui();
 }
@@ -1116,6 +1168,10 @@ static const char *group_label(void) {
     return label_buf[2];
 }
 
+static const char *call_speed_label(void) {
+    return speed_held() ? "Speed:\nHeld" : "Speed:\nAdaptive";
+}
+
 /* Screen */
 
 static void set_btn(button_data_t *b, bool disabled) {
@@ -1153,10 +1209,16 @@ static void fmt_num(uint32_t v, char *out, size_t size) {
 
 static void refresh_calls(void) {
     char buf[200], n1[16], n2[16], shown[HEARD_MAX * 3], one[2];
+    bool held = speed_held();
     bool rev  = st == ST_RESULT;
     int  done = (st == ST_PLAYING || st == ST_LISTEN) ? call_no - 1 : call_no;
 
-    lv_label_set_text_fmt(head, "CW TRAINER - #%06x Calls#", theme_hex(TC_text));
+    set_btn(&btn_faster, !held);
+    set_btn(&btn_slower, !held);
+    refresh_btn(&btn_speed);
+
+    if (held) lv_label_set_text_fmt(head, "CW TRAINER - #%06x Calls# - Held %i WPM", theme_hex(TC_text), next_wpm);
+    else lv_label_set_text_fmt(head, "CW TRAINER - #%06x Calls#", theme_hex(TC_text));
     snprintf(buf, sizeof(buf), "Call %i/%i - %i WPM", call_no, CALLS_RUN, call_no ? call_wpm : next_wpm);
     lv_label_set_text(head_right, buf);
 
@@ -1182,7 +1244,9 @@ static void refresh_calls(void) {
 
     buf[0] = 0;
     if (rev) {
-        snprintf(buf, sizeof(buf), "%s - speed %i -> %i WPM", last_ok ? "Right" : "Wrong", prev_wpm, next_wpm);
+        const char *result = last_ok ? "Right" : "Wrong";
+        if (held) snprintf(buf, sizeof(buf), "%s - %i WPM", result, call_wpm);
+        else snprintf(buf, sizeof(buf), "%s - speed %i -> %i WPM", result, call_wpm, next_wpm);
         if (run_done) {
             fmt_num(score, n1, sizeof(n1));
             size_t n = strlen(buf);
@@ -1211,12 +1275,19 @@ static void refresh_calls(void) {
                 voice_say_text_fmt("Wrong, it was %s, %i W P M%s", sp, next_wpm, fin);
         }
     }
-    if (run_done && rev) lv_label_set_text(hint, "Start: a new run of 50 callsigns");
-    else if (rev && strchr(heard, CWT_NO_CHAR)) lv_label_set_text(hint, CWT_NO_CHAR_SHOWN " = not a character. Right: +1 WPM, wrong: -1 WPM.");
-    else if (tx_fixed())
-        lv_label_set_text_fmt(hint, "Key back the callsign at your %i WPM. Right: +1 WPM, wrong: -1 WPM.",
+    if (run_done && rev) {
+        lv_label_set_text(hint, "Start: a new run of 50 callsigns");
+    } else if (rev && strchr(heard, CWT_NO_CHAR)) {
+        lv_label_set_text(hint, held ? CWT_NO_CHAR_SHOWN " = not a character."
+                                     : CWT_NO_CHAR_SHOWN " = not a character. Right: +1 WPM, wrong: -1 WPM.");
+    } else if (tx_fixed()) {
+        lv_label_set_text_fmt(hint, held ? "Key back the callsign at your %i WPM. WPM + / - on page 3."
+                                         : "Key back the callsign at your %i WPM. Right: +1 WPM, wrong: -1 WPM.",
                               (int)param_i_get(cfg_key_speed));
-    else lv_label_set_text(hint, "Key back the callsign with the paddle. Right: +1 WPM, wrong: -1 WPM.");
+    } else {
+        lv_label_set_text(hint, held ? "Key back the callsign with the paddle. WPM + / - on page 3."
+                                     : "Key back the callsign with the paddle. Right: +1 WPM, wrong: -1 WPM.");
+    }
 
     fmt_num(score, n1, sizeof(n1));
     lv_label_set_text(c_score, n1);
@@ -1407,6 +1478,7 @@ static void refresh_ui(void) {
     int  wpm   = param_i_get(cfg_key_speed);
     char buf[160], shown[HEARD_MAX * 3];
 
+    btn_p1.prev = btn_p2.next = calls ? &page_3_calls : &page_3;
     set_btn(&btn_play, mode == MODE_PRACTICE || sv);
     set_btn(&btn_skip, mode == MODE_PRACTICE || sv);
     set_btn(&btn_lvl_u, !koch_m);
@@ -1456,7 +1528,8 @@ static void refresh_ui(void) {
     }
     if (mode == MODE_PRACTICE) {
         lv_label_set_text_fmt(head, "CW TRAINER - #%06x Practice#", theme_hex(TC_text));
-        snprintf(buf, sizeof(buf), "%i WPM (keyer %i)", wpm_seen, wpm);
+        if (cwt_key_used()) snprintf(buf, sizeof(buf), "%i WPM", wpm);
+        else snprintf(buf, sizeof(buf), "%i WPM (keyer %i)", wpm_seen, wpm);
         lv_label_set_text(head_right, buf);
         lv_label_set_text(text_lbl, text[0] ? text : "Key with the paddle: the text appears here");
         lv_obj_set_style_text_color(text_lbl, lv_color_hex(text[0] ? theme_hex(TC_text) : COLOR_DIM), 0);
@@ -1646,8 +1719,6 @@ static void construct_cb(lv_obj_t *parent) {
     stats_load();
 
     btn_p1.next = &page_2;
-    btn_p1.prev = &page_3;
-    btn_p2.next = &page_3;
     btn_p2.prev = &page_1;
     btn_p3.next = &page_1;
     btn_p3.prev = &page_2;
@@ -1769,6 +1840,7 @@ static void construct_cb(lv_obj_t *parent) {
     lv_group_set_editing(keyboard_group, true);
 
     active = true;
+    radio_set_morse_sink(key_edge);
     cw_decoder_set_sink(sink_text, sink_wpm);
     cw_trainer_set(true);
     timer = lv_timer_create(tick_cb, TIMER_MS, NULL);
@@ -1778,6 +1850,8 @@ static void construct_cb(lv_obj_t *parent) {
 /* Every exit: the close button, another app, a key page, the mode timer */
 static void destruct_cb(void) {
     active = false;
+    radio_set_morse_sink(NULL);
+    cwt_key_reset(false);
     if (timer) {
         lv_timer_del(timer);
         timer = NULL;

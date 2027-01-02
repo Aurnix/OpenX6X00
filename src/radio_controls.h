@@ -23,14 +23,21 @@ extern "C" {
  * bound (dir 0) among those bound to the encoder (ENCODER_BIND_VOL or _MFK) */
 cfg_ctrl_t controls_encoder_get_next(encoder_binds_t encoder, cfg_ctrl_t current, int16_t dir);
 
+/* Restore a still-bound choice or use the knob's original starting control. */
+cfg_ctrl_t controls_encoder_start(encoder_binds_t encoder);
+/* A user selection from the main screen. App controls and temporary owners are skipped. */
+void controls_encoder_remember(encoder_binds_t encoder, cfg_ctrl_t ctrl);
+
 /* The band of m metres (40, 20...) as the hand mic's number keys choose it: the active band of that
  * name with the lowest start, with its own memory. Nothing when the current band is already it. */
 void controls_set_band_m(int32_t m);
 
 /* Button actions */
 void controls_toggle_key_train(button_data_t *data);
-void controls_toggle_key_iambic_mode(button_data_t *data);
-void controls_toggle_cw_decoder(button_data_t *data);
+void controls_cycle_key_iambic_mode(button_data_t *data);
+void controls_cycle_cw_decoder(button_data_t *data);
+/* Who reads CW on the main screen, as the Decoder button and the knob show it: "Off", "DeepCW", "Classic" */
+const char *controls_cw_decoder_text(void);
 void controls_toggle_cw_tuner(button_data_t *data);
 void controls_toggle_cw_peak(button_data_t *data);
 

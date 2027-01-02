@@ -19,9 +19,12 @@ extern "C" {
 
 extern dialog_t *dialog_field;
 
+/* Operator PTT: stop any FT8 spot and restore the activation dial before keying. */
+void dialog_field_stop_sotamat(void);
+
 /* Companion app: field_screen (text SOTA, POTA, BANDS, LOG, HOME), field_ref (text), field_start,
  * field_end, field_log (text "CALL|rst sent|rst received"), field_spot, field_update */
-/* qso_log (any app or none): text as field_log, into the day's log; false: not logged */
+/* Panel: @START:PROGRAMME:REF| before the QSO for an activation, @| for the day's log. */
 bool dialog_field_qso_log(const char *text);
 /* ... with the other station's reference (a spot's park, summit, bunker...; NULL or "" none): their_ref of the QSO,
  * SIG/SIG_INFO, POTA_REF or SOTA_REF in the log, when its shape names a programme (field_ref_prog, #245) */
@@ -34,8 +37,8 @@ bool dialog_field_day_log(const qso_log_record_t *r);
  * not have it, the screen saying why */
 void dialog_field_choose(const char *ref);
 
-/* Wavelog live upload (x6100-wavelog): a first try a minute after the start, then after each QSO */
-void dialog_field_wavelog_start(void);
+/* Wavelog, eQSL and GMA log uploads: a first try a minute after the start, then after each QSO */
+void dialog_field_uploads_start(void);
 
 /* The QRZ Logbook automatic upload (#64): a run a little after the start, for the QSOs that waited at the last
  * switch off. Nothing when the web page has not switched it on */

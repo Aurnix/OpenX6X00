@@ -283,7 +283,7 @@ static radio_mode_t ci_mode_2_x_mode(uint8_t mode, bool data_mode=false) {
             r_mode = radio_mode_cwr;
             break;
         default:
-            break;
+            return (radio_mode_t)cfg_sm.cp_cur_mode.get();
     }
     return r_mode;
 }
@@ -467,15 +467,17 @@ static void set_unsupported(const Frame *req, Frame *resp) {
 static Frame *process_req(const Frame *req) {
     auto resp = new Frame(req);
 
-    int32_t        new_freq;
     radio_vfo_t    cur_vfo    = (radio_vfo_t)cfg_sm.p_band_current_vfo.get();
     int32_t        cur_freq   = cfg_sm.cp_fg_freq.get();
     radio_mode_t   cur_mode   = (radio_mode_t)cfg_sm.cp_cur_mode.get();
-    radio_vfo_t    target_vfo = cur_vfo;
-    uint8_t        vfo_id;
 
     size_t data_size = req->data.size();
 
+    if (!data_size && (req->command == C_CTL_MEM || req->command == C_SEND_SEL_FREQ ||
+                       req->command == C_SEND_SEL_MODE)) {
+        resp->set_code(CODE_NG);
+        return resp;
+    }
     switch (req->command) {
         case C_SND_FREQ:
             if (data_size == 5) {
@@ -784,7 +786,7 @@ static Frame *process_req(const Frame *req) {
         case C_RD_TRXID:
             if ((data_size == 1) && (req->data[0] == 0)) {
                 resp->set_payload_len(3);
-                resp->data[1] = 0xA4;
+                resp->data[1] = LOCAL_ADDRESS;
             }
             break;
 
@@ -841,29 +843,14 @@ static Frame *process_req(const Frame *req) {
             break;
 
         case C_CTL_PTT:
-            if ((data_size >= 1) && (req->data[0] == 0x00)) {
-                if (data_size == 1) {
-                    resp->set_payload_len(3);
-                    resp->data[1] = (radio_get_state() == RADIO_RX) ? 0 : 1;
-                } else {
-                    bool ok = true;
-
-                    switch (req->data[1]) {
-                        case 0:
-                            radio_set_ptt(false);
-                            break;
-
-                        case 1:
-                            ok = radio_set_ptt(true);   /* refused where the radio may not transmit (#121) */
-                            break;
-                    }
-                    if (ok) {
-                        resp->set_payload_len(3);
-                        resp->data[1] = CODE_OK;
-                    } else {
-                        resp->set_code(CODE_NG);    /* the client shows the refusal, not a TX that never was */
-                    }
-                }
+            if (data_size == 1 && req->data[0] == 0x00) {
+                resp->set_payload_len(3);
+                resp->data[1] = (radio_get_state() == RADIO_RX) ? 0 : 1;
+            } else if (data_size == 2 && req->data[0] == 0x00 && req->data[1] <= 1) {
+                /* As for other setters, FB alone on success, FA on a refused key (#121). */
+                resp->set_code(radio_set_ptt(req->data[1] == 1) ? CODE_OK : CODE_NG);
+            } else {
+                set_unsupported(req, resp);
             }
             break;
 
@@ -999,13 +986,10 @@ static Frame *process_req(const Frame *req) {
                     case 0x15:  // Scope span settings: half span, follows the radio zoom
                         if (data_size <= 2) {
                             resp->set_payload_len(8);
-                            to_bcd(&resp->data[1] + 1, 50000 / cfg_sm.p_mode_zoom.get(), 10);
+                            to_bcd(&resp->data[1] + 1, zoom_span_hz(cfg_sm.p_mode_zoom.get()) / 2, 10);
                         } else if (data_size >= 7) {
                             int32_t span = from_bcd(&req->data[2], 10);
-                            int32_t zoom = 1;
-                            while (zoom < 8 && 50000 / (zoom * 2) >= span)
-                                zoom *= 2;
-                            cfg_sm.p_mode_zoom.set(zoom);
+                            cfg_sm.p_mode_zoom.set(zoom_for_half_span(span));
                             resp->set_code(CODE_OK);
                         } else {
                             resp->set_code(CODE_NG);
@@ -1046,11 +1030,69 @@ static Frame *process_req(const Frame *req) {
 struct req_job_t {
     const Frame *req;
     Frame       *resp;
+    bool         network;
 };
+
+/* A network client may keep polling during an over, but cannot move it
+ * by writing a frequency, split, mode, band register or XIT. */
+static bool changes_tx(const Frame *req) {
+    switch (req->command) {
+        case C_SND_FREQ:
+        case C_SET_FREQ:
+        case C_SET_MODE:
+        case C_SET_VFO:
+        case C_CTL_SPLT:
+            return !req->data.empty();
+        case C_SEND_SEL_FREQ:
+        case C_SEND_SEL_MODE:
+        case C_CTL_MEM:
+        case C_CTL_RIT:
+            return req->data.size() > 1;
+        default:
+            return false;
+    }
+}
 
 static void process_req_cb(void *arg) {
     auto *job = static_cast<req_job_t *>(arg);
+    if (job->network && changes_tx(job->req) &&
+        (radio_get_modem() || radio_get_ptt() || radio_get_state() != RADIO_RX)) {
+        job->resp = new Frame(job->req);
+        job->resp->set_code(CODE_NG);
+        return;
+    }
     job->resp = process_req(job->req);
+}
+
+static Frame *dispatch(const Frame *req, bool network) {
+    req_job_t job = {req, nullptr, network};
+    if (!scheduler_call(process_req_cb, &job)) {
+        job.resp = new Frame(req);
+        job.resp->set_code(CODE_NG);
+    }
+    return job.resp;
+}
+
+size_t cat_network_request(const uint8_t *frame, size_t len, uint8_t *out, size_t capacity, cat_ptt_fn ptt) {
+    if (len < 6 || len > 1024 || frame[0] != FRAME_PRE || frame[1] != FRAME_PRE ||
+        (frame[2] != LOCAL_ADDRESS && frame[2] != 0) || frame[len - 1] != FRAME_END)
+        return 0;
+    Frame req(reinterpret_cast<const char *>(frame), len);
+    Frame *resp;
+    if (req.command == C_CTL_PTT && !(req.data.size() == 1 && req.data[0] == 0)) {
+        bool ok = req.dst_addr == LOCAL_ADDRESS && req.data.size() == 2 && req.data[0] == 0 &&
+                  req.data[1] <= 1 && ptt && ptt(req.data[1] != 0);
+        resp = new Frame(&req);
+        resp->set_code(ok ? CODE_OK : CODE_NG);
+    } else {
+        resp = dispatch(&req, true);
+    }
+    auto bytes = resp->dump();
+    delete resp;
+    if (bytes.size() > capacity)
+        return 0;
+    memcpy(out, bytes.data(), bytes.size());
+    return bytes.size();
 }
 
 static void cat_thread() {
@@ -1058,7 +1100,11 @@ static void cat_thread() {
     /* The transceive frames wait for a quiet line (cat_link.h, #387) */
     cat_link_run(*conn, send_queue, [](const Frame *req) {
         req_job_t job = {req, nullptr};
-        if (!scheduler_call(process_req_cb, &job)) {
+        /* Only an explicit release gets the reserve. Wait for it before replying or
+         * taking another request, including one from a new CAT session (#663). */
+        if (req->command == C_CTL_PTT && req->data.size() == 2 && req->data[0] == 0 && req->data[1] == 0) {
+            scheduler_call_urgent(process_req_cb, &job);
+        } else if (!scheduler_call(process_req_cb, &job)) {
             job.resp = new Frame(req);
             job.resp->set_code(CODE_NG);
         }

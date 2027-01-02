@@ -1,10 +1,12 @@
 #!/bin/bash
 #
-# base_flash's tests, on this computer (a Mac or a Linux PC; a C compiler and Python 3): the unit tests (units.c)
-# and every scenario of the simulated base (sim.py), the slow ones side by side; the fetcher (ours.py: OpenX6X00's own
-# releases on GitHub, from a fixture) and the base file of the card image (image.py); about two minutes. Nothing goes to
-# the network. Uses the base files in build/base_update when they are there (tools/base_update/fetch.sh), else a
-# stand-in of the same size for the transfers. Work files in build/base_update/test.
+# base_flash's tests, on this computer (a Mac or a Linux PC; a C compiler and Python 3): the unit tests (units.c),
+# what an X6200's base needs before it takes a file (gate.py: Xiegu's 1.0.8 first, and 13.0 V) and every scenario of
+# the simulated bases (sim.py, and sim6100.py for an X6100's, which needs neither), the slow ones side by side; the
+# fetcher (ours.py: OpenX6X00's own releases on GitHub, from a fixture) and the base file of the card image (image.py);
+# about two minutes. Nothing goes to the network. Uses the base files in build/base_update when they are there
+# (tools/base_update/fetch.sh), else a stand-in of the same size for the transfers. Work files in
+# build/base_update/test.
 #
 #     tools/base_update/test/run.sh
 #
@@ -17,8 +19,8 @@ mkdir -p "$W"
 cd "$W" || exit 1
 X8=$TOP/build/base_update/x6200_mcu_20260820141208.xgf
 X7=$TOP/build/base_update/x6200_mcu_20260116092100.xgf
-OURS=$TOP/build/base_update/x6200_bb_fw_1.2.4-rfg1.xgf     # tools/base_update/fetch.sh ours
-BEFORE=$TOP/build/base_update/x6200_bb_fw_1.2.4-rfg0.xgf   # the release before it: fetch.sh 1.2.4-rfg0
+OURS=$TOP/build/base_update/x6200_bb_fw_1.2.4-rfg3.xgf     # tools/base_update/fetch.sh ours
+BEFORE=$TOP/build/base_update/x6200_bb_fw_1.2.4-rfg1.xgf   # the release before it: fetch.sh 1.2.4-rfg1
 KNOWN=()
 [ -f "$X8" ] && KNOWN+=("$X8")
 [ -f "$X7" ] && KNOWN+=("$X7")
@@ -132,6 +134,9 @@ else
 fi
 
 pids=()
+# The two rules before an X6200's base is written, src/base_gate.h (gate.py)
+python3 "$T/gate.py" "$CC" "$T/stub" "$W" > "$W/result_gate" 2>&1 &
+pids+=($!)
 for mode in ok silent stream dead noerase nostart nak can garbage eot x6100; do
     python3 "$T/sim.py" "$CC" "$SRC" "$T/stub" "$W" "$F" "$mode" > "$W/result_$mode" 2>&1 &
     pids+=($!)
@@ -144,9 +149,16 @@ for mode in notours newer; do
     python3 "$T/sim.py" "$CC" "$T/../base_flash.c" "$T/stub" "$W" "$W/x6200_bb_fw_1.2.4-rfg9.xgf" "$mode" > "$W/result_$mode" 2>&1 &
     pids+=($!)
 done
+# A write that stops half way, as in issue #775: a file of 1.2.4-rfg10's size (692224 bytes with the 16 sim.py adds)
+head -c 692208 /dev/urandom > "$W/half_way.xgf"
+for mode in hang cut; do
+    python3 "$T/sim.py" "$CC" "$T/../base_flash.c" "$T/stub" "$W" "$W/half_way.xgf" "$mode" > "$W/result_$mode" 2>&1 &
+    pids+=($!)
+done
 
 # The X6100 (sim6100.py): Xiegu's V1.1.8 file when build/base_update has it, else a stand-in of its size let through
-# the same way, in place of V1.1.8's sum
+# the same way, in place of V1.1.8's sum. Its base at 12.9 V, at 0.0 V, without a reading and older than 1.0.8 is
+# written: the two rules are the X6200's (low, battery, nosupply, old)
 X18=$TOP/build/base_update/X6100_BBFW_V1.1.8_240915003.xgf
 if [ -f "$X18" ]; then
     F6=$X18
@@ -159,7 +171,7 @@ else
     SRC6=$W/base_flash6100.c
     echo "no X6100 file of Xiegu's in build/base_update: the X6100 transfers use a stand-in"
 fi
-for mode in ok zeros dry nogreet noerase noprog nostart nak eot x6200dt; do
+for mode in ok zeros dry nogreet noerase noprog nostart nak eot x6200dt low battery nosupply old recover check; do
     python3 "$T/sim6100.py" "$CC" "$SRC6" "$T/stub" "$W" "$F6" "$mode" > "$W/result_x6100_$mode" 2>&1 &
     pids+=($!)
 done

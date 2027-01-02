@@ -43,6 +43,9 @@ static void tx_over(vlink_t *l, const vlink_cfg_t *c, const vlink_in_t *in, vlin
     switch (in->result) {
         case VLINK_TX_NOT_KEYED:        /* nothing went: as before it */
             break;
+        case VLINK_TX_HELD:
+            if (l->state == VLINK_RELAY) l->cut = true;
+            break;
         case VLINK_TX_STOPPED:
             l->air_end_ms    = in->now_ms;
             l->to_rf_stopped = true;
@@ -76,6 +79,8 @@ static vlink_out_t step(vlink_t *l, const vlink_cfg_t *c, const vlink_in_t *in) 
         case VLINK_RELAY:
         case VLINK_ID:
             if (!in->keyed) {
+                /* Its thread looks at the operator's key too and may be first: the rest of the message not sent */
+                l->cut = l->cut || (in->operator_key && l->state == VLINK_RELAY);
                 tx_over(l, c, in, &out);
                 break;
             }

@@ -79,12 +79,13 @@ bool Candidate::heard_near(float freq_hz) {
     return freq_hz > 0.0f && _freq_hz > 0.0f && std::fabs(freq_hz - _freq_hz) <= FREE_TEXT_HZ;
 }
 
-std::string Candidate::callsign() {
+const std::string &Candidate::callsign() const {
     return _remote_callsign;
 }
 
-bool Candidate::is_finished() {
-    return (_last_rx_type == FTX_MSG_TYPE_73) || (_last_rx_type == FTX_MSG_TYPE_RR73);
+bool Candidate::signing_off() {
+    return _last_rx_type == FTX_MSG_TYPE_R_REPORT || _last_rx_type == FTX_MSG_TYPE_73 ||
+           _last_rx_type == FTX_MSG_TYPE_RR73;
 }
 
 /* Ended (logged, nothing begun since), and a slot of ours since its station's last message: our
@@ -96,7 +97,7 @@ bool Candidate::is_over() {
 
 /* One more slot without its message: true once our last try (RR73 and 73 go once) had its answer slot, and a slot spare */
 bool Candidate::quiet_slot(int max_repeats) {
-    int tries = (_last_rx_type == FTX_MSG_TYPE_R_REPORT || is_finished()) ? 1 : max_repeats;
+    int tries = signing_off() ? 1 : max_repeats;
     return tries > 0 && ++_quiet_slots > 2 * tries + 1;
 }
 
@@ -108,17 +109,29 @@ bool Candidate::is_saved() {
     return _saved;
 }
 
-/* Our report went out (transmit() said so), not only made: its station can still end the QSO */
+/* Our report went out (transmit() said so) or is on the air, not only made: its station can still end the QSO */
 bool Candidate::sent_report() {
-    return _report_out;
+    return _report_out || _report_airing;
+}
+
+/* A message of ours is keyed now */
+void Candidate::sending(std::string text) {
+    _report_airing = !_report_text.empty() && (text == _report_text);
 }
 
 /* A message of ours went out: our report, when it is the one made last for this QSO */
-void Candidate::sent(std::string text) {
+void Candidate::sent(std::string text, ftx_tx_settings_t tx) {
+    _report_airing = false;
     if (!_report_text.empty() && (text == _report_text)) {
+        _tx = tx;
         _report_out = true;
         _out_snr    = _sent_snr;
     }
+}
+
+/* It did not go out whole: what the report before it left stays */
+void Candidate::not_sent() {
+    _report_airing = false;
 }
 
 void Candidate::set_aside() {
@@ -144,7 +157,7 @@ std::string Candidate::get_tx_text(std::string local_callsign, std::string local
  * its end again (an R+report, RR73, RRR or 73 repeated) ends it again */
 void Candidate::save_qso(save_qso_cb_t save_qso_cb, bool aside) {
     if (save_qso_cb && can_be_saved()) {
-        save_qso_cb(_remote_callsign.c_str(), _grid.c_str(), _rcvd_snr, _report_out ? _out_snr : _sent_snr, aside);
+        save_qso_cb(_remote_callsign.c_str(), _grid.c_str(), _rcvd_snr, _report_out ? _out_snr : _sent_snr, aside, _tx);
         _saved = true;
     }
     if (_saved) _ended = true;
@@ -411,6 +424,7 @@ void FTxQsoProcessor::save_current() {
 }
 
 void FTxQsoProcessor::process_cq(ftx_msg_meta_t *meta, std::vector<std::string> &tokens, const int snr) {
+    if (tokens.size() < 2) return;
     meta->type = FTX_MSG_TYPE_CQ;
     size_t call_de_pos;
     if (is_cq_modifier(tokens[1].c_str()) && tokens.size() > 2) {
@@ -419,8 +433,9 @@ void FTxQsoProcessor::process_cq(ftx_msg_meta_t *meta, std::vector<std::string> 
         call_de_pos = 1;
     }
     if (is_unknown_call(tokens[call_de_pos])) return;     /* a CQ, of no station we could answer (#228) */
+    if (tokens[call_de_pos].size() >= sizeof(meta->call_de)) return;
     strcpy(meta->call_de, tokens[call_de_pos].c_str());
-    if (tokens.size() > call_de_pos + 1) {
+    if (tokens.size() > call_de_pos + 1 && tokens[call_de_pos + 1].size() < sizeof(meta->grid)) {
         strcpy(meta->grid, tokens[call_de_pos + 1].c_str());
     }
 }
@@ -449,11 +464,34 @@ void FTxQsoProcessor::set_hound(bool on) {
     _hound = on;
 }
 
+/* A message of ours is keyed. Its report counts as out from here for the QSO's place (TX CQ or another station pressed
+ * meanwhile keeps it aside), for the log only once sent */
+void FTxQsoProcessor::sending(std::string text) {
+    if (_cur_candidate) _cur_candidate->sending(text);
+    if (_next_candidate) _next_candidate->sending(text);
+    for (auto candidate : _aside) candidate->sending(text);
+}
+
+/* Stopped, or never keyed. A QSO put aside for that report alone goes: its station never had it */
+void FTxQsoProcessor::not_sent() {
+    if (_cur_candidate) _cur_candidate->not_sent();
+    if (_next_candidate) _next_candidate->not_sent();
+    for (auto it = _aside.begin(); it != _aside.end();) {
+        (*it)->not_sent();
+        if (!(*it)->sent_report() && !(*it)->is_saved()) {
+            delete *it;
+            it = _aside.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
 /* A message of ours went out: the QSO whose report it is has it out */
-void FTxQsoProcessor::sent(std::string text) {
-    if (_cur_candidate) _cur_candidate->sent(text);
-    if (_next_candidate) _next_candidate->sent(text);
-    for (auto candidate : _aside) candidate->sent(text);
+void FTxQsoProcessor::sent(std::string text, ftx_tx_settings_t tx) {
+    if (_cur_candidate) _cur_candidate->sent(text, tx);
+    if (_next_candidate) _next_candidate->sent(text, tx);
+    for (auto candidate : _aside) candidate->sent(text, tx);
 }
 
 void FTxQsoProcessor::start_new_slot() {
@@ -586,9 +624,31 @@ bool FTxQsoProcessor::take_ahead(std::string call) {
     return true;
 }
 
+/* Check the actual opening message before taking over a QSO. Even two valid calls
+ * can fail together (/P with /R), or the encoder can fall back to free text. */
+bool FTxQsoProcessor::can_call(const char *call) {
+    if (_hound || !ftx_call_valid(call) || !ftx_call_valid(_local_callsign.c_str()) || _local_callsign == call)
+        return false;
+
+    auto text = make_answer_text(FTX_MSG_TYPE_CQ, call, _local_callsign, DEFAULT_SNR, _local_qth, _local_std, false);
+    ftx_message_t msg;
+    return ftx_encode_text(&msg, NULL, text.c_str()) == FTX_MESSAGE_RC_OK &&
+           ftx_message_get_type(&msg) == (_local_std ? FTX_MESSAGE_TYPE_STANDARD : FTX_MESSAGE_TYPE_NONSTD_CALL);
+}
+
+bool FTxQsoProcessor::start_call(const char *call, ftx_tx_msg_t *tx_msg) {
+    if (!can_call(call)) return false;
+    ftx_msg_meta_t meta = {};
+    meta.type = FTX_MSG_TYPE_CQ;
+    meta.local_snr = DEFAULT_SNR;
+    strcpy(meta.call_de, call);
+    start_qso(&meta, tx_msg);
+    return true;
+}
+
 /* A row pressed. One with no call in it (free text, a call we know only as "<...>") is nobody's: its answer had no
  * call to go to, " Q1QQQ JO21" went out as free text and "... Q1QQQ JO21" did not encode at all (#228) */
-void FTxQsoProcessor::start_qso(ftx_msg_meta_t *meta, ftx_tx_msg_t *tx_msg) {
+void FTxQsoProcessor::start_qso(const ftx_msg_meta_t *meta, ftx_tx_msg_t *tx_msg) {
     if (!meta->call_de[0] || is_unknown_call(meta->call_de)) return;
     auto type = meta->type;
     if (!meta->to_me) {
@@ -705,6 +765,14 @@ bool FTxQsoProcessor::has_current() {
     return _cur_candidate != NULL;
 }
 
+const char *FTxQsoProcessor::exchange_call() {
+    return _cur_candidate && !_cur_candidate->signing_off() ? _cur_candidate->callsign().c_str() : nullptr;
+}
+
+bool FTxQsoProcessor::ready_for_cq() {
+    return !_cur_candidate || _cur_candidate->is_over();
+}
+
 /* With a non-standard call of ours (KF0QGT/6Y) the answers are WSJT-X's: those without a report go as type 4,
  * "<W1ABC> KF0QGT/6Y" and "<W1ABC> KF0QGT/6Y RR73", our call in plain text, so that a station that has not heard us
  * learns it; there is no grid. The reports go as type 1, our call as a hash: "W1ABC <KF0QGT/6Y> -05" on the air.
@@ -784,8 +852,16 @@ void ftx_qso_processor_set_is_pota(FTxQsoProcessor *p, is_pota_cb_t is_pota) {
     p->set_is_pota(is_pota);
 }
 
-void ftx_qso_processor_sent(FTxQsoProcessor *p, const char *text) {
-    if (p) p->sent(text);
+void ftx_qso_processor_sending(FTxQsoProcessor *p, const char *text) {
+    if (p) p->sending(text);
+}
+
+void ftx_qso_processor_not_sent(FTxQsoProcessor *p) {
+    if (p) p->not_sent();
+}
+
+void ftx_qso_processor_sent(FTxQsoProcessor *p, const char *text, ftx_tx_settings_t tx) {
+    if (p) p->sent(text, tx);
 }
 
 void ftx_qso_processor_start_new_slot(FTxQsoProcessor *p) {
@@ -805,8 +881,16 @@ void ftx_qso_processor_add_rx_text(FTxQsoProcessor *p, const char *text, const i
     p->add_rx_text(text, snr, meta, tx_msg);
 }
 
-void ftx_qso_processor_start_qso(FTxQsoProcessor *p, ftx_msg_meta_t *meta, ftx_tx_msg_t *tx_msg) {
+void ftx_qso_processor_start_qso(FTxQsoProcessor *p, const ftx_msg_meta_t *meta, ftx_tx_msg_t *tx_msg) {
     p->start_qso(meta, tx_msg);
+}
+
+bool ftx_qso_processor_can_call(FTxQsoProcessor *p, const char *call) {
+    return p->can_call(call);
+}
+
+bool ftx_qso_processor_start_call(FTxQsoProcessor *p, const char *call, ftx_tx_msg_t *tx_msg) {
+    return p->start_call(call, tx_msg);
 }
 
 bool ftx_qso_processor_can_save_qso(FTxQsoProcessor *p) {
@@ -820,4 +904,12 @@ bool ftx_qso_processor_force_save_qso(FTxQsoProcessor *p) {
 bool ftx_qso_processor_has_current(FTxQsoProcessor *p) {
     if (!p) return false;
     return p->has_current();
+}
+
+bool ftx_qso_processor_ready_for_cq(FTxQsoProcessor *p) {
+    return p->ready_for_cq();
+}
+
+const char *ftx_qso_processor_exchange_call(FTxQsoProcessor *p) {
+    return p->exchange_call();
 }

@@ -6,6 +6,7 @@
 
 #include "ft8_udp.h"
 #include "board.h"
+#include "default_gateway.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -216,39 +217,6 @@ static void conf_read(void) {
  *  Socket setup
  * ==================================================================== */
 
-/* Default gateway from the routing table. On a phone hotspot this is the
- * phone, which is exactly where the packets need to go. */
-static bool default_gateway(char *out, size_t out_sz) {
-    FILE *f = fopen("/proc/net/route", "r");
-    if (!f) return false;
-
-    char line[256];
-    bool found = false;
-    /* skip header */
-    if (fgets(line, sizeof(line), f)) {
-        while (fgets(line, sizeof(line), f)) {
-            char iface[32];
-            unsigned long dst = 0, gw = 0;
-            if (sscanf(line, "%31s %lx %lx", iface, &dst, &gw) != 3) continue;
-            if (dst != 0 || gw == 0) continue;          /* want 0.0.0.0 */
-            struct in_addr a;
-            a.s_addr = (in_addr_t)gw;                   /* already net order */
-            snprintf(out, out_sz, "%s", inet_ntoa(a));
-            found = true;
-            break;
-        }
-    }
-    fclose(f);
-    return found;
-}
-
-static bool is_multicast(const char *ip) {
-    struct in_addr a;
-    if (inet_aton(ip, &a) == 0) return false;
-    uint32_t h = ntohl(a.s_addr);
-    return (h >= 0xE0000000U && h <= 0xEFFFFFFFU);   /* 224.0.0.0/4 */
-}
-
 static void socket_open(void) {
     if (sock_fd >= 0) { close(sock_fd); sock_fd = -1; }
 
@@ -281,19 +249,16 @@ static void socket_open(void) {
          tok = strtok(NULL, ",")) {
         while (*tok == ' ') tok++;
 
-        char resolved[64];
-        if (strcmp(tok, "gateway") == 0) {
-            if (!default_gateway(resolved, sizeof(resolved))) continue;
-        } else {
-            snprintf(resolved, sizeof(resolved), "%s", tok);
-        }
-
         struct sockaddr_in *d = &dest[dest_n];
         d->sin_family = AF_INET;
         d->sin_port   = htons(port);
-        if (inet_aton(resolved, &d->sin_addr) == 0) continue;
+        if (strcmp(tok, "gateway") == 0) {
+            if (!default_gateway(&d->sin_addr)) continue;
+        } else if (inet_aton(tok, &d->sin_addr) == 0) {
+            continue;
+        }
 
-        if (is_multicast(resolved)) {
+        if (IN_MULTICAST(ntohl(d->sin_addr.s_addr))) {
             unsigned char ttl = 2;
             setsockopt(sock_fd, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, sizeof(ttl));
             unsigned char loop = 1;
@@ -459,7 +424,7 @@ void ft8_udp_send_qso_logged(time_t when, const char *dx_call, const char *dx_gr
     qb_str(&b, my_grid ? my_grid : "");
     qb_str(&b, "");                         /* exchange sent */
     qb_str(&b, "");                         /* exchange rcvd */
-    qb_str(&b, "");                         /* ADIF propagation mode */
+    qb_str(&b, tx_freq_hz > 1000000000 ? "SAT" : "");  /* ADIF propagation mode: a TX in GHz is QO-100's uplink (#394) */
     qb_send(&b);
 }
 
@@ -497,13 +462,13 @@ static void adif_add(char *out, size_t out_sz, size_t *o,
 size_t ft8_udp_build_adif(char *out, size_t out_sz, time_t when,
                           const char *dx_call, const char *dx_grid,
                           uint64_t freq_hz, const char *mode,
-                          int snr_sent, int snr_rcvd, int tx_power_w,
+                          int snr_sent, int snr_rcvd, float tx_power_w,
                           const char *my_call, const char *my_grid) {
     struct tm tm_utc;
     gmtime_r(&when, &tm_utc);
 
-    /* Sized for any int, so the compiler can prove nothing truncates. */
-    char date[40], tstr[40], freq_str[32], rs[12], rr[12], pwr[12];
+    /* Sized for integer reports and decimal watts, so the compiler can prove nothing truncates. */
+    char date[40], tstr[40], freq_str[32], rs[12], rr[12], pwr[24];
     snprintf(date, sizeof(date), "%04d%02d%02d",
              tm_utc.tm_year + 1900, tm_utc.tm_mon + 1, tm_utc.tm_mday);
     snprintf(tstr, sizeof(tstr), "%02d%02d%02d",
@@ -511,7 +476,7 @@ size_t ft8_udp_build_adif(char *out, size_t out_sz, time_t when,
     snprintf(freq_str, sizeof(freq_str), "%.6f", (double)freq_hz / 1000000.0);
     snprintf(rs, sizeof(rs), "%+d", snr_sent);
     snprintf(rr, sizeof(rr), "%+d", snr_rcvd);
-    snprintf(pwr, sizeof(pwr), "%d", tx_power_w);
+    snprintf(pwr, sizeof(pwr), "%g", tx_power_w);
 
     size_t o = 0;
     int n = snprintf(out, out_sz,
@@ -542,14 +507,14 @@ size_t ft8_udp_build_adif(char *out, size_t out_sz, time_t when,
 
 void ft8_udp_log_qso(time_t when, const char *dx_call, const char *dx_grid,
                      uint64_t freq_hz, const char *mode,
-                     int snr_sent, int snr_rcvd, int tx_power_w,
+                     int snr_sent, int snr_rcvd, float tx_power_w,
                      const char *my_call, const char *my_grid) {
     if (!emitters_on()) return;
 
-    char rs[12], rr[12], pwr[12];
+    char rs[12], rr[12], pwr[24];
     snprintf(rs, sizeof(rs), "%+d", snr_sent);
     snprintf(rr, sizeof(rr), "%+d", snr_rcvd);
-    snprintf(pwr, sizeof(pwr), "%d", tx_power_w);
+    snprintf(pwr, sizeof(pwr), "%g", tx_power_w);
 
     ft8_udp_send_qso_logged(when, dx_call, dx_grid, freq_hz, mode,
                             rs, rr, pwr, "", "", my_call, my_grid);

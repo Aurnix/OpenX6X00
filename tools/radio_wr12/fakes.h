@@ -42,7 +42,8 @@ void said_clear(void);
  * of its bypass or asked out of it, the power at 0 W, VOX off, KEY Train on, neither PTT nor the modem set and the
  * base's own TX outside its band table shut (open TX at 0); with the dial where TX is refused (receive only, outside
  * the amateur bands with TX outside them off), the open TX at 0 or the power at 0 W: the hold covers the moment until
- * the dial has settled and the shut goes (#176). Else a violation (the first one's words kept). Where the open TX
+ * the dial has settled and the shut goes (#176); with QO-100 on two IFs (#394), the power at 0 W while the base
+ * transmits on the RX converter's. Else a violation (the first one's words kept). Where the open TX
  * must be 1, and Birdie Cal's shut, the cases look themselves: it goes once the dial has settled. The CW key's pin
  * (hw_pin_set wrapped) is set from another thread in one case: atomic */
 typedef struct {
@@ -52,8 +53,15 @@ typedef struct {
     bool    vox, train, iq, ptt, modem, split;
     bool    swrscan;        /* HW_SWRSCAN: the base's own sweep keyed (the X6200 scan's Sweep: Quick) */
     int32_t rit;
+    int32_t if_shift;       /* HW_IF_SHIFT_HZ while HW_IF_SHIFT_ON is on, else 0: listens and transmits this far above
+                             * the VFO's frequency (the X6100's base from 1.1.9 on) */
+    int32_t sql, rxvol, moni;   /* HW_SQL, HW_RXVOL, HW_MONI */
+    int     vol_writes;     /* HW_RXVOL, the same again too */
     int     vfo_writes;     /* to either VFO */
     int     vfo_writes_keyed;   /* with PTT set */
+    int     ptt_starts;     /* every assertion of HW_PTT, even if released in the same event */
+    bool    record;
+    int     hmic, imic;     /* hand and internal mic levels at the base */
     float   pwr_at_ptt;     /* the power when PTT last went down */
     float   pwr_at_keyed_vfo;   /* the power when the VFO in use last moved with PTT set */
     int32_t keyed_hz[512];  /* every write to the VFO in use with PTT or the modem set (the test empties it) */
@@ -86,6 +94,8 @@ extern int fake_errors;     /* the test asked the stand-ins for what the real on
 void wr12_found(void);      /* set up and in its bypass (wr12_ready), radio.c told as the driver tells it */
 void wr12_went_out(void);   /* AT+BYPASS=0 answered: out of its bypass; only while radio.c asks for it */
 void wr12_back_in(void);    /* AT+BYPASS=1 answered: in its bypass again, TX may go */
+extern int wr12_looks;      /* asked into its bypass it answers by itself at this look at wr12_tx_block; -1: only when the
+                             * test says so (wr12_back_in) */
 void wr12_lost(void);       /* let go (unplugged, not answering): not ready, out of its bypass as it was */
 void wr12_gone(void);       /* unplugged GONE_MS: not out of its bypass any more */
 void fake_start_out(void);  /* before radio_start: maybe out of its bypass, as after a crash (/tmp/wr12-out) */
@@ -100,6 +110,7 @@ void fake_trainer(bool open);
 typedef struct {
     uint8_t vbat, vext, batcap;
     bool    charging, tx;
+    bool    silent;     /* no packets: the base silent */
 } supply_t;
 
 typedef struct {
@@ -113,6 +124,18 @@ extern shown_t  shown;
 
 /* What radio.c told the S-meter last (meter_set_battery): on the battery alone, its attenuator figure for it (#125) */
 extern bool meter_battery;
+
+/* What the base can do: what radio.c told the settings last (cfg_hw_caps_set) and how often, and what the test's base
+ * has beside hw_stub.c's (hw_caps wrapped) */
+typedef struct {
+    uint32_t told, more;
+    int      n;
+} caps_t;
+
+extern caps_t caps;
+
+/* radio_thread.c: the keepalive's block (resend_all) */
+void base_block(void);
 
 /* radio_thread.c: one turn of the radio thread at the base's open TX; one reading of the base's supply, as radio_tick
  * takes one every 12 packets; one packet; the base in TX by itself (the hand mic's PTT) or back in RX; a write of the open TX on

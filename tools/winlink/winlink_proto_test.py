@@ -11,7 +11,7 @@ in 10 ms T messages on the wall clock, none ahead of it, the first right after P
 tail, then P 0: played whole. A digital app opened during a key: stopped, the next key
 refused. An SWR trip during a key: the hold on that band and near its frequency, another band keys (#147); one
 counted as a key ends is that key's, one counted seconds later another transmission's, no hold. And the radio
-file the Winlink page reads: Winlink's cap of 7 W, 5 W with the X6200 on its battery. APP > Mail's Connect, step
+file the Winlink page reads: the digital cap and the supply and transverter limits. APP > Mail's Connect, step
 by step (#322), and its Listen (#357): the listen file Pat reads, kept fresh while the app looks each second, gone
 when listening ends, what ends it and what refuses it, a call answered only where it listens, none as it ends, and
 a file a GUI before left behind gone as the GUI starts. And the mode a connection leaves the radio in (#466): the one
@@ -22,6 +22,7 @@ Run from `make` (make test).
 
 import array
 import atexit
+import json
 import os
 import socket
 import struct
@@ -310,6 +311,53 @@ def preset_steps(tmp):
           "Stay as the modem's last frame is on the air: still there once it is over")
 
 
+def monitor_steps(tmp):
+    """The same Mercury report with Mail Listen's saved switch off, then on."""
+    switch = os.path.join(tmp, "monitor")
+    host = Host(tmp, "monitor", rig_port=14546, env={"WL_MONITOR": switch})
+    try:
+        m = Modem(host.sock)
+        m.send("H", 2, [8000, 40])
+
+        def request(on):
+            end = time.time() + 3
+            while time.time() < end:
+                msg = m.recv(0.2)
+                if msg and msg[0] == "R" and bool(msg[1]) == on:
+                    return msg[1]
+            fail(f"no receiver packet with Monitor on={on}")
+
+        def report(tag, frame):
+            line = f"MONITOR DATAC16 {frame} SNR=-3.0\r".encode()
+            m.send("M", tag, struct.unpack("=64h", line.ljust(128, b"\0")))
+
+        call = "CALL FROM=PA3AKC BW=2300 SID=5"
+        request(False)
+        report(1, call)
+        check(not host.wait_log("Heard:", timeout=0.3), "Monitor defaults off, a report leaves Listen unchanged")
+        open(switch, "w").close()
+        tag = request(True)
+        report(tag, call)
+        check(host.wait_log("Heard: PA3AKC CALL\n"), "Monitor on, Listen shows the caller")
+        report(tag, "CQ FROM=N0AAA-1 BW=500")
+        check(host.wait_log("Heard: N0AAA-1 CQ    PA3AKC CALL\n"), "a CQ beside the last caller")
+        report(tag, "ACCEPT BW=500 SID=5 START=2")
+        report(tag, "CALL FROM=?")
+        report(tag, "CALL FROM=FOO#123 BW=500")
+        check(not host.wait_log("Heard:", count=3, timeout=0.3), "no station inferred or markup displayed")
+        os.remove(switch)
+        request(False)
+        check(host.wait_log("Heard: \n"), "Monitor off clears Listen")
+        open(switch, "w").close()
+        check(request(True) != tag, "a fresh monitor id")
+        report(tag, call)
+        check(not host.wait_log("Heard:", count=4, timeout=0.3) and host.played_count() == 0,
+              "late reports ignored, nothing keyed")
+        m.close()
+    finally:
+        host.stop()
+
+
 def listen_steps(tmp):
     """winlink_host with WL_LISTEN: winlink_listen_start(), _keep() and _stop() as APP > Mail's Listen calls them, and a
     modem of its own on the socket keying as calls come in; a line a step (stubs.c, listen_steps)"""
@@ -401,14 +449,14 @@ def mode_checks(p, count):
 def mode_steps(p, chosen):
     """The mode from before Winlink back once a connection is over (#466), from 7.100 MHz in LSB with the gateway on
     80 m unless said; a line a step (stubs.c, mode_steps and mode_chosen)"""
-    at = mode_checks(p, 37)
+    at = mode_checks(p, 39)
 
     at("web", 3598500, "USB-D", "a connection from the web mailbox, in LSB before it: USB-D on the gateway's 80 m")
     at("web-over", 7100000, "LSB", "it is over, Pat tuned back: LSB, as before it, and 80 m in its own LSB", b80="LSB")
     at("own-usb-d", 14060000, "CW", "from CW on 20 m, 80 m in USB-D before: CW again, and 80 m still in USB-D",
        b80="USB-D")
-    at("usb", 14110000, "USB", "from USB: the connection is made in USB")
-    at("usb-over", 14105000, "USB", "and USB it stays")
+    at("usb", 14110000, "USB-D", "from USB on 20 m: USB-D during the call")
+    at("usb-over", 14105000, "USB", "back on 20 m in USB after the call")
     at("usb-d-over", 14105000, "USB-D", "from USB-D: USB-D it stays")
     at("dialog", 3598500, "USB-D", "the gateway chosen in the mailbox's dialog first, which tunes there")
     at("dialog-over", 3598500, "LSB", "Pat tunes back to where that put the radio: there, in 80 m's LSB")
@@ -444,6 +492,8 @@ def mode_steps(p, chosen):
     at("typed-over", 7101500, "LSB", "and LSB after it")
     at("late-key", 7101500, "LSB", "a key of the modem's just after the connection: in USB-D, then LSB again",
        key="USB-D")
+    at("typed-usb", 7101500, "USB-D", "from USB on 40 m without a QSY: USB-D from the first key", key="USB-D")
+    at("typed-usb-over", 7101500, "USB", "USB again on 40 m after the call")
     at("air", 3598500, "USB-D", "Pat tunes back and ends during the modem's last frame: that goes out whole",
        key="USB-D")
     at("air-over", 7100000, "LSB", "then back on 40 m in LSB, 80 m in its LSB", b80="LSB")
@@ -454,6 +504,28 @@ def mode_steps(p, chosen):
     at("chosen", 3598500, "USB-D", "a gateway chosen in the web mailbox's dialog, no connection yet: USB-D there")
     at("chosen-57s", 3598500, "USB-D", "for a minute, in which the connection may begin")
     at("chosen-over", 3598500, "LSB", "none began: 80 m's LSB")
+
+
+def mail_modem(tmp):
+    """The actual page lifetime and supervisor, with Winlink off and no radio."""
+    supervisor = os.path.join(HERE, "../../rootfs/usr/sbin/x6100-winlink")
+    env = dict(os.environ, X6100_WINLINK_ROOT=tmp, WL_MAIL_PAGE=os.path.join(tmp, "run/winlink/mail-modem"))
+    for sub in ("run", "usr/bin", "mnt"):
+        os.makedirs(os.path.join(tmp, sub), exist_ok=True)
+    os.symlink("/bin/false", os.path.join(tmp, "usr/bin/x6x00-data2g"))
+
+    def choice(*args):
+        return json.loads(subprocess.check_output([supervisor, "modem", *args], env=env))["modem"]
+
+    with subprocess.Popen([os.path.join(HERE, "winlink_host")], env=env, stdin=subprocess.PIPE,
+                          stdout=subprocess.PIPE) as page:
+        check(page.stdout.readline() == b"open\n" and choice() == "ardop", "Mail defaults to ARDOP")
+        check(choice("data2g") == "data2g" and choice() == "data2g", "Mail selected Data2G")
+        status = json.loads(subprocess.check_output([supervisor + "-mail", "status"], env=env))
+        check(status["modem_name"] == "Data2G" and status["transport"] == "varahf", "Pat uses VARA HF")
+        page.communicate(b"leave\n", timeout=5)
+    check(choice() == "ardop" and not os.path.exists(env["WL_MAIL_PAGE"]), "leaving Mail restores ARDOP")
+    check(not os.path.exists(os.path.join(tmp, "mnt/winlink.conf")), "no persistent choice")
 
 
 def main():
@@ -712,6 +784,17 @@ def main():
         finally:
             host.stop()
 
+        for digi, top, expected in (("5", "10", "5.0"), ("10", "10", "10.0"), ("10", "8", "8.0")):
+            host = Host(tmp, f"cap-{digi}-{top}", rig_port=14533, env={"WL_DIGI_CAP": digi, "WL_PWR_MAX": top})
+            try:
+                m = Modem(host.sock)
+                m.send("H", 1)
+                ok, radio = host.wait_radio({"modem": "connected", "cap": expected, "cap_battery": "0"})
+                check(ok, f"Winlink with a {digi} W digital cap on a {top} W supply ({radio})")
+                m.close()
+            finally:
+                host.stop()
+
         print("the X6200 on its battery: PWR no higher than 5 W")
         host = Host(tmp, "b", rig_port=14533, env={"WL_PWR_MAX": "5"})
         try:
@@ -806,6 +889,7 @@ def main():
 
         print("APP > Mail's Listen: Pat answers P2P calls only while the app listens (#357)")
         listen_steps(tmp)
+        monitor_steps(tmp)
         os.makedirs(os.path.dirname(LISTEN_FILE), exist_ok=True)
         with open(LISTEN_FILE, "w") as f:
             f.write("transport=ardop\nhz=7101500\ncall=N0BBB\nup_ms=1\n")
@@ -817,6 +901,8 @@ def main():
 
         print("the mode from before Winlink, once a connection is over (#466)")
         mode_steps(modes, chosen)
+    with tempfile.TemporaryDirectory() as tmp:
+        mail_modem(tmp)
     print("PROTO OK")
 
 

@@ -55,6 +55,8 @@ typedef enum {
     ACTION_WF_FULL,     /* appended after SWL_SAVE: the waterfall over the whole main screen, or back (#302) */
     ACTION_CHARGER,     /* 24, appended after WF_FULL: the Charger setting to its next state, Off, On, Shadow (#276) */
 
+    ACTION_RX_SDR = 25, /* main screen receiver list */
+
     ACTION_APP_RTTY = 100,
     ACTION_APP_FT8,
     ACTION_APP_SWRSCAN,
@@ -84,11 +86,17 @@ typedef enum {
     ACTION_APP_FREEDV,   /* 128: RADE (FreeDV) */
     ACTION_APP_FIRST_START, /* 129: the first-start guide (first_start.c), from Settings > General; no key gets it */
     ACTION_APP_MAIL,     /* 130: Winlink mail on the radio (#294) */
-    ACTION_APP_SIGLAB,   /* 131: Signal Lab - blind modulation fingerprinter & purity analyzer */
-    ACTION_APP_RFIHUNT,  /* 132: RFI Hunter - Submarine DEMON/Lofargram + Harmonic Comb + ITU-R APD */
-    ACTION_APP_ASTRO,    /* 133: Astro / Iono - Millihertz Ionospheric Dopplergram & Radio JOVE 20.1 MHz */
-    ACTION_APP_HFRECON,  /* 134: HF Recon - Autonomous Band-Survey & Waterfall Mod Tags */
-    ACTION_APP_GLOBE,    /* 135: 3D Tactical Globe - 60 Hz 3D Earth, Grayline, Live Beacons & Skip Arcs */
+    ACTION_APP_XOTA,     /* 131: xOTA Hunter */
+    ACTION_APP_CW_CONSOLE, /* 132: the CW Console (dialog_cw_console.c) */
+    ACTION_APP_SWL,     /* 133: the broadcast timetable, separate from the nearby SWL panel */
+    ACTION_APP_HELL,    /* 134: plain Feld Hell */
+    ACTION_APP_ALE,     /* 135: 2G ALE (dialog_ale.c) */
+    ACTION_APP_MIC_SHY, /* 136: voice practice */
+    ACTION_APP_SIGLAB,   /* 137: Signal Lab - blind modulation fingerprinter & purity analyzer */
+    ACTION_APP_RFIHUNT,  /* 138: RFI Hunter - Submarine DEMON/Lofargram + Harmonic Comb + ITU-R APD */
+    ACTION_APP_ASTRO,    /* 139: Astro / Iono - Millihertz Ionospheric Dopplergram & Radio JOVE 20.1 MHz */
+    ACTION_APP_HFRECON,  /* 140: HF Recon - Autonomous Band-Survey & Waterfall Mod Tags */
+    ACTION_APP_GLOBE,    /* 141: 3D Tactical Globe - 60 Hz 3D Earth, Grayline, Live Beacons & Skip Arcs */
 
     /* The CX8ANM edition's numbers (condoruy's fork), so a key given one of its apps there opens it here as well */
     ACTION_APP_METEO = 200,   /* Weather (dialog_meteo.c) */
@@ -99,6 +107,10 @@ typedef enum {
     ACTION_APP_CB = 205,    /* CB */
     ACTION_APP_SVX = 206,   /* SVXConnect (dialog_svx.c) */
     ACTION_APP_DMR = 207,   /* DMR (dialog_dmr.c); the CX8ANM edition's is 206, SVXConnect's here */
+    ACTION_APP_HFDL = 208,  /* HF data link */
+    ACTION_APP_DV = 209,    /* D-Star/Fusion */
+    ACTION_APP_ALLSTAR = 210,
+    ACTION_APP_ECHOLINK = 211,
 } press_action_t;
 
 typedef enum {
@@ -166,7 +178,7 @@ typedef struct {
 
     uint16_t            cw_encoder_period;  /* seconds */
     uint16_t            voice_msg_period;   /* seconds */
-    params_int32_t      cw_qrss_hz[2];      /* MSG > CW QRSS3 on 30 m and 80 m (cw_beacon.h): the frequency chosen, Hz,
+    params_int32_t      cw_qrss_hz[2];      /* MSG > CW QRSS on 30 m and 80 m (cw_beacon.h): the frequency chosen, Hz,
                                              * 0 the band's own */
     params_int32_t      cw_bcn_start;       /* MSG > CW beacon's schedule (bcn_sched_t): start minute, -1 at once */
     params_uint8_t      cw_bcn_until;       /* bcn_until_t */
@@ -181,6 +193,8 @@ typedef struct {
     bool                rtty_reverse;
     uint8_t             rtty_bits;
     float               rtty_snr;
+    params_bool_t       rtty_mark;          /* the dial is the mark's frequency while RTTY is open (#495), else the
+                                             * carrier's */
 
     /* FT8 */
 
@@ -193,6 +207,7 @@ typedef struct {
     params_uint8_t      js8_alerts;      /* JS8_ALERT_* bits in js8_window.c */
     params_uint8_t      js8_speed;       /* the js8_speed_t sent at */
     params_bool_t       js8_rx_all;      /* every speed decoded, as JS8Call's multi-decoder */
+    params_bool_t       js8_text_large;  /* the board's and the conversations' small texts one size larger (#345) */
     params_bool_t       js8_ghostnet;    /* band keys go through the GhostNet frequencies */
     params_bool_t       js8_custom_on;   /* on js8_custom_hz rather than a preset */
     params_int32_t      js8_custom_hz;   /* the last custom dial frequency, 0 none */
@@ -211,6 +226,7 @@ typedef struct {
 
     // FT8 gain offset for different radios/bands/modes
     params_float_t      ft8_output_gain_offset;
+    params_str_t        ft8_output_gain_base;   /* X6200: the version of the base it was found on (tx_player.c) */
 
     /* Long press actions */
 
@@ -220,7 +236,7 @@ typedef struct {
     uint8_t             long_msg;
     uint8_t             long_dfn;
     uint8_t             long_dfl;
-    uint8_t             long_fst;   /* the FST key held; a press steps up */
+    uint8_t             long_fst;   /* the FST key held */
 
     /* HMic F1, F2 actions, and F3 (the X6200's H-22) */
 

@@ -22,6 +22,7 @@
 extern "C" {
 #include "cluster/client.h"
 #include "cluster_column.h"
+#include "cw_field.h"
 #include "msg_box.h"
 #include "rtty.h"
 #include "screen_idle.h"
@@ -99,7 +100,6 @@ static const struct {
     {CTRL_DNF_AUTO, &cfg_sm.p_dnf_auto, "DNF auto: %s", "Off", "On"},
     {CTRL_NB, &cfg_sm.p_nb, "NB: %s", "Off", "On"},
     {CTRL_NR, &cfg_sm.p_nr, "NR: %s", "Off", "On"},
-    {CTRL_CW_DECODER, &cfg_sm.p_cw_decoder, "CW decoder: %s", "Off", "On"},
     {CTRL_CW_TUNE, &cfg_sm.p_cw_tune, "CW tune: %s", "Off", "On"},
     {CTRL_WF_MODE, &cfg_sm.p_wf_mode, "Waterfall: %s", "Centered", "Fixed"},
     {CTRL_WF_3D, &cfg_sm.p_wf_3d, "Waterfall 3D: %s", "Off", "On"},
@@ -127,7 +127,7 @@ static int32_t filter_bw_step() {
 }
 
 /* One step round a setting of n values (0 .. n-1) */
-static int32_t cycle(Parameter<int32_t> &p, int32_t n, int32_t diff) {
+template <class P> static int32_t cycle(P &p, int32_t n, int32_t diff) {
     int32_t v = p.get();
 
     if (diff) {
@@ -157,7 +157,7 @@ static bool from_table(cfg_ctrl_t ctrl, int32_t diff, char *buf, size_t size) {
             if (diff) {
                 int32_t step = s.step ? s.step : s.ctrl == CTRL_FILTER_BW ? filter_bw_step() : filter_high_step();
 
-                s.p->set(align(v + diff * step, step));
+                cfg_sm.filter_turn(*s.p, diff, step);
                 v = s.p->get();
             }
             snprintf(buf, size, s.fmt, v);
@@ -189,6 +189,11 @@ static bool cw_peak_supported() {
     return (radio_caps() & HW_CAP_CW_PEAK) != 0;
 }
 
+/* A and B, plus Ultimatic on gdyuldin's base firmware from 1.1.0 on */
+static int iambic_modes() {
+    return (radio_caps() & HW_CAP_ULTIMATIC) ? radio_iambic_ultimatic + 1 : radio_iambic_b + 1;
+}
+
 bool controls_encoder_update(cfg_ctrl_t ctrl, int32_t diff, std::string &msg) {
     char  *buf  = msg.data();
     size_t size = msg.capacity();
@@ -206,13 +211,16 @@ bool controls_encoder_update(cfg_ctrl_t ctrl, int32_t diff, std::string &msg) {
             snprintf(buf, size, "Volume: %i", radio_change_vol(diff));
             break;
 
-        case CTRL_SPECTRUM_FACTOR:      /* zoom x1 x2 x4 x8: a step doubles or halves it */
+        case CTRL_SPECTRUM_FACTOR:
             i = cfg_sm.p_mode_zoom.get();
             if (diff) {
-                cfg_sm.p_mode_zoom.set(diff > 0 ? i << diff : i >> -diff);
+                cfg_sm.p_mode_zoom.set(zoom_step(i, diff));
                 i = cfg_sm.p_mode_zoom.get();
             }
-            snprintf(buf, size, "Zoom: x%i", i);
+            if (zoom_wide(i))
+                snprintf(buf, size, "Zoom: %i kHz", zoom_span_hz(i) / 1000);
+            else
+                snprintf(buf, size, "Zoom: x%i", i);
             break;
 
         case CTRL_COMP:
@@ -224,9 +232,14 @@ bool controls_encoder_update(cfg_ctrl_t ctrl, int32_t diff, std::string &msg) {
             snprintf(buf, size, "Key mode: %s", params_key_mode_str_get((radio_key_mode_t)i));
             break;
 
-        case CTRL_IAMBIC_MODE:  /* A, B */
-            i = cycle(cfg_sm.p_iambic_mode, radio_iambic_b + 1, diff);
+        case CTRL_IAMBIC_MODE:  /* A, B, Ultimatic where the base has it */
+            i = cycle(cfg_sm.cp_iambic_mode, iambic_modes(), diff);
             snprintf(buf, size, "Iambic mode: %s", params_iambic_mode_str_ger((radio_iambic_mode_t)i));
+            break;
+
+        case CTRL_CW_DECODER:   /* Off, DeepCW, classic */
+            cycle(cfg_sm.cp_cw_reader, CW_READER_COUNT, diff);
+            snprintf(buf, size, "CW decoder: %s", controls_cw_decoder_text());
             break;
 
         case CTRL_RTTY_RATE:
@@ -320,7 +333,8 @@ bool controls_encoder_update(cfg_ctrl_t ctrl, int32_t diff, std::string &msg) {
 
         case CTRL_IF_SHIFT:
             if (if_shift_supported()) {
-                snprintf(buf, size, "IF shift: %i Hz", turn(cfg_sm.p_band_if_shift, diff, 100));
+                cfg_sm.if_shift_set(align(cfg_sm.p_band_if_shift.get() + diff * 100, 100));
+                snprintf(buf, size, "IF shift: %i Hz", cfg_sm.p_band_if_shift.get());
             } else {
                 msg_update_text_fmt("IF shift is not supported");
                 return false;
@@ -333,6 +347,44 @@ bool controls_encoder_update(cfg_ctrl_t ctrl, int32_t diff, std::string &msg) {
     return true;
 }
 
+static bool cluster_ctrl(cfg_ctrl_t ctrl) {
+    return ctrl == CTRL_CLUSTER || ctrl == CTRL_CLUSTER_ORDER || ctrl == CTRL_CLUSTER_BANDS || ctrl == CTRL_CLUSTER_MODES;
+}
+
+static bool encoder_bound(encoder_binds_t encoder, cfg_ctrl_t ctrl, const std::string &binds) {
+    if (cluster_ctrl(ctrl)) {
+        return encoder == ENCODER_BIND_MFK && cfg_sm.p_cluster_column.get();
+    }
+    if ((ctrl == CTRL_CW_PEAK_ON || ctrl == CTRL_CW_PEAK_Q) && !cw_peak_supported()) {
+        return false;
+    }
+    return binds[ctrl] == encoder;
+}
+
+static Parameter<int32_t> &last_ctrl(encoder_binds_t encoder) {
+    return encoder == ENCODER_BIND_VOL ? cfg_sm.p_vol_last_ctrl : cfg_sm.p_mfk_last_ctrl;
+}
+
+cfg_ctrl_t controls_encoder_start(encoder_binds_t encoder) {
+    int32_t saved = last_ctrl(encoder).get();
+    const auto binds = cfg_sm.p_encoder_bind.get();
+    if (saved >= 0 && static_cast<size_t>(saved) < binds.size()) {
+        auto ctrl = static_cast<cfg_ctrl_t>(saved);
+        if (!cluster_ctrl(ctrl) && encoder_bound(encoder, ctrl, binds)) {
+            return ctrl;
+        }
+    }
+    auto first = encoder == ENCODER_BIND_VOL ? CTRL_VOL : CTRL_SPECTRUM_FACTOR;
+    return controls_encoder_get_next(encoder, first, 0);
+}
+
+void controls_encoder_remember(encoder_binds_t encoder, cfg_ctrl_t ctrl) {
+    if (ctrl < CTRL_FAST_ACCESS_LAST && !cluster_ctrl(ctrl) && main_screen_has_keys() &&
+        rtty_get_state() == RTTY_OFF && (encoder != ENCODER_BIND_MFK || !cw_field_visible())) {
+        last_ctrl(encoder).set(ctrl);
+    }
+}
+
 /* The next control (dir > 0) or the one before bound to this knob, round the list;
  * dir 0: this one if it is bound, else the next. The cluster items are on the MFK while
  * the cluster column is shown, whatever the binds say; the CW peak's are left out where the
@@ -341,18 +393,8 @@ cfg_ctrl_t controls_encoder_get_next(encoder_binds_t encoder, cfg_ctrl_t current
     std::string binds = cfg_sm.p_encoder_bind.get();
     size_t      n     = binds.size();
 
-    auto bound = [&](size_t c) {
-        if (c == CTRL_CLUSTER || c == CTRL_CLUSTER_ORDER || c == CTRL_CLUSTER_BANDS || c == CTRL_CLUSTER_MODES) {
-            return encoder == ENCODER_BIND_MFK && cfg_sm.p_cluster_column.get();
-        }
-        if ((c == CTRL_CW_PEAK_ON || c == CTRL_CW_PEAK_Q) && !cw_peak_supported()) {
-            return false;
-        }
-        return binds[c] == encoder;
-    };
-
     if (dir == 0) {
-        if (current < n && bound(current)) {
+        if (current < n && encoder_bound(encoder, current, binds)) {
             return current;
         }
         dir = 1;
@@ -360,7 +402,7 @@ cfg_ctrl_t controls_encoder_get_next(encoder_binds_t encoder, cfg_ctrl_t current
     for (size_t k = 1; k <= n; k++) {
         size_t c = (dir > 0 ? current + k : 2 * n + current - k) % n;
 
-        if (bound(c)) {
+        if (encoder_bound(encoder, static_cast<cfg_ctrl_t>(c), binds)) {
             return (cfg_ctrl_t)c;
         }
     }
@@ -378,12 +420,19 @@ void controls_toggle_key_train(button_data_t *data) {
     flip(cfg_sm.p_key_train);
 }
 
-void controls_toggle_key_iambic_mode(button_data_t *data) {
-    cfg_sm.p_iambic_mode.set(cfg_sm.p_iambic_mode.get() == radio_iambic_a ? radio_iambic_b : radio_iambic_a);
+void controls_cycle_key_iambic_mode(button_data_t *data) {
+    cfg_sm.cp_iambic_mode.set((cfg_sm.cp_iambic_mode.get() + 1) % iambic_modes());
 }
 
-void controls_toggle_cw_decoder(button_data_t *data) {
-    flip(cfg_sm.p_cw_decoder);
+void controls_cycle_cw_decoder(button_data_t *data) {
+    cycle(cfg_sm.cp_cw_reader, CW_READER_COUNT, 1);
+    if (cfg_sm.cp_cw_reader.get() == CW_READER_DEEP && !cw_reads_deep()) {
+        msg_update_text_fmt("DeepCW is not on this card: Classic");
+    }
+}
+
+const char *controls_cw_decoder_text(void) {
+    return cfg_sm.cp_cw_reader.get() == CW_READER_OFF ? "Off" : cw_reads_deep() ? "DeepCW" : "Classic";
 }
 
 void controls_toggle_cw_tuner(button_data_t *data) {
@@ -422,13 +471,13 @@ void controls_toggle_wf_3d(button_data_t *data) {
     flip(cfg_sm.p_wf_3d);
 }
 
-/* Span +/- buttons: wider span = lower zoom (1/2/4/8) */
+/* Span +/- buttons follow the MFK. */
 void controls_span_wider(button_data_t *data) {
-    cfg_sm.p_mode_zoom.set(cfg_sm.p_mode_zoom.get() >> 1);
+    cfg_sm.p_mode_zoom.set(zoom_step(cfg_sm.p_mode_zoom.get(), -1));
 }
 
 void controls_span_narrower(button_data_t *data) {
-    cfg_sm.p_mode_zoom.set(cfg_sm.p_mode_zoom.get() << 1);
+    cfg_sm.p_mode_zoom.set(zoom_step(cfg_sm.p_mode_zoom.get(), 1));
 }
 
 /* CW ZAP: tune so that the signal the decoder hears sits on the key tone, to 10 Hz. A tone above the key tone

@@ -41,9 +41,17 @@
 #define BOARD_KEY_VOL_MAX   32
 #endif
 
+/* The last mode of KEY > Iambic (radio_iambic_mode_t). Ultimatic is the X6200's alone: gdyuldin's base has it there, no
+ * X6100 base is known to. A stored Ultimatic, from an X6200's backup say, is B on an X6100, for the base and the GUI */
+#ifdef BOARD_X6200
+#define BOARD_IAMBIC_MAX    radio_iambic_ultimatic
+#else
+#define BOARD_IAMBIC_MAX    radio_iambic_b
+#endif
+
 /* The top of the TX power setting (PWR), in W: the X6100 is a 10 W radio, the X6200 is rated 8 W on an
  * external supply, and gdyuldin's X6200 GUI stops its setting at 8.0 (vol.c). 10 W asked of the X6200
- * went to its base as 10 W (#53). On battery both stop at 5 W (radio.c follows the supply): the X6200 as Xiegu's
+ * went to its base as 10 W (#53). On stock batteries both stop at 5 W (radio.c follows the supply): the X6200 as Xiegu's
  * app (1.0.8) does, the X6100 as Xiegu rates it on its battery. The X6100 had no cap, and went up to 10 W on its
  * pack (#258) */
 #ifdef BOARD_X6200
@@ -52,6 +60,7 @@
 #define BOARD_PWR_MAX       10.0f
 #endif
 #define BOARD_PWR_MAX_BAT   5.0f
+#define BOARD_PWR_MAX_BAT_MOD 10.0f    /* Only for a modified battery pack, never the external supply */
 
 /* The rest of the radio's ranges. The same on the X6100 and the X6200; the settings manager reads them. */
 #define BOARD_PWR_MIN       0.1f        /* PWR and the external tuner's TUNE power */
@@ -109,7 +118,7 @@
  * erratically near the end of its battery, so 7.0 V: on receive about 3 min sooner (#160's run: 7.0 V at 00:14, 6.8 V
  * at 00:17), more for a TX at the end, which brings the cut nearer. A TX that sags the battery to 7.0 V starts it
  * too, and it is called off only at BAT_HIGH, 7.2 V: so with 7.1 V at rest a TX ends the run (#160's run: 7.2 V
- * half an hour before its power-off).
+ * half an hour before its power-off). The warning waits for the end of such a TX (bat_warn_reading, #500).
  * BOARD_BAT_EXT_MIN: on the X6200 only DC IN that the base reads at 12.0 V and more stops it (with hysteresis,
  * bat_watch.c), its manual's least for charging (12-13.8 V). Xiegu's 12 V 1 A charger reads 11.7-11.8 V, so it is
  * under. In #160 a charger at 11.6-11.8 V did not hold a flat battery up: with the radio on it fell from 6.9 to 6.4 V
@@ -137,15 +146,15 @@
 #endif
 
 /* A USB Bluetooth dongle in place of the radio's own Bluetooth, for a headset's mic on the air (Settings > Bluetooth >
- * USB dongle: src/bt_pick.h, /usr/sbin/bt-dongle). The radio's own is told from a dongle by its USB host: on the
- * X6100 its WiFi/BT chip is the adapter on the MUSB host (musb-hdrc in its sysfs path, F4OLI's radio), a dongle in
- * the USB-A port any other. Nobody has looked where the X6200's chip sits: taken for a dongle, it would carry a
- * headset on the hands-free profile, whose SCO link on the X6100's chip gives no audio and drops the WiFi. Off there
- * until a bench X6200 shows it (readlink /sys/class/bluetooth/hci0 with WiFi on); bt-dongle says the same */
+ * USB dongle: src/bt_pick.h, /usr/sbin/bt-dongle). The radio's own chip must never have a headset on the hands-free
+ * profile: its SCO link on the X6100's gives no audio and drops the WiFi. Which adapter is a dongle is told while the
+ * radio runs, from sysfs, each radio by its own rule: the X6100's WiFi/BT chip is the adapter on the MUSB host
+ * (musb-hdrc in its sysfs path, F4OLI's radio), on the X6200 the HOST port is that host and the chip sits elsewhere.
+ * An adapter that cannot be told gets no headset hands-free (bt_hci_kind) */
 #ifdef BOARD_X6200
-#define BOARD_BT_DONGLE     0
+#define BOARD_BT_X6200      true
 #else
-#define BOARD_BT_DONGLE     1
+#define BOARD_BT_X6200      false
 #endif
 
 #ifdef HOST_BUILD

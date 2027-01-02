@@ -49,6 +49,7 @@ extern ParamInt         *cfg_rfgain;            // p_rfgain
 extern ParamInt         *cfg_rit;               // p_rit
 extern ParamInt         *cfg_xit;               // p_xit
 extern ParamFloat       *cfg_pwr;               // p_pwr
+extern ParamInt         *cfg_bat_10w;           // p_bat_10w
 extern ParamInt         *cfg_band_id;           // p_band_id (persisted current band)
 extern ParamInt         *cfg_mic;               // p_mic
 extern ParamInt         *cfg_wefax_align;       // p_wefax_align, WEFAX picture shift
@@ -69,13 +70,20 @@ extern ParamText        *cfg_apps_hidden;        // p_apps_hidden
 extern ParamInt         *cfg_knob_press_next;    // p_knob_press_next
 extern ParamInt         *cfg_mfk_rings;          // p_mfk_rings
 extern ParamInt         *cfg_panel_stripes;      // p_panel_stripes
+extern ParamInt         *cfg_decoder_open_here;  // RTTY, WeFax and NavTex at the current dial
 extern ParamInt         *cfg_mode_from_plan;     // p_mode_from_plan
 extern ParamInt         *cfg_band_region;        // p_band_region
 extern ParamInt         *cfg_birdie_marks;       // p_birdie_marks
 extern ParamInt         *cfg_spectrum_show;      // p_spectrum_show
 extern ParamInt         *cfg_spectrum_height;    // p_spectrum_height
 extern ParamInt         *cfg_digi_text_compact;  // p_digi_text_compact
+extern ParamInt         *cfg_call_marks;         // p_call_marks
+extern ParamInt         *cfg_custom_marks;       // p_custom_marks
+extern ParamInt         *cfg_marker_hold;        // p_marker_hold
+extern ParamText        *cfg_marker_list;        // p_marker_list
+extern ParamInt         *cfg_channel_marks;      // p_channel_marks
 extern ParamInt         *cfg_cluster_spots_wf;   // p_cluster_spots_wf
+extern ParamInt         *cfg_rigctl;             // p_rigctl
 extern ParamInt         *cfg_walkie;             // p_walkie
 extern ParamInt         *cfg_walkie_mem;         // p_walkie_mem
 extern ParamInt         *cfg_walkie_ch;          // p_walkie_ch
@@ -84,7 +92,7 @@ extern ParamInt         *cfg_walkie_wf;          // p_walkie_wf
 extern ParamInt         *cfg_band_plan;          // p_band_plan
 extern ParamInt         *cfg_wr12;               // p_wr12 (the X6200: the WR12 on HOST)
 extern ParamInt         *cfg_speaker_off;        // p_speaker_off
-extern ParamInt         *cfg_dial_lock;          // p_dial_lock: the user's frequency lock, kept across a restart
+extern ComputedParamInt *cfg_dial_lock;          // cp_dial_lock: the user's lock on this band and mode
 extern ParamInt         *cfg_kbd_layout;         // p_kbd_layout
 extern ParamInt         *cfg_mic_updown;         // p_mic_updown: what the hand mic's UP/DOWN do (mic_updown.h)
 extern ParamInt         *cfg_smeter_needle;      // p_smeter_needle
@@ -109,6 +117,7 @@ extern ParamFloat       *cfg_tune_pwr;           // p_tune_pwr
 extern ParamInt         *cfg_tune_time;          // p_tune_time
 extern ParamInt         *cfg_smeter_lamp;        // p_smeter_lamp
 extern ParamInt         *cfg_broadcast_name;     // p_broadcast_name
+extern ParamInt         *cfg_band_list_name;    // p_band_list_name
 extern ParamInt         *cfg_cluster_column;     // p_cluster_column
 extern ParamInt         *cfg_cluster_order;      // p_cluster_order
 extern ParamInt         *cfg_cluster_all_bands;  // p_cluster_all_bands
@@ -119,6 +128,7 @@ extern ParamInt         *cfg_smeter_att;         // p_smeter_att (X6200: p_band_
 extern ParamInt         *cfg_smeter_att_bat;     // X6200: p_band_smeter_att_bat, current band, on battery (#125)
 extern ParamInt         *cfg_smeter_rfg;         // p_smeter_rfg
 extern ParamInt         *cfg_waterfall_speed;    // p_waterfall_speed
+extern ParamInt         *cfg_wf_show;            // p_wf_show
 extern ParamInt         *cfg_wf_mode;            // p_wf_mode
 extern ParamInt         *cfg_wf_3d;              // p_wf_3d
 extern ParamInt         *cfg_wf_3d_colors;       // p_wf_3d_colors
@@ -136,6 +146,7 @@ extern ParamInt         *cfg_eco_turbo;          // p_eco_turbo (0=Full, 1=Auto)
 uint32_t wf_closeup_span_hz(int32_t v);
 extern ParamText        *cfg_encoder_bind;       // p_encoder_bind
 extern ParamInt         *cfg_power_display;      // p_power_display
+extern ParamInt         *cfg_ext_volt_warn;      // tenths of a volt, 0 off
 extern ParamInt         *cfg_callsign_show;      // p_callsign_show: the callsign on the main screen (#292)
 extern ParamInt         *cfg_freq_one_dot;       // p_freq_one_dot: 14.074000 on the main screen (#344)
 
@@ -145,10 +156,13 @@ extern ParamInt *cfg_vox_gain; // p_vox_gain
 extern ParamInt *cfg_vox_ag;   // p_vox_ag
 extern ParamInt *cfg_vox_delay; // p_vox_delay
 
+extern ParamInt *cfg_mail_monitor;   // Mail > Listen, Mercury
+
 // FT8
 extern ParamInt *cfg_ft8_show_all;   // p_ft8_show_all
 extern ParamInt *cfg_ft8_protocol;   // p_ft8_protocol
 extern ParamInt *cfg_ft8_auto;       // p_ft8_auto
+extern ParamInt *cfg_ft8_gather_min;
 extern ParamInt *cfg_ft8_hold_freq;  // p_ft8_hold_freq
 extern ParamInt *cfg_ft8_foryou;     // p_ft8_foryou
 extern ParamInt *cfg_ft8_cq_rows;    // p_ft8_cq_rows: CQ rows Edge / Filled (#359)
@@ -173,6 +187,7 @@ extern ParamInt *cfg_zello_pause;    // p_zello_pause
 extern ParamInt *cfg_zello_id;       // p_zello_id
 extern ParamInt *cfg_zello_id_min;   // p_zello_id_min
 extern ParamInt *cfg_svx_talk_bt;    // p_svx_talk_bt
+extern ParamInt *cfg_svx_profile;    // p_svx_profile
 extern ParamInt *cfg_svx_to_rf;      // p_svx_to_rf
 extern ParamInt *cfg_svx_to_svx;     // p_svx_to_svx
 extern ParamInt *cfg_svx_limit;      // p_svx_limit
@@ -180,6 +195,8 @@ extern ParamInt *cfg_svx_pause;      // p_svx_pause
 extern ParamInt *cfg_svx_id;         // p_svx_id
 extern ParamInt *cfg_svx_id_min;     // p_svx_id_min
 extern ParamInt *cfg_link_ctcss;     // p_link_ctcss
+extern ParamInt *cfg_repeater_limit;   // p_repeater_limit
+extern ParamInt *cfg_repeater_id_min;  // p_repeater_id_min
 extern ParamInt *cfg_dmr_tg;         // p_dmr_tg
 extern ParamInt *cfg_field_boot;     // p_field_boot
 extern ParamInt *cfg_field_respot;   // p_field_respot
@@ -194,6 +211,7 @@ extern ParamInt *cfg_bt_mic_eq_treble; // p_bt_mic_eq_treble
 extern ParamInt *cfg_bt_mic_eq_overs; // p_bt_mic_eq_overs
 extern ParamInt *cfg_bt_btn_ptt; // p_bt_btn_ptt
 extern ParamInt *cfg_bt_btn_ptt_s; // p_bt_btn_ptt_s
+extern ParamInt *cfg_bt_btn_ffrew; // p_bt_btn_ffrew
 extern ParamInt *cfg_bt_rx_eq; // p_bt_rx_eq
 extern ParamInt *cfg_bt_rx_eq_bass; // p_bt_rx_eq_bass
 extern ParamInt *cfg_bt_rx_eq_mid; // p_bt_rx_eq_mid
@@ -235,13 +253,16 @@ extern ParamInt   *cfg_paddle_serial;       // p_paddle_serial
 // CW decoder
 extern ParamInt   *cfg_cwt_level;           // p_cwt_level
 extern ParamInt   *cfg_cwt_group;           // p_cwt_group
+extern ParamInt   *cfg_cwt_speed_held;      // p_cwt_speed_held
 extern ParamInt   *cfg_cwt_tx_fixed;        // p_cwt_tx_fixed
 extern ParamInt   *cfg_cwt_copy_level;      // p_cwt_copy_level
 extern ParamInt   *cfg_cwt_copy_group;      // p_cwt_copy_group
 extern ParamInt   *cfg_cw_decoder;         // p_cw_decoder
 extern ParamInt   *cfg_cw_tune;            // p_cw_tune
 extern ParamInt   *cfg_cw_tune_place;      // p_cw_tune_place: the bars and the WPM in the frequency strip (#308)
+extern ParamInt   *cfg_cw_tune_position;   // p_cw_tune_position: the bars on the spectrum (#606)
 extern ParamInt   *cfg_cw_live;            // p_cw_live
+extern ParamInt   *cfg_cw_deep;            // p_cw_deep
 extern ParamFloat *cfg_cw_decoder_snr;     // p_cw_decoder_snr
 
 // AGC
@@ -296,6 +317,12 @@ extern ParamText  *cfg_kbd_dev_volume;       // p_kbd_dev_volume (kbd_devices.h)
 // Waterfall Mode Fixed: when the view moves on, and where the line goes
 extern ParamInt   *cfg_wf_fixed_jump;        // p_wf_fixed_jump
 extern ParamInt   *cfg_wf_fixed_after;       // p_wf_fixed_after
+extern ParamInt   *cfg_wf_cursor;            // p_wf_cursor: ask cfg_cursor_on(), which has the base in it
+
+// QO-100 (#394): ask radio_sat() (radio.h), which has the dial and the converters in it
+extern ParamInt   *cfg_qo100;                // p_qo100
+extern ParamInt   *cfg_qo100_rx_if;          // p_qo100_rx_if
+extern ParamInt   *cfg_qo100_tx_if;          // p_qo100_tx_if
 
 // --- BAND params ---
 extern ParamInt   *cfg_band_current_vfo;  // p_band_current_vfo
@@ -344,8 +371,10 @@ extern ComputedParamInt *cfg_bg_freq;          // cp_bg_freq
 extern ComputedParamInt *cfg_cur_filter_low;   // cp_cur_filter_low
 extern ComputedParamInt *cfg_cur_filter_high;  // cp_cur_filter_high
 extern ComputedParamInt *cfg_cur_filter_bw;    // cp_cur_filter_bw
+extern ComputedParamInt *cfg_carrier_offset;   // cp_carrier_offset
 extern ComputedParamInt *cfg_mode_lo_offset;   // cp_mode_lo_offset
 extern ComputedParamInt *cfg_mode_tx_lo_offset; // cp_mode_tx_lo_offset
+extern ComputedParamInt *cfg_cur_iambic_mode;  // cp_iambic_mode
 
 // S-meter calibration for the site ping: *start = the value of bands never calibrated, then up to
 // max bands whose own value differs from it (name, dB). Returns how many

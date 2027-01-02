@@ -48,8 +48,6 @@
 #include <time.h>
 #include <unistd.h>
 
-#define MAX_PWR      TX_PLAYER_MAX_PWR_W
-
 #define RING_N       (SSTV_RATE * 2)          /* audio kept before a header */
 #define VIS_N        SSTV_RATE                /* header window */
 #define VIS_EVERY    (SSTV_RATE / 20)         /* 50 ms */
@@ -363,7 +361,7 @@ static void show_decoding(const char *name)
 static void header(void)
 {
     char l[64];
-    snprintf(l, sizeof(l), "SSTV   %.3f MHz", cparam_i_get(cfg_fg_freq) / 1e6);
+    snprintf(l, sizeof(l), "SSTV   %.3f MHz", radio_shown_hz(cparam_i_get(cfg_fg_freq)) / 1e6);
     if (strcmp(l, lv_label_get_text(sstv_frame.head_left))) lv_label_set_text(sstv_frame.head_left, l);
 }
 
@@ -1067,9 +1065,10 @@ static void construct_cb(lv_obj_t *parent)
     app_frame_body(body);
     lv_obj_clear_flag(body, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
 
-    if (param_f_get(cfg_pwr) > MAX_PWR) {
-        radio_set_pwr(MAX_PWR);
-        msg_schedule_text_fmt("Power is limited to %0.0fW", MAX_PWR);
+    const float max_w = tx_digital_cap();
+    if (param_f_get(cfg_pwr) > max_w) {
+        radio_set_pwr(max_w);
+        msg_schedule_text_fmt("Power is limited to %0.0fW", max_w);
     }
 
     /* white sheet with the picture, at the left of the body */

@@ -8,7 +8,7 @@
  *                                   (over Tailscale Funnel the radio takes nothing before it)
  *     ses.onText(head, body)        -> true when the message was its own (role, ctl, paired, tx, sessions)
  *     ses.role                      "view" | "operate" | "admin";  ses.tx (may transmit);  ses.name
- *     ses.ctl                       {who: "none"|"local"|"tci"|"browser", name, mine}
+ *     ses.ctl                       {who: "none"|"local"|"tci"|"wfview"|"browser", name, mine}
  *     ses.radioTx                   the radio's TX state as last told ("tx 0|1")
  *     ses.can()                     -> "" when this browser may operate now, else the reason
  *     ses.explain()                 the dialog that changes what can() refused (pair, take control)
@@ -22,8 +22,9 @@
  *   "x6100session", so the Panel and the Remote page share one pairing. With awayUrl (a function
  *   giving the Panel's address on the internet while Tailscale Funnel is on, #58) a paired
  *   browser gets Use away from home: "away" -> "away TOKEN", then a link to awayUrl#t=TOKEN.
- *   RadioSession.forRadio(keyEvent, pttEl) -> true when a key is for the page's radio shortcuts
+ *   RadioSession.forRadio(keyEvent, pttEl, spacePtt) -> true when a key is for the page's radio shortcuts
  *                                 rather than for a field, a focused control or an open dialog
+ *   RadioSession.dialog(el, onClose) -> open() and close() for a modal overlay with keyboard focus
  *   RadioSession.takeLink()       the Funnel page: the away link's "#t=KEY" stored, and taken out of the
  *                                 address bar (#58);  RadioSession.token(): this browser's key, null none
  *   RadioSession.autoOpen(o)      an app page (FT8, JS8, WeFax) opens its app on the radio by itself, once:
@@ -39,9 +40,9 @@
  *                                   and while the link (a RadioLink) is stalled
  *     ptt.radioTx(on)               the confirmed TX state ("tx 1|0", state.tx)
  *     ptt.err(text)                 an "err ..." from the radio: a refused or ended transmission
- *     ptt.lost(why)                 the link went or stalled: whatever was on the air is over (the
- *                                   release goes out when the socket still takes it)
- *     ptt.state                     idle | requesting | tx | releasing | ended | refused | busy
+ *     ptt.lost(why)                 the link went or stalled: let go of a hold. A release already
+ *                                   sent still needs an RX report
+ *     ptt.state                     idle | requesting | tx | releasing | unconfirmed | ended | refused | busy
  *     ptt.micOver()                 a Mic on transmission, press to confirmed end: its TCI link holds
  *                                   control meanwhile, which the session does not report (#97)
  *   While a radio-microphone PTT is held the key is renewed every second (the radio lets it go
@@ -50,8 +51,8 @@
  *   it let go (a stalled link delivering late) never key it again (audit C02).
  *
  *   const hands = RadioPttHands.create({ptt, el, status, mic: {on, stream, ctx}});   PTT options (#241), per browser in
- *                                 localStorage "x6100ptt", all off until chosen: the PTT button tapped on and off, a Bluetooth
- *                                 headset's button (play/pause, next, previous; a speaker mic's PTT, forward and backward),
+ *                                 localStorage "x6100ptt", all off until chosen: Space when nothing has focus, the PTT
+ *                                 button tapped on and off, a Bluetooth headset's button (play/pause, next, previous; a speaker mic's PTT, forward and backward),
  *                                 a headset's mute (digital silence, the boom raised) as PTT with Mic on. el gets the choices
  *     hands.tap()                   -> true: the PTT button is tapped on and off, hands.toggle() then
  *   Nothing keys while the page is out of sight; mic.on/stream/ctx: Mic on, its MediaStream, the page's AudioContext.
@@ -83,31 +84,81 @@
   }
   function age(s) { return s < 60 ? "just now" : s < 3600 ? Math.floor(s / 60) + " min ago" : s < 86400 ? Math.floor(s / 3600) + " h ago" : Math.floor(s / 86400) + " d ago"; }
 
+  /* Both the Panel controls and the session dialogs use this overlay. Keep the original
+   * opener when a reply from the radio replaces the contents of an open dialog. */
+  let activeDialog = null;
+  function dialog(el, onClose) {
+    let opener;
+    const modal = {open: open, close: close};
+    const controls = "button:not([disabled]), input:not([disabled]), a[href]";
+    function focusFirst() { el.querySelector(controls).focus(); }
+    function contain(e) { if (!el.contains(e.target)) focusFirst(); }
+    function keys(e) {
+      if (e.key === "Escape") { e.preventDefault(); close(); return; }
+      /* Enter still held from the button that opened this: not an answer to it */
+      if (e.key === "Enter" && e.repeat) { e.preventDefault(); return; }
+      if (e.key !== "Tab") return;
+      const all = el.querySelectorAll(controls), first = all[0], last = all[all.length - 1];
+      if (e.target === (e.shiftKey ? first : last) || !el.contains(e.target)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      }
+    }
+    function open() {
+      if (activeDialog !== modal) {
+        if (activeDialog) activeDialog.close();
+        opener = document.activeElement;
+        activeDialog = modal;
+        el.hidden = false;
+        document.addEventListener("keydown", keys);
+        document.addEventListener("focusin", contain);
+      }
+      focusFirst();
+    }
+    function close() {
+      if (activeDialog !== modal) return;
+      activeDialog = null;
+      document.removeEventListener("keydown", keys);
+      document.removeEventListener("focusin", contain);
+      el.hidden = true;
+      onClose();
+      opener.focus();
+    }
+    el.addEventListener("pointerdown", function(e) { if (e.target === el) { e.preventDefault(); close(); } });
+    return modal;
+  }
+
   /* A small modal of our own: title, body (jQuery or text), buttons */
-  let $pop = null;
-  function popup(title, body, buttons) {
-    if (!$pop) { $pop = $("<div class='spop' hidden><div class='sbox'></div></div>").appendTo(document.body).on("pointerdown", function(e) { if (e.target === this) popClose(); }); }
+  let $pop = null, sessionDialog, dismiss;
+  function popup(title, body, buttons, onDismiss) {
+    if (!$pop) {
+      $pop = $("<div class='spop' role='dialog' aria-modal='true' aria-labelledby='session-title' hidden><div class='sbox'></div></div>");
+      sessionDialog = dialog($pop[0], function() {
+        $pop.children(".sbox").empty();
+        if (dismiss) dismiss();
+      });
+    }
+    const parent = document.fullscreenElement || document.body;
+    if ($pop[0].parentNode !== parent) $pop.appendTo(parent);
+    dismiss = onDismiss;
     const $b = $pop.children(".sbox").empty();
-    $b.append($("<h3>").text(title), $("<div class='sbody'>").append(body));
+    $b.append($("<h3 id='session-title'>").text(title), $("<div class='sbody'>").append(body));
     const $a = $("<div class='actions'>").appendTo($b);
     (buttons || []).forEach(function(bt) { $a.append($("<button type='button'>").addClass(bt.primary ? "primary" : "").text(bt.t).on("click", function() { if (bt.cb) bt.cb(); if (!bt.keep) popClose(); })); });
-    $pop.prop("hidden", false);
-    const f = $b.find("input").first(); if (f.length) f.trigger("focus");
+    sessionDialog.open();
     return $b;
   }
-  function popClose() { if ($pop) { $pop.prop("hidden", true); $pop.children(".sbox").empty(); } }
+  function popClose() { if (sessionDialog) sessionDialog.close(); }
 
-  /* A key for the page's radio shortcuts (Space PTT, Enter the MFK push, the arrows...) only when it is meant
-   * for nothing else (audit C09): none while our dialog is open, none typed into a field or a list, and Space
-   * or Enter only while no control has the focus, since they are what presses a focused button, link or tab:
-   * Tab to Sound and Space is Sound, never PTT. Space on the PTT button itself (pttEl) is PTT */
+  /* Space belongs to the focused control. Only an explicit opt-in lets it key from
+   * the bare page. Enter always belongs to the browser or the focused control. */
   const FIELDS = "input, textarea, select, [role=textbox], [role=combobox], [role=listbox], [role=slider], [role=spinbutton]";
-  function forRadio(e, pttEl) {
-    if (e.defaultPrevented || ($pop && !$pop.prop("hidden"))) return false;
+  function forRadio(e, pttEl, spacePtt) {
+    if (e.defaultPrevented || activeDialog || e.key === "Enter") return false;
     const t = e.target;
     if (t.isContentEditable || t.closest(FIELDS)) return false;
-    if (e.key !== " " && e.key !== "Enter") return true;
-    return t === document.body || t === document.documentElement || (e.key === " " && !!pttEl && t === pttEl);
+    if (e.key !== " ") return true;
+    return t === pttEl || (spacePtt === true && (t === document.body || t === document.documentElement));
   }
 
   function Session(o) {
@@ -136,8 +187,8 @@
       return true;
     }
     if (head === "ctl") {
-      /* "ctl none|local|tci 0" or "ctl browser NAME 0|1" */
-      const mine = w[w.length - 1] === "1", who = w[0], name = who === "browser" ? w.slice(1, -1).join(" ") : "";
+      /* "ctl none|local|tci|wfview 0" or "ctl browser NAME 0|1" */
+      const mine = w[w.length - 1] === "1", who = w[0], name = who === "wfview" ? "wfview" : who === "browser" ? w.slice(1, -1).join(" ") : "";
       const was = this.ctl, self = this, took = this.taking;
       this.ctl = {who: who, name: name, mine: mine}; this.taking = false;
       /* This page's own Mic on keys through its TCI link, which holds control for the over and gives it back after
@@ -145,7 +196,7 @@
       const own = who === "tci" && this.ptt && this.ptt.micOver();
       /* what the status line says of it goes when control moves again (#58: "Take control first" stayed up) */
       const still = function() { return self.ctl.who === who && self.ctl.name === name && self.ctl.mine === mine; };
-      if (was.mine && !mine && !own && this.o.status) this.o.status(who === "local" ? "Control taken at the radio: Take control to operate from here again" : who === "tci" ? "A TCI client took control: Take control to operate from here again" : who === "browser" ? "Control taken by " + name : "Control released", who !== "none", still);
+      if (was.mine && !mine && !own && this.o.status) this.o.status(who === "local" ? "Control taken at the radio: Take control to operate from here again" : who === "tci" ? "A TCI client took control: Take control to operate from here again" : (who === "browser" || who === "wfview") ? "Control taken by " + name : "Control released", who !== "none", still);
       else if (took && mine && !was.mine && this.o.status) this.o.status("In control: this browser operates the radio", false, still);
       this.render(); if (this.o.onChange) this.o.onChange();
       return true;
@@ -156,7 +207,10 @@
       return true;
     }
     if (head === "away") { this.awayReady(w[0]); return true; }
-    if (head === "tx") { this.radioTx = w[0] === "1"; if (this.o.onTx) this.o.onTx(this.radioTx); return true; }
+    if (head === "tx") {
+      if (w[0] !== "0" && w[0] !== "1") return true;
+      this.radioTx = w[0] === "1"; if (this.o.onTx) this.o.onTx(this.radioTx); return true;
+    }
     if (head === "sessions") { try { this.sessions = JSON.parse(body); } catch (e) { this.sessions = []; } this.sessionsRender(); return true; }
     if (head === "err") {
       /* A key, a knob or a setting refused: say how to get it at once, in a dialog, rather than in the status
@@ -215,6 +269,7 @@
     if (c.mine) { t = "In control · Release"; title = "This browser controls the radio. Release lets another take it without a takeover"; }
     else if (c.who === "none") { t = "Control: free"; title = "Nobody controls the radio: the first to tune or key takes it"; }
     else if (c.who === "local") { t = "At the radio · Take control"; title = "Someone used the radio's own keys or knobs. Take control to operate from here"; }
+    else if (c.who === "wfview") { t = "wfview transmitting"; title = "Take control after wfview finishes transmitting"; }
     else if (c.who === "tci") { t = "TCI client · Take control"; title = "A TCI client (a VFO knob, a program) operates the radio. Take control to operate from here"; }
     else { t = c.name + " · Take control"; title = "Another browser operates the radio. Take control moves it here (not while the radio transmits)"; }
     this.$ctl.text(t).attr("title", title).toggleClass("ok", c.mine).toggleClass("warn", !c.mine && c.who !== "none").prop("disabled", this.role === "view" && c.who === "none");
@@ -232,11 +287,13 @@
     popup("Use away from home", $("<div>").append(
       $("<p>").text("The radio's Panel is on the internet at " + url + " through Tailscale Funnel. Only a browser paired here gets in, with a key of its own."),
       $("<p>").text("This makes that key for this browser (\"" + this.name + " (away)\", with the same rights), and opens the Panel there in this browser: keep that page (a bookmark), it remembers the key. A new key replaces the one made before. Sessions lists it, and Revoke ends it, as any browser.")),
-      [{t: "Make the key and open", primary: true, keep: true, cb: function() { self.o.send("away"); }}, {t: "Cancel"}]);
+      [{t: "Make the key and open", primary: true, keep: true, cb: function() { self.waitingAway = true; self.o.send("away"); }}, {t: "Cancel"}],
+      function() { self.waitingAway = false; });
   };
   Session.prototype.awayReady = function(token) {
     const url = this.o.awayUrl && this.o.awayUrl();
-    if (!url || !/^[0-9a-f]{32}$/.test(token)) return;
+    if (!this.waitingAway || !url || !/^[0-9a-f]{32}$/.test(token)) return;
+    this.waitingAway = false;
     const $a = $("<a class='btn primary' target='_blank' rel='noopener noreferrer'>").attr("href", url + "#t=" + token).text("Open the Panel away from home");
     popup("Use away from home", $("<div>").append(
       $("<p>").text("The key is made. Open the Panel on the internet in this browser, and keep that page: it remembers the key. The key is in the link, after '#', which no server sees, and the page takes it out of the address bar."),
@@ -255,6 +312,7 @@
   Session.prototype.takeOpen = function() {
     const self = this, c = this.ctl;
     const who = c.who === "local" ? "Someone used the radio's own keys or knobs, so the radio is operated at the radio."
+              : c.who === "wfview" ? "A wfview client is transmitting."
               : c.who === "tci" ? "A TCI client (a VFO knob, a logging program) operates the radio."
               : c.who === "browser" ? "\"" + c.name + "\" operates the radio from another browser." : "Another place operates the radio.";
     popup("Take control", $("<div>").append(
@@ -279,7 +337,7 @@
       self.o.send("pair " + c + " " + n);
     };
     code.add(name).on("keydown", function(e) { if (e.key === "Enter") { e.preventDefault(); go(); } });
-    popup("Pair this browser", body, [{t: "Pair", primary: true, cb: go, keep: true}, {t: "Cancel", cb: function() { self.pairing = false; }}]);
+    popup("Pair this browser", body, [{t: "Pair", primary: true, cb: go, keep: true}, {t: "Cancel"}], function() { self.pairing = false; });
   };
   Session.prototype.ctlClick = function() {
     if (this.role === "view") { this.pairError = null; this.pairOpen(); return; }
@@ -288,9 +346,9 @@
     else if (this.radioTx) { if (this.o.status) this.o.status("The radio is transmitting: control cannot move now", true, function() { return self.radioTx; }); }
     else { this.taking = true; this.o.send("control take"); }
   };
-  Session.prototype.sessionsOpen = function() { this.sessions = null; this.o.send("sessions"); this.sessionsRender(); };
+  Session.prototype.sessionsOpen = function() { this.showSessions = true; this.sessions = null; this.o.send("sessions"); this.sessionsRender(); };
   Session.prototype.sessionsRender = function() {
-    if (!$pop || $pop.prop("hidden") && this.sessions === null) { /* opening */ }
+    if (!this.showSessions) return;   /* a late reply after dismissal */
     const self = this, list = $("<div class='slist'>");
     if (this.sessions === null) list.text("Asking the radio...");
     else if (!this.sessions.length) list.text("No browser is paired.");
@@ -313,13 +371,65 @@
         }));
       list.append(row);
     });
-    popup("Paired browsers", $("<div>").append($("<p>").text("Each paired browser may operate the radio; the admin (the first paired) manages this list. Revoke closes a browser's connections at once. TCI programs below them transmit without the radio asking, as it was answered Always for them; Forget makes it ask again."), list), [{t: "Close", primary: true}]);
+    popup("Paired browsers", $("<div>").append($("<p>").text("Each paired browser may operate the radio; the admin (the first paired) manages this list. Revoke closes a browser's connections at once. TCI programs below them transmit without the radio asking, as it was answered Always for them; Forget makes it ask again."), list), [{t: "Close", primary: true}], function() { self.showSessions = false; });
   };
+
+  /* Recent outcomes in this tab, across pages and reloads. Only known event codes and times
+   * go into storage or the clipboard. Never copy status text, radio replies, addresses or form values. */
+  function outcomes(el) {
+    if (!el) return function() {};
+    const key = "x6100outcomes", limit = 20;
+    const labels = {
+      logged: "QSO logged", logRefused: "QSO not logged", unknown: "QSO unconfirmed. Check Logs before sending again.",
+      logChanged: "Log changed", logError: "Log operation needs attention",
+      spot: "Spot frequency confirmed", spotError: "Spot frequency not confirmed",
+      checked: "Update check completed", updated: "Update completed. Restart requested.", updateError: "Update operation failed",
+      mic: "Microphone ready", micOff: "Microphone off", micError: "Microphone unavailable",
+      tx: "TX confirmed", rx: "RX confirmed", noTx: "PTT refused", ended: "PTT ended", uncertain: "RX not confirmed"
+    };
+    function valid(e) {
+      return e && typeof e.code === "string" && Object.prototype.hasOwnProperty.call(labels, e.code) &&
+        Number.isSafeInteger(e.at) && Number.isFinite(new Date(e.at).getTime());
+    }
+    let entries = [];
+    try {
+      const saved = JSON.parse(sessionStorage.getItem(key));
+      if (Array.isArray(saved)) entries = saved.slice(0, limit).filter(valid).map(e => ({at: e.at, code: e.code}));
+    } catch (e) {}
+    el.innerHTML = '<summary style="cursor:pointer"></summary><pre style="white-space:pre-wrap;max-height:14em;overflow:auto"></pre>' +
+      '<button type="button">Copy diagnostics</button> <span role="status"></span>';
+    const feedback = el.querySelector("span");
+    function diagnostics() { return entries.map(e => new Date(e.at).toISOString() + " " + labels[e.code]).join("\n"); }
+    function render() {
+      el.hidden = !entries.length;
+      if (!entries.length) return;
+      const last = entries[0];
+      el.querySelector("summary").textContent = "Recent events in this tab · " + new Date(last.at).toLocaleTimeString() + " " + labels[last.code];
+      el.querySelector("pre").textContent = diagnostics();
+      feedback.textContent = "";
+    }
+    el.querySelector("button").addEventListener("click", async function() {
+      try { await navigator.clipboard.writeText(diagnostics()); feedback.textContent = "Copied"; }
+      catch (e) { feedback.textContent = "Select the events above and copy them manually."; }
+    });
+    render();
+    return function(code) {
+      const entry = {at: Date.now(), code: code};
+      if (!valid(entry)) return;
+      entries.unshift(entry);
+      if (entries.length > limit) entries.pop();
+      try { sessionStorage.setItem(key, JSON.stringify(entries)); } catch (e) {}
+      render();
+    };
+  }
+  const outcome = outcomes(typeof document !== "undefined" && document.getElementById("outcomes"));
+  window.radioOutcome = outcome;
 
   /* ---- PTT ---- */
   const KEY_MS = 1500, RENEW_MS = 1000, ENDED_MS = 5000;
   function Ptt(o) {
     this.o = o; this.state = "idle"; this.path = null; this.since = 0; this.timer = null; this.renew = null; this.why = ""; this.tick = null;
+    this.lastTx = null;    /* only a report from the radio changes this */
     this.hold = 0;    /* the last press's number */
     this.holds = null;    /* while a refusal's cause lasts (set) */
     const self = this;
@@ -328,11 +438,12 @@
     this.render();
   }
   /* A transmission of the browser's microphone, from its press until the radio confirmed its end */
-  Ptt.prototype.micOver = function() { return this.path === "mic" && (this.state === "requesting" || this.state === "tx" || this.state === "releasing"); };
+  Ptt.prototype.micOver = function() { return this.path === "mic" && (this.state === "requesting" || this.state === "tx" || this.state === "releasing" || this.state === "unconfirmed"); };
   Ptt.prototype.clear = function() { if (this.timer) { clearTimeout(this.timer); this.timer = null; } if (this.renew) { clearInterval(this.renew); this.renew = null; } };
   Ptt.prototype.press = function() {
     const self = this, o = this.o;
     if (this.state === "requesting" || this.state === "tx") return;
+    if (this.state === "unconfirmed") { if (o.status) o.status(this.why, true, this.holds); return; }
     if (this.state === "releasing") { this.why = "Wait: the radio is still unkeying"; this.render(); return; }
     if (this.state === "busy") { this.set("busy", "The radio is transmitting already", function() { return self.state === "busy"; }); return; }
     if (o.link && o.link.stalled) { this.set("refused", "The radio does not answer: no transmission until it does", function() { return o.link.stalled; }); return; }
@@ -359,17 +470,29 @@
     this.clear();
     this.stopPath();
     this.state = "releasing"; this.render();
-    this.timer = setTimeout(function() { if (self.state === "releasing") self.set("idle", ""); }, KEY_MS);
+    this.timer = setTimeout(function() {
+      if (self.state !== "releasing") return;
+      /* Remote reports changes only. A tap that never reached TX has no RX edge to wait for.
+       * Keep waiting for RX if TX arrived even after the release. */
+      if (!self.lastTx) { self.set("idle", ""); return; }
+      self.set("unconfirmed", "RX not confirmed. Check the radio now. If RX is verified and this warning remains, reload the page.",
+        function() { return self.state === "unconfirmed"; });
+    }, KEY_MS);
   };
   Ptt.prototype.radioTx = function(on) {
     const self = this;
+    const changed = this.lastTx !== on;
+    if (on && changed) outcome("tx");
+    if (!on && (this.lastTx || this.state === "releasing" || this.state === "unconfirmed")) outcome("rx");
+    this.lastTx = on;
     if (on) {
       /* only the confirmation timeout goes: the renewal keeps the server's lease while the button is held (audit B10) */
       if (this.state === "requesting") { if (this.timer) { clearTimeout(this.timer); this.timer = null; } this.state = "tx"; this.why = ""; this.render(); if (this.o.status) this.o.status("On the air (" + (this.path === "mic" ? "browser microphone" : "the radio's microphone") + ")", false, function() { return self.state === "tx" || self.state === "releasing"; }); }
+      else if (this.state === "unconfirmed" && changed) this.render();
       else if (this.state === "idle" || this.state === "ended" || this.state === "refused") { this.state = "busy"; this.render(); }
     } else {
       if (this.state === "tx") { this.clear(); this.stopPath(); this.set("ended", "The radio ended the transmission"); }
-      else if (this.state === "releasing" || this.state === "busy") this.set("idle", "");
+      else if (this.state === "releasing" || this.state === "unconfirmed" || this.state === "busy") this.set("idle", "");
     }
     if (!on && this.state === "ended" && !this.timer) this.timer = setTimeout(function() { if (self.state === "ended") self.set("idle", ""); }, ENDED_MS);
   };
@@ -378,21 +501,34 @@
    * timeout does: an err cannot say which command it answers, and this press may have keyed. Another err (a tune
    * refused, a Take control refused while on the air) leaves it */
   Ptt.prototype.err = function(text) {
-    if (/^ptt released/.test(text)) { this.clear(); if (this.renew) { clearInterval(this.renew); this.renew = null; } if (this.state === "tx" || this.state === "requesting") this.set("ended", "The radio unkeyed: " + text.replace(/^ptt released: /, "")); return true; }
+    if (/^ptt released/.test(text)) {
+      /* A lease ending must not cancel an outstanding wait for RX. */
+      if (this.state === "tx" || this.state === "requesting") this.set("ended", "The radio unkeyed: " + text.replace(/^ptt released: /, ""));
+      return true;
+    }
     const ses = this.o.session;
-    if (this.state === "requesting" && /^(controlled by|view only|this session may not transmit|ptt: )/.test(text)) { this.clear(); this.stopPath(); this.set("refused", text.replace(/^ptt: /, ""), ses && ses.holds ? ses.holds(text) : null); return true; }
-    return false;
+    if (this.state === "requesting" && /^(controlled by|view only|this session may not transmit|ptt: )/.test(text)) {
+      this.clear();
+      this.stopPath();
+    } else if (this.state !== "releasing" || this.lastTx || !/^ptt: /.test(text)) {
+      return false;
+    }
+    this.set("refused", text.replace(/^ptt: /, ""), ses && ses.holds ? ses.holds(text) : null);
+    return true;
   };
   /* The setting changed (the microphone on or off): an old refusal or ending is no longer the news */
   Ptt.prototype.reset = function() { if (this.state === "refused" || this.state === "ended") this.set("idle", ""); else this.render(); };
   Ptt.prototype.lost = function(why) {
-    if (this.state === "requesting" || this.state === "tx" || this.state === "releasing") { this.clear(); this.stopPath(); this.set("ended", why || "The link dropped: the transmission is over"); }
+    if (this.state === "requesting" || this.state === "tx") { this.clear(); this.stopPath(); this.set("ended", why || "The link dropped: the transmission is over"); }
   };
   /* holds: how long the status line keeps why (status), and the button a refusal (render) */
   Ptt.prototype.set = function(state, why, holds) {
     const self = this;
     this.clear();
     this.state = state; this.why = why || ""; this.holds = holds || null;
+    if (state === "unconfirmed") outcome("uncertain");
+    if (state === "refused") outcome("noTx");
+    if (state === "ended") outcome("ended");
     if (why && this.o.status) this.o.status(why, state !== "idle", holds);
     if (state === "ended" || state === "refused") this.timer = setTimeout(function() { if (self.state === state) self.set("idle", ""); }, ENDED_MS);
     this.render();
@@ -407,13 +543,14 @@
       case "requesting": main = "Keying..."; break;
       case "tx": { const s = Math.floor((Date.now() - this.since) / 1000); main = "ON AIR " + Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); sub = (tap ? "tap to stop · " : "") + (this.path === "mic" ? "browser microphone" : "microphone at the radio"); break; }
       case "releasing": main = "Unkeying..."; break;
+      case "unconfirmed": main = "RX not confirmed"; sub = (this.lastTx === null ? "" : "Last: " + (this.lastTx ? "TX" : "RX") + " · ") + "check the radio"; break;
       case "ended": main = "TX ended"; sub = "press again to transmit"; break;
       case "refused": main = "No TX"; sub = this.why.length > 48 ? this.why.slice(0, 46) + "…" : this.why; break;
       case "busy": main = "TX (not this browser)"; sub = "the radio is on the air"; break;
       default: main = tap ? "PTT (tap)" : "PTT (hold)";
     }
     el.classList.toggle("down", this.state === "tx" || this.state === "requesting");
-    el.classList.toggle("warn", this.state === "ended" || this.state === "refused" || this.state === "busy");
+    el.classList.toggle("warn", this.state === "ended" || this.state === "refused" || this.state === "busy" || this.state === "unconfirmed");
     el.innerHTML = ""; el.appendChild(document.createTextNode(main)); const sm = document.createElement("small"); sm.textContent = sub; el.appendChild(sm);
   };
 
@@ -531,10 +668,10 @@
   }
   function Hands(o) {
     this.o = o; this.audio = null; this.w = null; this.line = "";
-    this.opt = {tap: false, hs: "off", mute: false};
+    this.opt = {space: false, tap: false, hs: "off", mute: false};
     try {
       const s = JSON.parse(load(HANDS_KEY) || "{}");
-      this.opt.tap = s.tap === true; this.opt.mute = s.mute === true;
+      this.opt.space = s.space === true; this.opt.tap = s.tap === true; this.opt.mute = s.mute === true;
       if (HS.indexOf(s.hs) >= 0) this.opt.hs = s.hs;
     } catch (e) {}
     if (o.ptt) o.ptt.hands = this;    /* its button says hold or tap */
@@ -551,6 +688,7 @@
   Hands.prototype.render = function() {
     const el = this.o.el, self = this; if (!el) return;
     el.innerHTML = '<details class="ptto"><summary>PTT options</summary>' +
+      '<label><input type="checkbox" data-o="space"> Space bar keys the radio when no control has focus</label>' +
       '<label>PTT button <select data-o="tap"><option value="0">Hold to talk</option><option value="1">Tap on, tap off</option></select></label>' +
       '<p class="sub">Tap on, tap off: a tap keys, the next one unkeys. The radio still ends a transmission after three minutes.</p>' +
       '<label>Bluetooth headset button <select data-o="hs"><option value="off">Off</option><option value="play">Play/pause (the middle button)</option>' +
@@ -562,6 +700,9 @@
       '<p class="sub">For a headset whose mute sends digital silence, as some do with the boom raised: with Mic on, the headset\'s sound ' +
       'keys the radio and its silence unkeys it. It arms once it has had that silence, so a phone\'s own microphone never keys it.</p>' +
       '<p class="ptto-st" aria-live="polite"></p></details>';
+    const space = el.querySelector('[data-o="space"]');
+    space.checked = this.opt.space;
+    space.addEventListener("change", function() { self.opt.space = this.checked; self.save(); });
     el.querySelector('[data-o="tap"]').value = this.opt.tap ? "1" : "0";
     el.querySelector('[data-o="hs"]').value = this.opt.hs;
     el.querySelector('[data-o="mute"]').checked = this.opt.mute;
@@ -722,7 +863,7 @@
     return tick;
   }
 
-  window.RadioSession = {create: function(o) { return new Session(o); }, forRadio: forRadio, takeLink: takeLink,
+  window.RadioSession = {create: function(o) { return new Session(o); }, forRadio: forRadio, dialog: dialog, takeLink: takeLink,
                          autoOpen: autoOpen, token: function() { return load(TOKEN_KEY); }};
   window.RadioPtt = {create: function(o) { return new Ptt(o); }};
   window.RadioPttHands = {create: function(o) { return new Hands(o); }};

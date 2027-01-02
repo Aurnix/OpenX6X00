@@ -3,7 +3,7 @@
  *
  *  OpenX6X00 - host test of the waterfall without planes (src/waterfall_view.c's image path, #206): the PC build, a
  *  panel on fbdev, a single DRM plane. There the waterfall is an LVGL image scrolled as the planes' picture is: new
- *  lines move it down and only they are computed, a tune slides it by whole pixels and only the strip coming in is.
+ *  lines move it down and a tune slides it across.
  *  Its scroll has no timer: a step is taken each time the image is drawn (image_drawn_cb()).
  *
  *  The real waterfall_view.c, included whole, on the PC build's LVGL: an 800 x 480 display, the waterfall made by
@@ -12,6 +12,7 @@
  *  (the jobs, then LVGL's timers, the clock stepped by LVGL's refresh period). What the waterfall reaches of the rest
  *  of the GUI the test stands in for, and nothing is over the waterfall: band_info_init() makes no band-plan strip
  *  here. Checked, Centered mode, Smooth scroll on:
+ *  - a tune smaller than one pixel, also on the portrait buffer used by the planes, in both directions (#692)
  *  - a tune from rest: the picture slides to the new centre with no new line, to its end (the last steps are under a
  *    pixel). In the GUI the strip at the waterfall's top is drawn again at every VFO change, and the image under it
  *    with it, which took the slide's first step; image_redraw() did not draw it, and with nothing over the waterfall
@@ -32,15 +33,16 @@
  *  - in CW and CW-R, on an X6100 base that sends no frequency with its data (Xiegu's): a station on the dial in
  *    receive and the carrier in TX on the line, the rows placed by the LO offsets as the settings give them for each
  *    base (cfg/lo_offset.c). Xiegu's 1.1.8 centres its frames on the oscillator in TX as in receive. Its 1.1.9 sends
- *    its TX frames as if unzoomed, as the reporter's screens show them at zoom 8 (#191): centred on the oscillator,
- *    the carrier a key tone from their middle, drawn over the zoom's span, so the key tone over the zoom from it;
- *    with the receive offset in TX (up to v0.3.10) the carrier was 7/8 of a key tone below the line in CW, with the
- *    frames on the dial (v0.3.11 to v0.3.13) an eighth of it above. At Speed 1 a line holds frames of TX or of
- *    receive, not of both, there apart. A patched base's rows as before. With an IF shift 1.1.9 is tuned that far
- *    from the dial, its receive frames centred there, its TX ones not: a station on the dial in receive and the
- *    carrier in TX on the line in USB, CW and CW-R, with +1.5 kHz and with the reporter's -3 kHz; placed from where
- *    the base was tuned the TX rows were the IF shift off the line (#191). At Speed 1 a line holds frames of TX or
- *    of receive there too
+ *    its TX frames over 100 kHz at every zoom, centred on the oscillator (#191). A 3125 Hz signal on the first
+ *    TX row at zoom 2, 4 and 8 has the same width as one recorded at zoom 1 and zoomed afterwards (#619).
+ *    At Speed 1 a line holds frames of TX or of receive, even at the same centre. A patched base's rows as before.
+ *    With an IF shift 1.1.9 is tuned that far from the dial. The shift applies only to receive. A station on the
+ *    dial in receive and the carrier in TX stay on the line in USB, CW and CW-R, with +1.5 kHz and with the
+ *    reporter's -3 kHz (#191). At Speed 1 a line holds frames of TX or of receive there too
+ *  - RTTY with its dial on the mark (#495), the carrier the mark's tone off it: on USB and on LSB, for each base, a
+ *    station's mark on the dial is on the line in receive and on TX, and the passband is the filter's from the
+ *    carrier, shaded there; with the dial still, two rows of where the base was are dropped, as at a tune; the carrier
+ *    back on the dial, the passband where it was
  *  - another height (waterfall_set_height(): the full-screen waterfall and back, the spectrum's height, #302) keeps
  *    the rows that fit: taller, the rows it had are the top lines, newest first, and nothing is under them; lower,
  *    its newest rows stay; a new row comes in at the top each time. It emptied the waterfall before
@@ -98,9 +100,10 @@ ParamInt         *cfg_wf_mode = P(0), *cfg_wf_3d = P(1), *cfg_waterfall_speed = 
                  *cfg_wf_3d_colors = P(14), *cfg_wf_3d_depth = P(15), *cfg_wf_3d_tilt = P(16),
                  *cfg_wf_3d_floor = P(17), *cfg_wf_3d_peak = P(18), *cfg_wf_3d_glide = P(19),
                  *cfg_wf_3d_range = P(20), *cfg_filter_shade = P(21), *cfg_filter_shade_where = P(22),
-                 *cfg_wf_closeup = P(23);
+                 *cfg_wf_closeup = P(23), *cfg_wf_cursor = P(24);
 ComputedParamInt *cfg_fg_freq = P(30), *cfg_cur_filter_low = P(31), *cfg_cur_filter_high = P(32),
-                 *cfg_cur_mode = P(33), *cfg_mode_lo_offset = P(34), *cfg_mode_tx_lo_offset = P(35);
+                 *cfg_cur_mode = P(33), *cfg_mode_lo_offset = P(34), *cfg_mode_tx_lo_offset = P(35),
+                 *cfg_carrier_offset = P(36);
 
 static int     speed = 3;           /* Settings > Waterfall > Speed */
 static int32_t want_3d;             /* Settings > Display > WATERFALL, 3D */
@@ -109,6 +112,21 @@ static int32_t where = FILTER_SHADE_PASSBAND;  /* Shaded part (#250) */
 static int32_t filter_high = 2700, cur_mode = radio_mode_lsb, cur_zoom = 1;
 static int32_t lo_rx, lo_tx;        /* the LO offsets, in receive and in TX (lo_offsets()) */
 static int32_t if_shift_hz;         /* the band's IF shift (if_shift_to()) */
+static int32_t carrier_hz;          /* the carrier off the dial (carrier_to()) */
+static uint32_t base_caps;
+
+uint32_t radio_caps(void) {
+    return base_caps;
+}
+
+/* The waterfall's Cursor (#243): off in all of these cases */
+bool cfg_cursor_on(void) {
+    return false;
+}
+
+int32_t cfg_cursor_lo_off(void) {
+    return 0;
+}
 
 int32_t param_i_get(const ParamInt *p) {
     if (p == cfg_waterfall_speed) return speed;
@@ -131,7 +149,7 @@ float param_f_get(const ParamFloat *p) {
 }
 
 int32_t cparam_i_get(const ComputedParamInt *p) {
-    return p == cfg_fg_freq ? fg_freq : 0;
+    return p == cfg_fg_freq ? fg_freq : p == cfg_carrier_offset ? carrier_hz : 0;
 }
 
 int32_t subject_i_get(SubjectInt *subj) {
@@ -141,6 +159,7 @@ int32_t subject_i_get(SubjectInt *subj) {
     if (subj == (SubjectInt *)cfg_mode_zoom) return cur_zoom;
     if (subj == (SubjectInt *)cfg_mode_lo_offset) return lo_rx;
     if (subj == (SubjectInt *)cfg_mode_tx_lo_offset) return lo_tx;
+    if (subj == (SubjectInt *)cfg_carrier_offset) return carrier_hz;
     if (subj == (SubjectInt *)cfg_band_if_shift) return if_shift_hz;
     return 0;
 }
@@ -260,6 +279,10 @@ bool walkie_on(void) {
 
 void freq_scale_lines_hide(bool hide) {
     (void)hide;
+}
+
+int64_t freq_scale_offset(void) {   /* not on QO-100 (#394) */
+    return 0;
 }
 
 int freq_scale_refs(int32_t *x, int32_t *hz, int max) {
@@ -386,6 +409,14 @@ static void if_shift_to(int32_t hz) {
     retuned = false;
 }
 
+/* The carrier hz off the dial, RTTY's on its mark (#495), as its parameter and those that count it in tell it: the LO
+ * offsets of the base caps at the zoom z (settings_manager.cpp) */
+static void carrier_to(int32_t hz, uint32_t caps, int32_t z) {
+    carrier_hz = hz;
+    lo_offsets(hz, lo_offset_tx_from(hz, caps, z));
+    on_carrier_offset_change((Subject *)cfg_carrier_offset, NULL);
+}
+
 /* A frame of the X6100's base at the zoom z, its spectrum centred `centre` Hz from the dial as the base centres it,
  * with a carrier on the dial; at: the frequency the base sends with it, 0 none (Xiegu's own bases). In TX the levels
  * of the TX scale */
@@ -407,7 +438,7 @@ static void x6100_frame(bool tx, int32_t centre, uint32_t at) {
 
 /* A TX frame of Xiegu's 1.1.9 at the zoom z, as the reporter's screens show it (#191): as if unzoomed, the whole
  * 100 kHz centred on the oscillator a key tone from the dial (lo, the receive LO offset), the carrier on the dial;
- * the GUI takes it as the zoom's span, as it does every frame of that base. No frequency with it */
+ * the DSP reports the receive span and no frequency with it */
 static void x6100_119_tx_frame(int32_t lo, int32_t z) {
     float db[WATERFALL_NFFT];
     int   carrier = WATERFALL_NFFT / 2 - lround((double)lo * WATERFALL_NFFT / SPAN_HZ);
@@ -416,6 +447,30 @@ static void x6100_119_tx_frame(int32_t lo, int32_t z) {
         db[i] = i != carrier ? TX_MIN : TX_MAX;
     }
     waterfall_data(db, WATERFALL_NFFT, true, 0, SPAN_HZ / z);
+}
+
+/* A 3125 Hz signal on 1.1.9 occupies 1/32 of the TX bins. Only RX is zoomed by the base. */
+static void x6100_119_band(bool tx, int scale) {
+    float db[WATERFALL_NFFT];
+    int   bins = WATERFALL_NFFT / 32 * (tx ? 1 : scale);
+
+    for (int i = 0; i < WATERFALL_NFFT; i++) {
+        int  offset = i - WATERFALL_NFFT / 2;
+        bool signal = offset >= 0 && offset < bins;
+        db[i] = tx ? (signal ? TX_MAX : TX_MIN) : (signal ? 255 : 0);
+    }
+    waterfall_data(db, WATERFALL_NFFT, tx, 0, SPAN_HZ / scale);
+}
+
+/* Count the bright columns in a line of the rendered image, above half the colour scale. */
+static int signal_width(int y) {
+    const lv_color_t *px = (const lv_color_t *)frame->data + y * WIDTH;
+    int n = 0;
+
+    for (int x = 0; x < WIDTH; x++) {
+        if (px[x].ch.red >= 128) n++;
+    }
+    return n;
 }
 
 /* Where the newest row has its carrier, Hz from the dial: the frequency of its highest value */
@@ -481,6 +536,65 @@ static void tune(int32_t hz) {
     fg_later((Subject *)cfg_fg_freq, NULL);
 }
 
+/* X6200 at zoom 4. One input bin is 48000 / 512 = 93.75 Hz, one point
+ * of the saved row is 25000 / 1024 = 24.41 Hz and a pixel is 125 Hz (31.25 Hz with waterfall zoom on). Follow the slope
+ * of a signal in a saved row through a 100 Hz tune, without any new data. */
+static int draw_slope(bool planes) {
+    if (planes) {
+        direct_redraw(0);
+        return (wfp[(W - 1 - W / 2) * height + wfp_head] >> 16) & 255;
+    }
+    image_redraw(0);
+    return ((lv_color_t *)frame->data)[W / 2].ch.red;
+}
+
+static void subpixel_slide(bool planes, bool follow) {
+    static uint32_t portrait[W * WF_H];
+    const char *path = planes ? "planes" : "image";
+    float db[WATERFALL_NFFT] = {0};
+
+    printf("A 100 Hz tune at zoom 4, waterfall zoom %s\n", follow ? "on" : "off");
+    params.waterfall_zoom.x = follow;
+    cur_zoom = 4;
+    on_zoom_changed((Subject *)cfg_mode_zoom, NULL);
+    for (int i = -10; i <= 10; i++) db[WATERFALL_NFFT / 2 + i] = 128 + i * 10;
+    waterfall_data(db, WATERFALL_NFFT, false, fg_freq, zoom_span_hz(cur_zoom));
+    if (planes) wfp = portrait;
+    wfp_full = true;
+    int start = draw_slope(planes);
+    tune(100);
+    do_scroll_timer(NULL);
+    int first = draw_slope(planes);
+    check(wf_center_freq == FREQ + 20 && first > start && first < start + 10,
+          "%s: first 20 Hz moves the signal by less than one row point (level %d to %d)", path, start, first);
+    for (int i = 0; i < 20; i++) do_scroll_timer(NULL);
+    int end = draw_slope(planes);
+    check(wfp_center == FREQ + 100 && abs(end - start - 41) <= 2,
+          "%s: 100 Hz moves the signal by 4.096 row points (level %d to %d)", path, start, end);
+    tune(-100);
+    do_scroll_timer(NULL);
+    int back = draw_slope(planes);
+    check(back < end && back > start, "%s: the first reverse step moves it back (level %d)", path, back);
+    for (int i = 0; i < 20; i++) do_scroll_timer(NULL);
+    check(draw_slope(planes) == start && wfp_center == FREQ, "%s: back at the original level", path);
+
+    params.waterfall_smooth_scroll.x = false;
+    wfp_full = true;
+    start = draw_slope(planes);
+    tune(10);
+    do_scroll_timer(NULL);
+    check(draw_slope(planes) == start && wf_center_freq == FREQ + 10,
+          "%s: with Smooth scroll off, the bitmap still waits for a whole pixel", path);
+    tune(-10);
+    do_scroll_timer(NULL);
+    params.waterfall_smooth_scroll.x = true;
+    params.waterfall_zoom.x = false;
+    wfp = NULL;
+    cur_zoom = 1;
+    on_zoom_changed((Subject *)cfg_mode_zoom, NULL);
+    wfp_full = true;
+}
+
 /* A level's colour: the test's palette, 1bit ink or paper */
 static uint32_t colour(uint8_t v) {
     if (theme_shape.mono) {
@@ -512,12 +626,10 @@ static void picture_is_rows(const char *what) {
     picture_is(__atomic_load_n(&newest, __ATOMIC_ACQUIRE), what);
 }
 
-/* Till the picture's centre is on the VFO and the image within a pixel of it, no new line meanwhile: ms, -1 never */
+/* Till the image reaches the VFO with no new line meanwhile: ms, -1 never */
 static int32_t slide_ms(uint32_t limit) {
-    uint32_t span = shown_span();
-
     for (uint32_t t = 0; t <= limit; t += STEP) {
-        if (wf_center_freq == radio_center_freq && LV_ABS(wfp_center - wf_center_freq) * WIDTH < (int32_t)span) {
+        if (wf_center_freq == radio_center_freq && wfp_center == wf_center_freq) {
             return t;
         }
         loop(STEP);
@@ -633,6 +745,21 @@ static void d3_cases(lv_obj_t *wf) {
     check(d3_thread_on && !d3_thread_failed, "drawn by the 3D thread (%u pictures)", d3_job.seq);
     d3_image_is("at rest", true);
 
+    printf("Waterfall off while a 3D picture is being drawn\n");
+    slow_3d = true;
+    d3_row();
+    loop(2 * STEP);
+    check(d3_busy, "a picture is being drawn");
+    waterfall_set_visible(false);
+    slow_3d = false;
+    uint32_t last = d3_job.seq;
+    d3_row();
+    loop(4 * STEP);
+    check(!d3_busy && d3_job.seq == last, "the pending picture dropped and no new one drawn");
+    waterfall_set_visible(true);
+    check(d3_settle(), "the waterfall came back");
+    d3_image_is("after showing it again", true);
+
     printf("3D: rows and tunes while a picture is being drawn\n");
     uint32_t before = d3_job.seq;
     bool     was_busy = false;
@@ -728,9 +855,22 @@ int main(void) {
     waterfall_set_height(WF_H);
     check(!direct && img && height == WF_H, "no planes: the waterfall an image, %d lines", height);
 
+    subpixel_slide(false, false);
+    subpixel_slide(true, false);
+    subpixel_slide(false, true);
+    subpixel_slide(true, true);
     for (int i = 0; i < WF_H; i++) row();
     loop(300);
     picture_is_rows("at rest, the waterfall full");
+
+    waterfall_set_visible(false);
+    uint16_t last = newest;
+    row();
+    loop(100);
+    picture_is(last, "Waterfall off, a new row leaves the image untouched");
+    waterfall_set_visible(true);
+    loop(100);
+    picture_is_rows("Waterfall back on, the new row drawn");
 
     printf("A tune of 500 Hz from rest, no new line meanwhile\n");
     tune(500);
@@ -851,6 +991,7 @@ int main(void) {
     } cws[] = {{"CW", radio_mode_cw}, {"CW-R", radio_mode_cwr}};
 
     /* Measured on the bench X6100, 1.1.8: the carrier on the line in CW and CW-R */
+    base_caps = v118;
     for (size_t i = 0; i < 2; i++) {
         int32_t rx = lo_offset_rx(cws[i].mode_id, 700, v118), at;
 
@@ -864,8 +1005,35 @@ int main(void) {
         check(LV_ABS(at) < bin, "Xiegu's 1.1.8, %s, TX: the carrier on the line (%+d Hz)", cws[i].mode, at);
     }
 
+    printf("Xiegu's 1.1.9: start TX at each zoom with a 3125 Hz signal (#619)\n");
+    base_caps = v119;
+    theme_shape.mono = false;
+    on_palette_change(NULL, NULL);
+    params.waterfall_zoom.x = true;
+    lo_offsets(0, 0);
+
+    /* Each RX/TX pair moves the original zoom 1 TX row down two lines. */
+    for (int scale = 1, age = 0; scale <= 8; scale *= 2, age += 2) {
+        cur_zoom = scale;
+        on_zoom_changed((Subject *)cfg_mode_zoom, NULL);
+        x6100_119_band(false, scale);
+        x6100_119_band(true, scale);
+        loop(2 * STEP);
+        int width = signal_width(0), rx_width = signal_width(1), rezoomed = signal_width(age);
+        check(LV_ABS(rx_width - 25 * scale) <= 1, "zoom %d: RX row %d px, expected %d px", scale, rx_width, 25 * scale);
+        check(LV_ABS(width - 25 * scale) <= 1 && width == rezoomed,
+              "zoom %d: first TX row %d px, TX at zoom 1 then zoomed %d px, expected %d px",
+              scale, width, rezoomed, 25 * scale);
+    }
+    params.waterfall_zoom.x = false;
+    cur_zoom = 1;
+    on_zoom_changed((Subject *)cfg_mode_zoom, NULL);
+    loop(2 * STEP);
+
     printf("Xiegu's 1.1.9 at zoom 8, as the reporter's: its TX frames as if unzoomed\n");
     const int32_t z = 8, zbin = SPAN_HZ / z / WATERFALL_NFFT;
+    /* Nearest TX bin in 100 kHz: up to half a bin from the carrier, rounded to whole Hz. */
+    const int32_t tx_error = bin / 2 + 1;
     const int32_t tones[] = {500, 700, 1200};
 
     for (size_t i = 0; i < 2; i++) {
@@ -879,13 +1047,13 @@ int main(void) {
                   tones[t], at);
             x6100_119_tx_frame(rx, z);
             at = carrier_at();
-            check(LV_ABS(at) < zbin, "%s, %d Hz, TX: the carrier on the line (%+d Hz)", cws[i].mode, tones[t], at);
-            /* As v0.3.11 to v0.3.13 placed it: on the dial, the carrier the key tone over the zoom off the line */
-            lo_offsets(rx, 0);
+            check(LV_ABS(at) <= tx_error, "%s, %d Hz, TX: the carrier on the line (%+d Hz)", cws[i].mode, tones[t], at);
+            /* With the oscillator offset missing the carrier is a full key tone off the line. */
+            lo_offsets(0, 0);
             x6100_119_tx_frame(rx, z);
             at = carrier_at();
-            check(LV_ABS(at + rx / z) < zbin, "%s, %d Hz, TX placed on the dial: %+d Hz off the line (%+d Hz)",
-                  cws[i].mode, tones[t], -rx / z, at);
+            check(LV_ABS(at + rx) <= tx_error, "%s, %d Hz, TX placed on the dial: %+d Hz off the line (%+d Hz)",
+                  cws[i].mode, tones[t], -rx, at);
         }
     }
 
@@ -899,7 +1067,7 @@ int main(void) {
     uint16_t was_newest = newest;
 
     x6100_119_tx_frame(lo_rx_cw, z);
-    check(newest != was_newest && noise_level() == 0 && LV_ABS(carrier_at()) < zbin,
+    check(newest != was_newest && noise_level() == 0 && LV_ABS(carrier_at()) <= tx_error,
           "the first TX frame: a line of it alone, the carrier on the line (%+d Hz, beside it %d)", carrier_at(),
           noise_level());
     x6100_119_tx_frame(lo_rx_cw, z);
@@ -937,7 +1105,7 @@ int main(void) {
                   shifts[s], shifted[i].mode, shifted[i].tone, at);
             x6100_119_tx_frame(rx, z);
             at = carrier_at();
-            check(LV_ABS(at) < zbin, "%+d Hz, %s, %d Hz, TX: the carrier on the line, as the spectrum has it (%+d Hz)",
+            check(LV_ABS(at) <= tx_error, "%+d Hz, %s, %d Hz, TX: the carrier on the line, as the spectrum has it (%+d Hz)",
                   shifts[s], shifted[i].mode, shifted[i].tone, at);
         }
     }
@@ -966,11 +1134,14 @@ int main(void) {
     if_shift_to(0);
 
     printf("A patched base, which sends where it is tuned: its rows as before, with an IF shift too\n");
+    base_caps = HW_CAP_TX_IQ_OFFSET | HW_CAP_ZOOM;
     lo_offsets(-700, -700);
     x6100_frame(false, -700, fg_freq - 700);
     check(rows[newest].center_freq == (uint32_t)fg_freq - 700, "receive: the row centred on the frequency it sent");
     x6100_frame(true, -700, fg_freq);
     check(rows[newest].center_freq == (uint32_t)fg_freq - 700, "TX: the row centred the key tone below the dial it sent");
+    x6100_frame_z(true, -700, fg_freq, z);
+    check(LV_ABS(carrier_at()) < zbin, "TX at zoom 8: the base already zoomed the row, carrier at %+d Hz", carrier_at());
     if_shift_to(shift);
     x6100_frame(false, -700 - shift, fg_freq - 700 - shift);
     check(rows[newest].center_freq == (uint32_t)(fg_freq - 700 - shift),
@@ -979,6 +1150,87 @@ int main(void) {
     check(rows[newest].center_freq == (uint32_t)fg_freq - 700,
           "TX, the IF shift on: the row centred the key tone below the dial it sent");
     if_shift_to(0);
+
+    printf("RTTY with its dial on the mark (#495): the carrier the mark's tone off the dial\n");
+    const struct {
+        const char *what;
+        int32_t     mode_id, carrier;
+    } marks[] = {
+        {"USB, mark 575 Hz", radio_mode_usb, -575},
+        {"LSB, mark 1025 Hz", radio_mode_lsb, 1025},
+        {"USB, mark 2295 Hz", radio_mode_usb, -2295},
+        {"LSB, mark 2125 Hz", radio_mode_lsb, 2125},
+    };
+    const struct {
+        const char *what;
+        uint32_t    caps;
+        int32_t     z;
+        bool        sends;      /* the frequency it is tuned to with its data */
+    } its[] = {
+        {"Xiegu's 1.1.8", HW_CAP_TX_IQ_OFFSET, 1, false},
+        {"Xiegu's 1.1.9 at zoom 8", HW_CAP_TX_IQ_OFFSET | HW_CAP_ZOOM | HW_CAP_IF_SHIFT | HW_CAP_TX_SPECTRUM_ON_DIAL, 8,
+         false},
+        {"a patched base", HW_CAP_TX_IQ_OFFSET, 1, true},
+    };
+    const int32_t band_was = filter_band->coords.x1;
+
+    params.waterfall_zoom.x = true;
+    for (size_t i = 0; i < sizeof(marks) / sizeof(marks[0]); i++) {
+        for (size_t b = 0; b < sizeof(its) / sizeof(its[0]); b++) {
+            int32_t  off = marks[i].carrier, near = SPAN_HZ / its[b].z / WATERFALL_NFFT, at, tx_at;
+            uint32_t sent = its[b].sends ? fg_freq + off : 0;
+
+            base_caps = its[b].caps;
+            cur_mode = marks[i].mode_id;
+            cur_zoom = its[b].z;
+            on_zoom_changed((Subject *)cfg_mode_zoom, NULL);
+            for (int r = 0; r < 5; r++) row();      /* the dial at rest: its rows are dropped after the next move */
+            carrier_to(off, its[b].caps, its[b].z);
+
+            uint16_t was = newest;
+
+            x6100_frame_z(false, off, 0, its[b].z);
+            x6100_frame_z(false, off, 0, its[b].z);
+            check(newest == was, "%s, %s: two rows of the frequency before dropped", its[b].what, marks[i].what);
+            x6100_frame_z(false, off, sent, its[b].z);
+            at = carrier_at();
+            if (its[b].caps & HW_CAP_TX_SPECTRUM_ON_DIAL) {
+                x6100_119_tx_frame(off, its[b].z);
+            } else {
+                x6100_frame_z(true, off, sent, its[b].z);
+            }
+            tx_at = carrier_at();
+            check(LV_ABS(at) < near && LV_ABS(tx_at) <= tx_error,
+                  "%s, %s: the mark on the line in receive (%+d Hz) and on TX (%+d Hz)", its[b].what, marks[i].what, at,
+                  tx_at);
+
+            /* USB's passband from the carrier up, LSB's from it down: the filter's, 0 to 2.7 kHz */
+            int32_t from = off - (cur_mode == radio_mode_lsb ? filter_high : 0), to = from + filter_high;
+            int32_t x1 = WIDTH / 2 + from * its[b].z * WIDTH / SPAN_HZ, x2 = WIDTH / 2 + to * its[b].z * WIDTH / SPAN_HZ;
+
+            lv_obj_update_layout(obj);
+            check(LV_ABS(filter_band->coords.x1 - x1) <= 1 && LV_ABS(filter_band->coords.x2 + 1 - x2) <= 1,
+                  "%s, %s: the passband %+d to %+d Hz from the line, columns %d-%d", its[b].what, marks[i].what, from, to,
+                  filter_band->coords.x1, filter_band->coords.x2);
+        }
+    }
+    cur_zoom = 1;
+    cur_mode = radio_mode_lsb;
+    on_zoom_changed((Subject *)cfg_mode_zoom, NULL);
+    carrier_to(1025, 0, 1);
+    params.waterfall_center_line.x = false;
+    lv_obj_add_flag(vfo_line, LV_OBJ_FLAG_HIDDEN);
+    theme_shape.mono = false;
+    on_palette_change(NULL, NULL);
+    shade_is("LSB, mark 1025 Hz, shaded there");
+    carrier_to(0, 0, 1);
+    shade_is("the carrier on the dial again");
+    check(filter_band->coords.x1 == band_was, "the passband where it was (column %d)", filter_band->coords.x1);
+    params.waterfall_center_line.x = true;
+    lv_obj_clear_flag(vfo_line, LV_OBJ_FLAG_HIDDEN);
+    params.waterfall_zoom.x = false;
+    skip_rows = 0;
+    retuned = false;
 
     printf("Another height keeps the rows that fit (#302): %d lines to %d, a row more, then to %d\n", WF_H, TALL, LOW);
     static uint8_t had[TALL];
@@ -989,11 +1241,12 @@ int main(void) {
     lv_obj_set_y(obj, 0);
     for (int i = 0; i < WF_H; i++) row();
     loop(300);
-    for (int y = 0; y < WF_H; y++) had[y] = row_at(y)->values[DATA_AT];
+    for (int y = 0; y < WF_H; y++) had[y] = row_from(newest, y)->values[DATA_AT];
     waterfall_set_height(TALL);
     loop(300);
     for (int y = 0; y < TALL; y++) {
-        off += y < WF_H ? row_at(y)->width == 0 || row_at(y)->values[DATA_AT] != had[y] : row_at(y)->width != 0;
+        const wf_row_t *r = row_from(newest, y);
+        off += y < WF_H ? r->width == 0 || r->values[DATA_AT] != had[y] : r->width != 0;
     }
     check(height == TALL && !off, "taller: the %d rows it had, newest first, the rest empty", WF_H);
     check(history_is(had, WF_H), "the picture: those lines at the top, nothing under them");
@@ -1005,7 +1258,10 @@ int main(void) {
     waterfall_set_height(LOW);
     loop(300);
     off = 0;
-    for (int y = 0; y < LOW; y++) off += row_at(y)->width == 0 || row_at(y)->values[DATA_AT] != had[y];
+    for (int y = 0; y < LOW; y++) {
+        const wf_row_t *r = row_from(newest, y);
+        off += r->width == 0 || r->values[DATA_AT] != had[y];
+    }
     check(height == LOW && !off, "lower: its newest %d rows", LOW);
     check(history_is(had, LOW), "the picture: those lines");
     row();
@@ -1042,6 +1298,21 @@ int main(void) {
           at);
     lo_offsets(0, 0);
     d3_cases(wf);
+
+    /* At 384 kHz the right-hand bins used to wrap in the 1/8-bin calculation.
+     * The same row near the bottom of the tuning range straddles zero. */
+    wf_row_t wide = {.center_freq = FREQ, .width = 384000};
+    uint8_t pixels[W];
+    wide.values[DATA_AT + 960] = wide.values[DATA_AT + 961] = 200;
+    row_pixels(&wide, FREQ, wide.width, 0, W, pixels);
+    check(pixels[750] == 200, "384 kHz: +168 kHz at x 750");
+    wide.kept = true;
+    wide.values[DATA_AT + 1216] = wide.values[DATA_AT + 1217] = 210;
+    row_pixels(&wide, FREQ + 96000, wide.width, 0, W, pixels);
+    check(pixels[750] == 210, "384 kHz Fixed: +264 kHz kept at x 750 after a 96 kHz move");
+    wide.center_freq = 100000;
+    row_pixels(&wide, 100000, wide.width, 0, W, pixels);
+    check(pixels[750] == 200, "384 kHz at 100 kHz: 268 kHz still at x 750");
 
     printf("%d of %d cases ok\n", good, cases);
     return good == cases ? 0 : 1;

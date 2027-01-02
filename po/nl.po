@@ -705,6 +705,115 @@ msgstr "RX-audio"
 msgid "CW Trainer"
 msgstr "CW-trainer"
 
+#: src/apps_menu.c src/button_bar.cpp src/key_bindings.c src/screen_main.c
+msgid "Mic Shy"
+msgstr ""
+
+#: src/apps_menu.c
+msgid "Voice practice"
+msgstr ""
+
+#: src/dialog_mic_shy.c
+msgid "Contact"
+msgstr ""
+
+#: src/dialog_mic_shy.c
+msgid "Repeat"
+msgstr ""
+
+#: src/dialog_mic_shy.c
+msgid "Listen to the other station"
+msgstr ""
+
+#: src/dialog_mic_shy.c
+msgid "Recording... Release the radio PTT when done"
+msgstr ""
+
+#: src/dialog_mic_shy.c
+msgid "Listen, hold the radio PTT to try again, or press Next"
+msgstr ""
+
+#: src/dialog_mic_shy.c
+msgid "Playing your reply"
+msgstr ""
+
+#: src/dialog_mic_shy.c
+msgid "Hold the radio PTT and speak into the hand mic"
+msgstr ""
+
+#: src/dialog_mic_shy.c
+#, c-format
+msgid "Turn %d/%d"
+msgstr ""
+
+#: src/dialog_mic_shy.c
+msgid "You call first"
+msgstr ""
+
+#: src/dialog_mic_shy.c
+msgid "You"
+msgstr ""
+
+#: src/dialog_mic_shy.c
+msgid "Use only the radio PTT. The hand mic PTT can transmit."
+msgstr ""
+
+#: src/key_bindings.c
+msgid "APP Mic Shy"
+msgstr ""
+
+#: src/mic_shy.c
+msgid "First contact"
+msgstr ""
+
+#: src/mic_shy.c
+msgid "Name and town"
+msgstr ""
+
+#: src/mic_shy.c
+msgid "Call CQ"
+msgstr ""
+
+#: src/mic_shy.c
+msgid "No audio. Hold the radio PTT a little longer."
+msgstr ""
+
+#: src/mic_shy.c
+msgid "Very quiet. Check the hand mic and try again."
+msgstr ""
+
+#: src/mic_shy.c
+msgid "Speech unavailable. Hold the radio PTT to reply."
+msgstr ""
+
+#: src/mic_shy.c
+msgid "Cannot play recording"
+msgstr ""
+
+#: src/mic_shy.c
+msgid "Practice paused. Release the hand mic PTT."
+msgstr ""
+
+#: src/mic_shy.c
+msgid "20 second limit. Release the radio PTT."
+msgstr ""
+
+#: src/mic_shy.c
+msgid "Radio busy. Reopen Mic Shy on receive."
+msgstr ""
+
+#: src/mic_shy.c
+msgid "Stop the voice link and reopen Mic Shy."
+msgstr ""
+
+#: src/mic_shy.c
+msgid "No memory for recording"
+msgstr ""
+
+#: src/radio.c
+msgid "Mic Shy open"
+msgstr ""
+
 #: src/apps_menu.c
 msgid "Learn CW"
 msgstr "CW leren"
@@ -905,6 +1014,24 @@ msgstr ""
 #: src/band_plan.c
 msgid "US Technician"
 msgstr ""
+
+#: src/base_notice.c
+#, c-format
+msgid ""
+"The base's version is not known.\n"
+"%s has to be written first."
+msgstr ""
+"Versie van de basis onbekend.\n"
+"Schrijf eerst %s."
+
+#: src/base_notice.c
+#, c-format
+msgid ""
+"The base runs firmware %s.\n"
+"%s has to be written first."
+msgstr ""
+"De basis draait firmware %s.\n"
+"Schrijf eerst %s."
 
 #: src/birdie.c
 #, c-format
@@ -2077,7 +2204,7 @@ msgid "Cluster %s - %s"
 msgstr ""
 
 #: src/cluster_column.c src/dialog_cluster.c src/ft8_window.c src/knob_info.cpp
-#: src/radio_controls.cpp src/winlink_mail.c
+#: src/radio_controls.cpp src/settings_window.cpp src/winlink_mail.c
 msgid "All"
 msgstr "Alle"
 
@@ -2113,6 +2240,82 @@ msgstr "Matig"
 msgid "Poor"
 msgstr "Slecht"
 
+#: src/custom_markers.cpp src/settings_window.cpp
+msgid "Cannot read saved markers"
+msgstr ""
+
+#: src/custom_markers.cpp
+msgid "Too many markers"
+msgstr ""
+
+#: src/custom_markers.cpp
+msgid "Invalid marker"
+msgstr ""
+
+#: src/custom_markers.cpp
+msgid "Name must fit in 24 UTF-8 bytes"
+msgstr ""
+
+#: src/custom_markers.cpp
+msgid "Trim spaces and avoid = + - @ at start"
+msgstr ""
+
+#: src/custom_markers.cpp
+msgid "Use printable names"
+msgstr ""
+
+#: src/custom_markers.cpp
+msgid "Frequency already marked in this region"
+msgstr ""
+
+#: src/custom_markers.cpp
+msgid "Expected a marker list"
+msgstr ""
+
+#: src/custom_markers.cpp
+msgid "Invalid marker row"
+msgstr ""
+
+#: src/custom_markers.cpp
+msgid "Invalid marker fields"
+msgstr ""
+
+#: src/custom_markers.cpp
+msgid "Settings storage unavailable"
+msgstr ""
+
+#: src/custom_markers.cpp
+msgid "Markers changed. Reload before saving"
+msgstr ""
+
+#: src/custom_markers.cpp
+msgid "Cannot encode markers"
+msgstr ""
+
+#: src/custom_markers.cpp
+msgid "Check dial and region"
+msgstr ""
+
+#: src/custom_markers.cpp
+msgid "Marker list full"
+msgstr ""
+
+#: src/custom_markers.cpp
+msgid "Marker already exists"
+msgstr ""
+
+#: src/custom_markers.cpp src/settings_window.cpp
+msgid "Use 1 to 24 UTF-8 bytes"
+msgstr ""
+
+#: src/custom_markers.cpp
+msgid "Region changed. Close and try again"
+msgstr ""
+
+#: src/custom_markers.cpp
+msgid "Select a saved marker"
+msgstr ""
+
 #: src/cw_encoder.c
 msgid "tuned away"
 msgstr "weggedraaid"
@@ -2134,9 +2337,17 @@ msgid "key held 10 s"
 msgstr "sleutel 10 s vast"
 
 #: src/cw_encoder.c
+msgid "key held 19 s"
+msgstr "sleutel 19 s vast"
+
+#: src/cw_encoder.c
 #, c-format
-msgid "QRSS3 stopped: %s"
-msgstr "QRSS3 gestopt: %s"
+msgid "%s stopped: %s"
+msgstr "%s gestopt: %s"
+
+#: src/cw_encoder.c src/cw_messages.c
+msgid "Opera"
+msgstr ""
 
 #: src/cw_encoder.c
 #, c-format
@@ -2237,6 +2448,14 @@ msgstr ""
 
 #: src/cw_messages.c
 msgid ""
+"Opera\n"
+"On"
+msgstr ""
+"Opera\n"
+"Aan"
+
+#: src/cw_messages.c
+msgid ""
 "QRSS3\n"
 "On"
 msgstr ""
@@ -2245,10 +2464,18 @@ msgstr ""
 
 #: src/cw_messages.c
 msgid ""
-"QRSS3\n"
+"QRSS6\n"
+"On"
+msgstr ""
+"QRSS6\n"
+"Aan"
+
+#: src/cw_messages.c
+msgid ""
+"QRSS\n"
 "Off"
 msgstr ""
-"QRSS3\n"
+"QRSS\n"
 "Uit"
 
 #: src/cw_messages.c
@@ -2293,6 +2520,13 @@ msgstr ""
 "gestopt"
 
 #: src/cw_messages.c
+#, c-format
+msgid ""
+"Opera\n"
+"OP%i"
+msgstr ""
+
+#: src/cw_messages.c
 msgid ""
 "Freq\n"
 "30/80 m"
@@ -2307,18 +2541,23 @@ msgstr ""
 
 #: src/cw_messages.c
 #, c-format
+msgid "CW KEYER - #%06x Opera OP%i#"
+msgstr ""
+
+#: src/cw_messages.c
+#, c-format
 msgid "CW KEYER - #%06x %i WPM#"
 msgstr ""
 
 #: src/cw_messages.c
 #, c-format
-msgid "CW KEYER - #%06x QRSS3 %s MHz#"
+msgid "CW KEYER - #%06x %s %s MHz#"
 msgstr ""
 
 #: src/cw_messages.c
 #, c-format
-msgid "CW KEYER - #%06x QRSS3: 30 m or 80 m#"
-msgstr "CW KEYER - #%06x QRSS3: 30 m of 80 m#"
+msgid "CW KEYER - #%06x %s: 30 m or 80 m#"
+msgstr "CW KEYER - #%06x %s: 30 m of 80 m#"
 
 #: src/cw_messages.c
 #, c-format
@@ -2386,8 +2625,20 @@ msgid "New: write the first message"
 msgstr "Nieuw: schrijf het eerste bericht"
 
 #: src/cw_messages.c
+msgid ""
+"Opera cannot send\n"
+"this callsign"
+msgstr ""
+"Opera kan deze\n"
+"roepnaam niet zenden"
+
+#: src/cw_messages.c
 msgid "On 30 m or 80 m only"
 msgstr "Alleen op 30 m of 80 m"
+
+#: src/cw_messages.c
+msgid "Your callsign only"
+msgstr "Alleen je roepnaam"
 
 #: src/cw_messages.c
 #, c-format
@@ -2397,22 +2648,22 @@ msgstr "Venster %s-%s"
 #: src/cw_messages.c
 #, c-format
 msgid ""
-"About %.0f s in QRSS3\n"
+"About %.0f s in %s\n"
 "Beacon: %s\n"
 "%s"
 msgstr ""
-"Ongeveer %.0f s in QRSS3\n"
+"Ongeveer %.0f s in %s\n"
 "Baken: %s\n"
 "%s"
 
 #: src/cw_messages.c
 #, c-format
 msgid ""
-"About %.0f min in QRSS3\n"
+"About %.0f min in %s\n"
 "Beacon: %s\n"
 "%s"
 msgstr ""
-"Ongeveer %.0f min in QRSS3\n"
+"Ongeveer %.0f min in %s\n"
 "Baken: %s\n"
 "%s"
 
@@ -2444,33 +2695,43 @@ msgid "Empty message"
 msgstr "Leeg bericht"
 
 #: src/cw_messages.c
-msgid "QRSS3: in CW or CW-R only"
-msgstr "QRSS3: alleen in CW of CW-R"
-
-#: src/cw_messages.c
-msgid "QRSS3: on 30 m or 80 m only"
-msgstr "QRSS3: alleen op 30 m of 80 m"
-
-#: src/cw_messages.c
-msgid "QRSS3: split or TX shift on"
-msgstr "QRSS3: split of TX-shift aan"
+#, c-format
+msgid "Opera cannot send %s"
+msgstr "Opera kan %s niet zenden"
 
 #: src/cw_messages.c
 #, c-format
-msgid "QRSS3: XIT is set (%+i Hz)"
-msgstr "QRSS3: XIT staat aan (%+i Hz)"
+msgid "%s: in CW or CW-R only"
+msgstr "%s: alleen in CW of CW-R"
+
+#: src/cw_messages.c
+#, c-format
+msgid "%s: on 30 m or 80 m only"
+msgstr "%s: alleen op 30 m of 80 m"
+
+#: src/cw_messages.c
+#, c-format
+msgid "%s: split or TX shift on"
+msgstr "%s: split of TX-shift aan"
+
+#: src/cw_messages.c
+#, c-format
+msgid "%s: XIT is set (%+i Hz)"
+msgstr "%s: XIT staat aan (%+i Hz)"
 
 #: src/cw_messages.c src/radio.c
 msgid "No TX"
 msgstr "Geen TX"
 
 #: src/cw_messages.c
-msgid "QRSS3: frequency locked"
-msgstr "QRSS3: frequentie vergrendeld"
+#, c-format
+msgid "%s: frequency locked"
+msgstr "%s: frequentie vergrendeld"
 
 #: src/cw_messages.c
-msgid "QRSS3: not started"
-msgstr "QRSS3: niet gestart"
+#, c-format
+msgid "%s: not started"
+msgstr "%s: niet gestart"
 
 #: src/cw_messages.c
 msgid "Press Delete again to delete the message"
@@ -3963,6 +4224,16 @@ msgstr ""
 
 #: src/dialog_field.c
 msgid ""
+"Mountain\n"
+"Activity"
+msgstr ""
+
+#: src/dialog_field.c
+msgid "PEAK"
+msgstr ""
+
+#: src/dialog_field.c
+msgid ""
 "Lakes and\n"
 "Lagoons"
 msgstr ""
@@ -4387,6 +4658,54 @@ msgid "BAND\tACTIVITY\t\tSPOTS\tRBN\tHEARD YOU\t"
 msgstr "BAND\tACTIVITEIT\t\tSPOTS\tRBN\tHOORDE JE\t"
 
 #: src/dialog_field.c
+msgid "Competitions"
+msgstr ""
+
+#: src/dialog_field.c
+msgid ""
+"Contest\n"
+"calendar"
+msgstr ""
+
+#: src/dialog_field.c
+msgid "No contests saved for the next 8 days"
+msgstr ""
+
+#: src/dialog_field.c
+#, c-format
+msgid "Last sync %s UTC"
+msgstr ""
+
+#: src/dialog_field.c
+msgid "No calendar saved"
+msgstr ""
+
+#: src/dialog_field.c
+msgid "Press Sync while online"
+msgstr ""
+
+#: src/dialog_field.c
+msgid "Syncing contests..."
+msgstr ""
+
+#: src/dialog_field.c
+#, c-format
+msgid "Contest sync failed: %s"
+msgstr ""
+
+#: src/dialog_field.c
+msgid "8 DAYS"
+msgstr ""
+
+#: src/dialog_field.c
+msgid "WA7BNM Contest Calendar"
+msgstr ""
+
+#: src/dialog_field.c
+msgid "\tSTART UTC\tEND UTC\tCONTEST"
+msgstr ""
+
+#: src/dialog_field.c
 #, c-format
 msgid "%s LOGBOOK  %s  #FF2020 TEST#"
 msgstr "%s LOGBOEK  %s  #FF2020 TEST#"
@@ -4574,8 +4893,8 @@ msgstr ", nieuwe poging %d van 5"
 
 #: src/dialog_field.c
 #, c-format
-msgid "Lists: %d POTA, %d SOTA, %d WWBOTA, %d HOTA, %d WWFF, %d TOTA, %d WCA, %d MOTA, %d LH, %d LLOTA"
-msgstr "Lijsten: %d POTA, %d SOTA, %d WWBOTA, %d HOTA, %d WWFF, %d TOTA, %d WCA, %d MOTA, %d LH, %d LLOTA"
+msgid "Lists: %d POTA %d SOTA %d WWBOTA %d HOTA %d WWFF %d TOTA %d WCA %d MOTA %d LH %d LLOTA %d GMA"
+msgstr "Lijsten: %d POTA %d SOTA %d WWBOTA %d HOTA %d WWFF %d TOTA %d WCA %d MOTA %d LH %d LLOTA %d GMA"
 
 #: src/dialog_field.c
 #, c-format
@@ -4856,7 +5175,7 @@ msgid "%d aircraft   %d km"
 msgstr "%d vliegtuigen   %d km"
 
 #: src/dialog_flights.c
-msgid "airplanes.live, adsb.lol (ODbL)"
+msgid "adsb.lol (ODbL)"
 msgstr ""
 
 #: src/dialog_flights.c
@@ -5000,7 +5319,7 @@ msgstr "geen - koptelefoon, TCI of de browser"
 msgid "   last over: "
 msgstr "   laatste over: "
 
-#: src/dialog_freedv.c
+#: src/dialog_field.c src/dialog_freedv.c
 msgid "Sync"
 msgstr ""
 
@@ -5415,7 +5734,7 @@ msgstr "DX-call:"
 msgid "QSO cleared"
 msgstr "QSO gewist"
 
-#: src/dialog_meteo.c
+#: src/dialog_field.c src/dialog_meteo.c
 msgid "Now"
 msgstr "Nu"
 
@@ -6266,6 +6585,23 @@ msgstr ""
 "Slot:\n"
 "Uit"
 
+#: src/dialog_svx.c
+msgid ""
+"Profile:\n"
+"None"
+msgstr ""
+"Profiel:\n"
+"Geen"
+
+#: src/dialog_svx.c
+#, c-format
+msgid ""
+"Profile:\n"
+"%.*s"
+msgstr ""
+"Profiel:\n"
+"%.*s"
+
 #: src/dialog_svx.c src/dialog_zello.c
 msgid ""
 "Talk via:\n"
@@ -6289,6 +6625,14 @@ msgid ""
 msgstr ""
 "SVX>RF:\n"
 "Uit"
+
+#: src/dialog_svx.c
+msgid ""
+"SVX>RF:\n"
+"Not on V2"
+msgstr ""
+"SVX>RF:\n"
+"Niet op V2"
 
 #: src/dialog_svx.c
 msgid ""
@@ -6411,6 +6755,10 @@ msgid "link is on"
 msgstr "link staat aan"
 
 #: src/dialog_svx.c
+msgid "SVX to RF: not from a V2 reflector, which is not encrypted: others could key your radio"
+msgstr "SVX naar RF: niet vanaf een V2-reflector, die is niet versleuteld: anderen zouden je radio kunnen laten zenden"
+
+#: src/dialog_svx.c
 msgid "SVX to RF"
 msgstr "SVX naar RF"
 
@@ -6457,6 +6805,10 @@ msgstr "SVX-link: de CW-ID mag uit waar je vergunning een onbemand station zonde
 #: src/dialog_svx.c
 msgid "Not set up: the radio's web page, SVXConnect"
 msgstr "Niet ingesteld: webpagina van de radio, SVXConnect"
+
+#: src/dialog_svx.c
+msgid "Press Profile to choose a reflector"
+msgstr "Druk op Profiel om een reflector te kiezen"
 
 #: src/dialog_svx.c
 msgid "No talkgroups yet"
@@ -6533,6 +6885,26 @@ msgid "Certificate not valid yet: is the radio's clock right?"
 msgstr "Certificaat nog niet geldig: staat de klok van de radio juist?"
 
 #: src/dialog_svx.c
+msgid "No auth key: set it on the web page (SVXConnect)"
+msgstr "Geen auth key: stel hem in op de webpagina (SVXConnect)"
+
+#: src/dialog_svx.c
+msgid "The auth key does not fit: set it again on the web page"
+msgstr "De auth key past niet: stel hem opnieuw in op de webpagina"
+
+#: src/dialog_svx.c
+msgid "V2: auth key, not encrypted"
+msgstr "V2: auth key, niet versleuteld"
+
+#: src/dialog_svx.c
+msgid "V3: certificate, encrypted"
+msgstr "V3: certificaat, versleuteld"
+
+#: src/dialog_svx.c
+msgid "This profile is gone from the web page: choose another"
+msgstr "Dit profiel staat niet meer op de webpagina: kies een ander"
+
+#: src/dialog_svx.c
 msgid "Set up the reflector on the radio's web page: SVXConnect"
 msgstr "Stel de reflector in op de webpagina van de radio: SVXConnect"
 
@@ -6553,6 +6925,10 @@ msgid "nodes"
 msgstr ""
 
 #: src/dialog_svx.c
+msgid "not encrypted"
+msgstr "niet versleuteld"
+
+#: src/dialog_svx.c
 msgid "Connecting to the reflector"
 msgstr "Verbinden met de reflector"
 
@@ -6571,6 +6947,10 @@ msgstr "spreek in de handmicro"
 #: src/dialog_svx.c
 msgid "No audio: talking on SVXConnect uses the hand mic"
 msgstr "Geen audio: praten op SVXConnect gebruikt de handmicro"
+
+#: src/dialog_svx.c
+msgid "MFK: choose a profile, press it to use it. Profile or ESC: back"
+msgstr "MFK: kies een profiel, druk om het te gebruiken. Profiel of ESC: terug"
 
 #: src/dialog_svx.c
 msgid "Choose a talkgroup with the MFK to talk on it"
@@ -6595,6 +6975,20 @@ msgstr "SVXConnect: stel eerst de reflector in op de webpagina van de radio"
 #: src/dialog_svx.c
 msgid "SVXConnect: the helper could not start"
 msgstr "SVXConnect: het hulpprogramma kon niet starten"
+
+#: src/dialog_svx.c
+#, c-format
+msgid "Over to %s"
+msgstr "Over naar %s"
+
+#: src/dialog_svx.c
+#, c-format
+msgid "%s: press Connect"
+msgstr "%s: druk op Verbinden"
+
+#: src/dialog_svx.c
+msgid "SVXConnect: choose a profile first"
+msgstr "SVXConnect: kies eerst een profiel"
 
 #: src/dialog_svx.c
 msgid "listened to only, not switchable (web page)"
@@ -6662,7 +7056,7 @@ msgstr "Opgeslagen"
 msgid "None: RX only"
 msgstr "Geen: alleen RX"
 
-#: src/dialog_wspr.c
+#: src/dialog_wspr.c src/settings_window.cpp
 msgid "None"
 msgstr "Geen"
 
@@ -7606,9 +8000,13 @@ msgstr "http://%s.local, in een browser op hetzelfde netwerk"
 msgid "Web configurator"
 msgstr "Webconfigurator"
 
-#: src/first_start.c src/knob_info.cpp
-msgid "Manual"
+#: src/first_start.c
+msgid "User manual"
 msgstr "Handleiding"
+
+#: src/knob_info.cpp
+msgid "Manual"
+msgstr "Handmatig"
 
 #: src/first_start.c
 msgid "github.com/Guru-RF/OpenX6X00, and a PDF with each release"
@@ -7675,6 +8073,15 @@ msgstr ""
 #: src/freq_entry.c
 msgid "Incorrect freq"
 msgstr "Foute freq."
+
+#: src/freq_entry.c
+#, c-format
+msgid "QO-100 on, dial %d.%03d MHz"
+msgstr "QO-100 aan, dial %d.%03d MHz"
+
+#: src/freq_entry.c
+msgid "Settings > General > QO-100"
+msgstr "Instellingen > Algemeen > QO-100"
 
 #: src/freq_entry.c
 msgid "Freq in MHz"
@@ -11330,6 +11737,112 @@ msgstr ""
 "Modus:\n"
 "NAVTEX"
 
+#: src/node.c
+msgid "Repeater off"
+msgstr "Repeater uit"
+
+#: src/node.c
+msgid "No TX here"
+msgstr "Hier geen TX"
+
+#: src/node.c
+msgid "The radio stopped the transmission"
+msgstr "De radio heeft de uitzending gestopt"
+
+#: src/node.c src/settings_window.cpp
+msgid "Repeater"
+msgstr ""
+
+#: src/node.c src/settings_window.cpp
+msgid "Reflector"
+msgstr ""
+
+#: src/node.c
+msgid "REPEATER"
+msgstr ""
+
+#: src/node.c
+msgid "The repeater's program does not start"
+msgstr "Het programma van de repeater start niet"
+
+#: src/node.c
+msgid "connecting"
+msgstr "verbinden"
+
+#: src/node.c
+#, c-format
+msgid "%s talks"
+msgstr "%s praat"
+
+#: src/node.c
+#, c-format
+msgid "%s, talkgroup %u"
+msgstr "%s, gespreksgroep %u"
+
+#: src/node_conf.c
+msgid "Not an address: a name, or a name:port"
+msgstr "Geen adres: een naam, of naam:poort"
+
+#: src/node_conf.c
+msgid "Letters, digits and - only, like ON0XXX-1"
+msgstr "Alleen letters, cijfers en -, zoals ON0XXX-1"
+
+#: src/node_conf.c
+msgid "Not a talkgroup: a number from 1 up"
+msgstr "Geen gespreksgroep: een getal vanaf 1"
+
+#: src/node_conf.c
+msgid "The password is too long"
+msgstr "Het wachtwoord is te lang"
+
+#: src/node_conf.c
+msgid "The password has a character that cannot be sent"
+msgstr "Het wachtwoord heeft een teken dat niet verzonden kan worden"
+
+#: src/node_conf.c
+msgid "That is too long"
+msgstr "Dat is te lang"
+
+#: src/node_conf.c
+msgid "The repeater's settings cannot be saved"
+msgstr "De instellingen van de repeater kunnen niet bewaard worden"
+
+#: src/node_rules.c
+msgid "On 4 m only through a transverter (Settings > General)"
+msgstr "Op 4 m alleen via een transverter (Instellingen > Algemeen)"
+
+#: src/node_rules.c
+msgid "The transmit frequency is not on 10 m, 8 m, 6 m or 4 m"
+msgstr "De zendfrequentie ligt niet in 10 m, 8 m, 6 m of 4 m"
+
+#: src/node_rules.c
+msgid "Only on 10 m, 8 m, 6 m and 4 m"
+msgstr "Alleen op 10 m, 8 m, 6 m en 4 m"
+
+#: src/node_rules.c
+msgid "Set the reflector's address first"
+msgstr "Stel eerst het adres van de reflector in"
+
+#: src/node_rules.c
+msgid "Set the talkgroup first"
+msgstr "Stel eerst de gespreksgroep in"
+
+#: src/node_rules.c
+msgid "Set the node callsign first"
+msgstr "Stel eerst de roepnaam van de node in"
+
+#: src/node_rules.c
+msgid "Set the squelch (SQL) first, it tells when a station is on"
+msgstr "Stel eerst de squelch (SQL) in, die geeft aan wanneer een station actief is"
+
+#: src/node_rules.c
+msgid "It transmits in LSB, USB, AM or FM only"
+msgstr "Zendt alleen in LSB, USB, AM of FM"
+
+#: src/node_rules.c
+msgid "Set your callsign first, it is sent as the CW ID"
+msgstr "Stel eerst je roepnaam in, die wordt als CW-ID gezonden"
+
 #: src/olivia_macro.c src/psk_macro.c
 msgid "CQ CQ CQ de <MYCALL> <MYCALL> <MYCALL> pse k"
 msgstr ""
@@ -11469,6 +11982,15 @@ msgid "TX power %0.0f W on battery"
 msgstr "Zendvermogen %0.0f W op batterij"
 
 #: src/radio.c
+#, c-format
+msgid "%s: QO-100 with two IFs"
+msgstr "%s: QO-100 met twee MF"
+
+#: src/radio.c
+msgid "Use the radio's PTT key"
+msgstr "Gebruik de PTT-toets van de radio"
+
+#: src/radio.c
 msgid "base: its pins or its line could not be opened"
 msgstr "basis: pinnen of lijn konden niet geopend worden"
 
@@ -11495,13 +12017,41 @@ msgid "base: TEST ONLY base, compressor and CESSB off, TX filter 300-3000 Hz"
 msgstr "basis: basis ALLEEN VOOR TESTS, compressor en CESSB uit, TX-filter 300-3000 Hz"
 
 #: src/radio.c
+msgid "X6200: no reception on that IF"
+msgstr "X6200: geen ontvangst op die MF"
+
+#: src/radio.c
+msgid "X6200 needs WR12 on HOST for it"
+msgstr "X6200 heeft WR12 op HOST nodig"
+
+#: src/radio.c
+msgid "X6100 receives only to 55 MHz"
+msgstr "X6100 ontvangt maar tot 55 MHz"
+
+#: src/radio.c
+msgid "X6200 transmits only to 55 MHz"
+msgstr "X6200 zendt maar tot 55 MHz"
+
+#: src/radio.c
+msgid "X6100 transmits only to 55 MHz"
+msgstr "X6100 zendt maar tot 55 MHz"
+
+#: src/radio.c
 msgid "Speaker always off: Settings > Audio"
 msgstr "Luidspreker altijd uit: Instellingen > Audio"
+
+#: src/radio.c
+msgid "No tuner on QO-100"
+msgstr "Geen tuner op QO-100"
 
 #: src/radio.c
 #, c-format
 msgid "No tuner: %.1f W transverter"
 msgstr "Geen tuner: %.1f W transverter"
+
+#: src/radio.c
+msgid "No SWR scan on QO-100"
+msgstr "Geen SWR-scan op QO-100"
 
 #: src/radio.c
 #, c-format
@@ -11582,6 +12132,10 @@ msgstr "Batterij %d%%: nog ongeveer %d min"
 #, c-format
 msgid "Battery %d%%"
 msgstr "Batterij %d%%"
+
+#: src/radio.c
+msgid "Battery level falling on DC"
+msgstr ""
 
 #: src/radio.c
 #, c-format
@@ -11927,6 +12481,10 @@ msgstr "Koppelcode: #ffb020 %s#  (2 min)"
 msgid "Pairing paused %d min: three wrong codes. Settings > General > BROWSER REMOTE > Pair code gives one now"
 msgstr "Koppelen %d min gepauzeerd: drie foute codes. Instellingen > Algemeen > BROWSER-BEDIENING > Koppelcode geeft er nu een"
 
+#: src/remote_server.c src/screen_main.c
+msgid "No bands available. Check Band group"
+msgstr ""
+
 #: src/remote_server.c
 msgid "mode: not on this radio"
 msgstr "modus: niet op deze radio"
@@ -12042,6 +12600,18 @@ msgstr ""
 #, c-format
 msgid "%g Bd, %i Hz, Reverse %s"
 msgstr "%g Bd, %i Hz, omgekeerd %s"
+
+#: src/rtty_send.c
+msgid ""
+"Dial:\n"
+"Mark"
+msgstr ""
+
+#: src/rtty_send.c
+msgid ""
+"Dial:\n"
+"Carrier"
+msgstr ""
 
 #: src/rtty_send.c
 #, c-format
@@ -12265,12 +12835,13 @@ msgstr "Volledig scherm: niet boven een app"
 
 #: src/screen_main.c
 #, c-format
-msgid "Low battery, DC IN under %d V! Turning off in 30s."
-msgstr "Batterij bijna leeg, DC IN onder %d V! Uitschakelen over 30 s."
+msgid "Low battery, DC IN under %d V! Turning off in %ds."
+msgstr "Batterij bijna leeg, DC IN onder %d V! Uitschakelen over %d s."
 
 #: src/screen_main.c
-msgid "Low battery! Turning off in 30s."
-msgstr "Batterij bijna leeg! Uitschakelen over 30 s."
+#, c-format
+msgid "Low battery! Turning off in %ds."
+msgstr "Batterij bijna leeg! Uitschakelen over %d s."
 
 #: src/screen_rec.c
 #, c-format
@@ -12709,6 +13280,27 @@ msgid "TX shift %s, kHz"
 msgstr "TX-shift %s, kHz"
 
 #: src/settings_window.cpp
+#, c-format
+msgid ""
+"Dial %d.%03d\n"
+"to %d.%03d MHz"
+msgstr ""
+"Dial %d.%03d\n"
+"tot %d.%03d MHz"
+
+#: src/settings_window.cpp
+msgid "RX IF of 10489.500, MHz"
+msgstr "RX-MF van 10489.500, MHz"
+
+#: src/settings_window.cpp
+msgid "TX IF of 2400.000, MHz"
+msgstr "TX-MF van 2400.000, MHz"
+
+#: src/settings_window.cpp
+msgid "Satellite frequencies"
+msgstr "Satellietfrequenties"
+
+#: src/settings_window.cpp
 msgid "Spectrum"
 msgstr "Spectrum"
 
@@ -12853,7 +13445,7 @@ msgstr "Lettertype"
 
 #: src/settings_window.cpp
 msgid ""
-" Sony Sketch \n"
+" Hack \n"
 " Roboto \n"
 " DejaVu"
 msgstr ""
@@ -13076,6 +13668,50 @@ msgid "Forget all"
 msgstr "Alles vergeten"
 
 #: src/settings_window.cpp
+msgid "Not set"
+msgstr "Niet ingesteld"
+
+#: src/settings_window.cpp
+msgid "Password set"
+msgstr "Wachtwoord ingesteld"
+
+#: src/settings_window.cpp
+msgid "Off: nothing is keyed, nothing is sent"
+msgstr "Uit: zendt niets, verstuurt niets"
+
+#: src/settings_window.cpp
+msgid "Not confirmed"
+msgstr "Niet bevestigd"
+
+#: src/settings_window.cpp
+msgid "Confirmed"
+msgstr "Bevestigd"
+
+#: src/settings_window.cpp
+msgid "None yet"
+msgstr "Nog geen"
+
+#: src/settings_window.cpp
+msgid "Turn the repeater on first"
+msgstr "Zet eerst de repeater aan"
+
+#: src/settings_window.cpp
+msgid "The reflector showed no CA yet"
+msgstr "De reflector heeft nog geen CA getoond"
+
+#: src/settings_window.cpp
+msgid "Does the sysop give this SHA-256?"
+msgstr "Geeft de sysop deze SHA-256?"
+
+#: src/settings_window.cpp
+msgid "SHA-256 of the CA you confirmed"
+msgstr "SHA-256 van de bevestigde CA"
+
+#: src/settings_window.cpp
+msgid "Yes, it is the same"
+msgstr "Ja, het is dezelfde"
+
+#: src/settings_window.cpp
 msgid "no client"
 msgstr "geen client"
 
@@ -13193,6 +13829,18 @@ msgid "Not a place: degrees (50.85, 4.35) or a locator (JO20ft)"
 msgstr "Geen plaats: graden (50.85, 4.35) of een locator (JO20ft)"
 
 #: src/settings_window.cpp
+msgid "Name or address, :port if not 5300"
+msgstr "Naam of adres, :poort indien niet 5300"
+
+#: src/settings_window.cpp
+msgid "Empty: the station's callsign"
+msgstr "Leeg: de roepnaam van het station"
+
+#: src/settings_window.cpp
+msgid "Empty: a certificate"
+msgstr "Leeg: een certificaat"
+
+#: src/settings_window.cpp
 msgid "Auto ("
 msgstr ""
 
@@ -13242,6 +13890,14 @@ msgstr ""
 " VS "
 
 #: src/settings_window.cpp
+msgid "Default (no filter)"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Band group"
+msgstr ""
+
+#: src/settings_window.cpp
 msgid "First-start guide"
 msgstr "Eerste-startgids"
 
@@ -13256,6 +13912,14 @@ msgstr "Aparte VFO's"
 #: src/settings_window.cpp
 msgid "Mode from band plan"
 msgstr "Modus uit bandplan"
+
+#: src/settings_window.cpp
+msgid "Band keys follow current mode"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Main dial follows mode"
+msgstr ""
 
 #: src/settings_window.cpp
 msgid "S-METER CALIBRATION"
@@ -13328,6 +13992,62 @@ msgid "Zone"
 msgstr "Zone"
 
 #: src/settings_window.cpp
+msgid "Only for a modified battery pack"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Enable 10 W"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid ""
+"Off\n"
+"Transmit, from the reflector\n"
+"Receive, to the reflector\n"
+"Simplex, both in turn"
+msgstr ""
+"Uit\n"
+"Zenden, van de reflector\n"
+"Ontvangen, naar de reflector\n"
+"Simplex, beide om beurten"
+
+#: src/settings_window.cpp
+msgid "Reflector's CA"
+msgstr "CA van de reflector"
+
+#: src/settings_window.cpp
+msgid "Show"
+msgstr "Tonen"
+
+#: src/settings_window.cpp
+msgid "Node callsign"
+msgstr "Roepnaam node"
+
+#: src/settings_window.cpp
+msgid "The station's"
+msgstr "Die van het station"
+
+#: src/settings_window.cpp
+msgid "Talkgroup"
+msgstr "Gespreksgroep"
+
+#: src/settings_window.cpp
+msgid "None: a certificate"
+msgstr "Geen: een certificaat"
+
+#: src/settings_window.cpp
+msgid "TX time limit"
+msgstr "TX-tijdslimiet"
+
+#: src/settings_window.cpp
+msgid "CW ID every, 0 none"
+msgstr "CW-ID elke, 0 geen"
+
+#: src/settings_window.cpp
+msgid "CTCSS tone, FM"
+msgstr "CTCSS-toon, FM"
+
+#: src/settings_window.cpp
 msgid "STATION"
 msgstr ""
 
@@ -13350,6 +14070,10 @@ msgstr "BEDIENING"
 #: src/settings_window.cpp
 msgid "Accel. onset"
 msgstr "Versn.-drempel"
+
+#: src/settings_window.cpp
+msgid "10 W - modified pack only"
+msgstr ""
 
 #: src/settings_window.cpp
 msgid "Per band S-meter cal"
@@ -13382,6 +14106,10 @@ msgstr "TCI-SERVER"
 #: src/settings_window.cpp
 msgid "BROWSER REMOTE"
 msgstr "BROWSER-BEDIENING"
+
+#: src/settings_window.cpp
+msgid "SVXLINK REPEATER"
+msgstr "SVXLINK-REPEATER"
 
 #: src/settings_window.cpp
 msgid "TEXT LOG"
@@ -13907,6 +14635,97 @@ msgid "S-METER"
 msgstr ""
 
 #: src/settings_window.cpp
+msgid "Region changed. Reopen markers"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Confirm?"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Marker deleted"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Marker saved"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Saved. Custom markers off"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "CUSTOM MARKERS"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Marker"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Frequency (Hz)"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Use dial"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Show in"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid ""
+"All regions\n"
+"Region 1\n"
+"Region 2\n"
+"Region 3"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Colour"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid ""
+"Yellow\n"
+"Green\n"
+"Orange\n"
+"Pink\n"
+"Blue\n"
+"White"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Reload"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Marker saved. Custom markers off"
+msgstr ""
+
+#: src/settings_window.cpp
+#, c-format
+msgid "Frequency (Hz)    Dial step %s"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Edit marker"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Delete marker?"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "All regions"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Custom markers hidden"
+msgstr ""
+
+#: src/settings_window.cpp
 msgid "BACKLIGHT"
 msgstr "SCHERMVERLICHTING"
 
@@ -13991,12 +14810,32 @@ msgid "WATERFALL"
 msgstr "WATERVAL"
 
 #: src/settings_window.cpp
+msgid "Cursor"
+msgstr "Cursor"
+
+#: src/settings_window.cpp
 msgid "Smooth scroll"
 msgstr "Vloeiend scrollen"
 
 #: src/settings_window.cpp
 msgid "MAIN SCREEN"
 msgstr "HOOFDSCHERM"
+
+#: src/settings_window.cpp
+msgid "Calling marks"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Custom markers"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Edit markers"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Hold VOL to mark"
+msgstr ""
 
 #: src/settings_window.cpp
 msgid "Cluster spots"
@@ -14009,6 +14848,10 @@ msgstr "Clusterkolom"
 #: src/settings_window.cpp
 msgid "Broadcast names"
 msgstr "Omroepnamen"
+
+#: src/settings_window.cpp
+msgid "Band name from list"
+msgstr ""
 
 #: src/settings_window.cpp
 msgid "S-meter type"
@@ -14080,6 +14923,10 @@ msgstr ""
 " % + V "
 
 #: src/settings_window.cpp
+msgid "Low external voltage"
+msgstr "Lage externe spanning"
+
+#: src/settings_window.cpp
 msgid "Frequency"
 msgstr "Frequentie"
 
@@ -14094,6 +14941,20 @@ msgid ""
 msgstr ""
 " Spectrum \n"
 " Frequentiebalk "
+
+#: src/settings_window.cpp
+msgid "CW bar position"
+msgstr "Positie CW-balkjes"
+
+#: src/settings_window.cpp
+msgid ""
+" Top \n"
+" Middle \n"
+" Bottom "
+msgstr ""
+" Boven \n"
+" Midden \n"
+" Onder "
 
 #: src/settings_window.cpp
 msgid "INTERFACE"
@@ -14296,6 +15157,18 @@ msgstr ""
 #: src/settings_window.cpp
 msgid "Network name"
 msgstr "Netwerknaam"
+
+#: src/settings_window.cpp
+msgid "Enter name"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "New at dial"
+msgstr ""
+
+#: src/settings_window.cpp
+msgid "Enter a positive frequency in Hz"
+msgstr ""
 
 #: src/settings_window.cpp
 msgid "Name"
@@ -14559,6 +15432,16 @@ msgstr "v%s is uit; de kaartimage brengt %s"
 #, c-format
 msgid "v%s is available. Install downloads it and restarts the radio software."
 msgstr "v%s is beschikbaar. Installeren downloadt ze en herstart de radiosoftware."
+
+#: src/settings_window.cpp
+#, c-format
+msgid "v%s is out, its update for this radio is not there yet. Check again later."
+msgstr ""
+
+#: src/settings_window.cpp
+#, c-format
+msgid "v%s has no update for this radio."
+msgstr ""
 
 #: src/settings_window.cpp
 msgid "Install"
@@ -16838,8 +17721,22 @@ msgstr "Luisteren: Pat beantwoordt een station dat %s peer-to-peer (P2P) oproept
 
 #: src/winlink_mail.c
 #, c-format
+msgid ""
+"Heard: %s\n"
+"Last call: %s"
+msgstr ""
+"Gehoord: %s\n"
+"Laatste oproep: %s"
+
+#: src/winlink_mail.c
+#, c-format
 msgid "Last call: %s"
 msgstr "Laatste oproep: %s"
+
+#: src/winlink_mail.c
+#, c-format
+msgid "Heard: %s"
+msgstr "Gehoord: %s"
 
 #: src/winlink_mail.c
 msgid "Only with you at the radio: listening ends as this app closes or another opens, the dial or the mode changes, the screen goes dark, Winlink goes off or the radio restarts. Tune and set the power first: every check of a connection applies."
@@ -17084,6 +17981,22 @@ msgid ""
 "Off"
 msgstr ""
 "Luisteren:\n"
+"Uit"
+
+#: src/winlink_mail.c
+msgid ""
+"Monitor:\n"
+"On"
+msgstr ""
+"Monitor:\n"
+"Aan"
+
+#: src/winlink_mail.c
+msgid ""
+"Monitor:\n"
+"Off"
+msgstr ""
+"Monitor:\n"
 "Uit"
 
 #: src/winlink_mail.c

@@ -5,7 +5,9 @@
  *  supply every 0.4 s. Built as the X6100 (6.0 V) and as the X6200 (BOARD_X6200, 7.0 V): not before the readings
  *  count, at BAT_LOW three readings in a row, back off at BAT_HIGH, not on external power (on the X6200 12.0 V and
  *  more on DC IN); and on the X6200 #160's discharges, on battery and on a charger under 12 V, the power-off's 30 s
- *  and the save done before the base's own cut, and a supply close to 12.0 V or one that sags on TX. Then the
+ *  and the save done before the base's own cut, and a supply close to 12.0 V or one that sags on TX. The warning
+ *  apart from the power-off (bat_warn_reading, #500), at both radios' pace: with it on receive, none for a TX that sags
+ *  the battery and is over with the battery back up, after the TX when it is not, during one that goes on. Then the
  *  voltage's % (bat_watch_cap) on a 0.1 V step, and on external power (bat_watch_cap_ext) with a base that has lost
  *  count (#223), on a supply that does not hold the battery up too, and one that counts right.
  */
@@ -18,11 +20,17 @@
 #define READ_MS 400         /* radio.c: a reading every 12 packets, about 0.4 s */
 #define T0      1000000     /* the GUI's start, ms of the monotonic clock */
 #define OFF_MS  35000       /* from "Low battery!" to the radio off: the 30 s, then the charger, the save, the sync */
+#define CUT_MS  30000       /* the 30 s alone (screen_main.c) */
+#define FT8_TX  12640       /* an FT8 transmission, and the receive until the next */
+#define FT8_RX  17360
 #define NONE    (-1)
 
 static int         fails, checks;
 static bat_watch_t w;
+static bat_warn_t  warn;
+static long        warned;  /* when the warning came due in the last feed(), in ms into it, or NONE */
 static uint64_t    now;
+static long        read_ms = READ_MS;   /* a reading every */
 static bool        on_tx;   /* the readings feed() gives are on TX */
 static bool        no_bat;  /* and with the base's no battery */
 
@@ -37,30 +45,49 @@ static void check(bool ok, const char *what, long v) {
 /* A fresh start: the first reading at T0 */
 static void start(void) {
     memset(&w, 0, sizeof(w));
+    memset(&warn, 0, sizeof(warn));
     now    = T0;
     on_tx  = false;
     no_bat = false;
 }
 
-/* Readings every READ_MS for ms: when low first changed, in ms into the stretch, or NONE */
+/* Readings every read_ms for ms: when low first changed, in ms into the stretch, or NONE. The warning after each, as
+ * radio.c does */
 static long feed(uint8_t vbat, uint8_t vext, bool flag, bool charging, long ms) {
     long changed = NONE;
 
-    for (long t = 0; t < ms; t += READ_MS, now += READ_MS) {
+    warned = NONE;
+    for (long t = 0; t < ms; t += read_ms, now += read_ms) {
+        bool was = warn.due;
+
         if (bat_watch_reading(&w, vbat, vext, flag, charging, no_bat, on_tx, now) && changed == NONE) {
             changed = t;
+        }
+        if (bat_warn_reading(&warn, &w, on_tx, now) && !was && warned == NONE) {
+            warned = t;
         }
     }
     return changed;
 }
 
-/* One reading on receive as radio.c takes it, the flags with a supply: the % it shows, on battery bat_watch_cap's, on
- * external power bat_watch_cap_ext's; NONE before the readings count */
-static int pct(uint8_t vbat, uint8_t vext, uint8_t batcap) {
-    bat_watch_reading(&w, vbat, vext, vext >= BAT_NONE, vext >= BAT_NONE, false, false, now);
+/* The same on TX */
+static long feed_tx(uint8_t vbat, uint8_t vext, bool flag, bool charging, long ms) {
+    on_tx  = true;
+    long t = feed(vbat, vext, flag, charging, ms);
+    on_tx  = false;
+    return t;
+}
+
+/* The same sequence as radio.c, including the TX hold. */
+static int display(uint8_t vbat, uint8_t vext, uint8_t batcap, bool missing, bool tx) {
+    bat_watch_reading(&w, vbat, vext, vext >= BAT_NONE, vext >= BAT_NONE, missing, tx, now);
+    int cap = bat_watch_display(&w, vbat, batcap, tx, now);
     now += READ_MS;
-    if (!w.counts) return NONE;
-    return w.ext ? bat_watch_cap_ext(&w, vbat, batcap) : bat_watch_cap(&w, vbat, batcap);
+    return cap;
+}
+
+static int pct(uint8_t vbat, uint8_t vext, uint8_t batcap) {
+    return display(vbat, vext, batcap, false, false);
 }
 
 /* pct() for ms: the lowest and the highest % shown */
@@ -81,6 +108,128 @@ static void settled(uint8_t vbat, uint8_t vext) {
     feed(vbat, vext, vext >= BAT_NONE, false, BAT_SETTLE_MS + READ_MS);
     check(w.counts && !w.low, "the readings count after the settle", vbat);
 }
+
+/* The low battery's warning apart from its power-off (#500), with a reading every pace ms */
+static void warnings(long pace) {
+    long t, off = 2 * pace;     /* the power-off's third reading */
+    int  starts = 0, ends = 0, said = 0;
+
+    read_ms = pace;
+
+    /* On receive with the power-off, at the same reading, and once */
+    settled(BAT_LOW + 5, 0);
+    t = feed(BAT_LOW, 0, false, false, 5000);
+    check(t == off && warned == t, "at BAT_LOW on receive: the warning with the power-off", warned);
+    check(feed(BAT_LOW + 1, 0, false, false, 20000) == NONE && warned == NONE && warn.due, "one step over: said once",
+          warned);
+    feed(BAT_HIGH, 0, false, false, pace);
+    check(!w.low && !warn.due, "at BAT_HIGH: no longer due", 0);
+
+    /* The report: FT8 with the battery well up on receive (the X6200 at 7.8 V), at BAT_LOW and under on each TX. The
+     * power-off starts at each and is called off after it, as before; no warning in 10 min */
+    settled(BAT_LOW + 8, 0);
+    for (int i = 0; i < 20; i++) {
+        starts += feed_tx(BAT_LOW - i % 3, 0, false, false, FT8_TX) == off && w.low;
+        said += warned != NONE;
+        ends += feed(BAT_LOW + 8, 0, false, false, FT8_RX) == 0 && !w.low;
+        said += warned != NONE;
+    }
+    check(starts == 20 && ends == 20, "FT8 that sags the battery to BAT_LOW: the power-off as before", starts + ends);
+    check(said == 0, "and no warning", said);
+
+    /* Coming back over two seconds, to BAT_HIGH and no further: none */
+    settled(BAT_HIGH, 0);
+    feed_tx(BAT_LOW, 0, false, false, FT8_TX);
+    feed(BAT_LOW, 0, false, false, 1000);
+    feed(BAT_HIGH - 1, 0, false, false, 1000);
+    check(w.low && !warn.due, "still down 2 s after the TX: not yet", 0);
+    check(feed(BAT_HIGH, 0, false, false, 5000) == 0 && warned == NONE, "then BAT_HIGH: no warning", warned);
+
+    /* The power-off started just after a TX that did not: the same wait */
+    feed_tx(BAT_LOW + 1, 0, false, false, 5000);
+    t = feed(BAT_LOW, 0, false, false, 3000);
+    check(t == off && w.low && warned == NONE, "at BAT_LOW just after a TX: the power-off, no warning yet", warned);
+    check(feed(BAT_HIGH, 0, false, false, 5000) == 0 && warned == NONE, "then BAT_HIGH: none", warned);
+
+    /* Keyed again before the 5 s are over: they start again */
+    said = 0;
+    for (int i = 0; i < 2; i++) {
+        feed_tx(BAT_LOW, 0, false, false, 3000);
+        said += warned != NONE;
+        feed(BAT_LOW, 0, false, false, 4000);
+        said += warned != NONE;
+    }
+    check(w.low && said == 0, "two short TX, 4 s after each: none", said);
+
+    /* Still down after a short TX, at BAT_LOW or a step under BAT_HIGH, where the power-off goes on: the warning 5 s
+     * after it. Called off by BAT_HIGH, the next TX holds it back again */
+    for (uint8_t v = BAT_LOW - 1; v < BAT_HIGH; v++) {
+        settled(BAT_LOW + 8, 0);
+        t = feed_tx(BAT_LOW, 0, false, false, 4000);
+        check(t == off && w.low && warned == NONE, "a TX at BAT_LOW: the power-off, no warning yet", warned);
+        check(feed(v, 0, false, false, 10000) == NONE && w.low && warned >= BAT_WARN_RX_MS - pace &&
+              warned < BAT_WARN_RX_MS, "still down after it: the warning 5 s after the TX", warned);
+        feed(BAT_HIGH, 0, false, false, 5000);
+        check(!w.low && !warn.due, "then BAT_HIGH: called off, no longer due", 0);
+        feed_tx(BAT_LOW, 0, false, false, 4000);
+        check(w.low && warned == NONE, "the next TX: held back again", warned);
+    }
+
+    /* Still down after an FT8 TX: the warning 15 s after the power-off started, 15 s before the radio is off */
+    settled(BAT_LOW + 8, 0);
+    uint64_t low_at = now + off;
+
+    t = feed_tx(BAT_LOW, 0, false, false, FT8_TX);
+    check(t == off && warned == NONE, "an FT8 TX at BAT_LOW: no warning yet", warned);
+    uint64_t rx_at = now;
+
+    feed(BAT_LOW, 0, false, false, 10000);
+    t = warned == NONE ? NONE : (long)(rx_at + warned - low_at);
+    check(t >= BAT_WARN_TX_MS && t < BAT_WARN_TX_MS + pace, "still down after it: the warning, 15 s left", t);
+
+    /* A TX that goes on (WSPR, SSTV, a long over), whose end the power-off does not wait for: during it, as late.
+     * From the last start: one reading at BAT_HIGH calls the power-off off */
+    settled(BAT_LOW + 8, 0);
+    t = feed_tx(BAT_LOW, 0, false, false, CUT_MS);
+    check(t == off && warned >= t + BAT_WARN_TX_MS && warned < t + BAT_WARN_TX_MS + pace,
+          "a TX that goes on: the warning 15 s after the power-off started", warned);
+    check(warned != NONE && t + CUT_MS - warned > 14000, "with more than 14 s left", t + CUT_MS - warned);
+    settled(BAT_LOW + 8, 0);
+    feed_tx(BAT_LOW, 0, false, false, 14000);
+    said = warned != NONE;
+    check(feed_tx(BAT_HIGH, 0, false, false, pace) == 0, "BAT_HIGH on TX: called off", 0);
+    feed_tx(BAT_LOW, 0, false, false, 14000);
+    check(w.low && said == 0 && warned == NONE, "14 s down on TX, twice: none", warned);
+
+#ifdef BOARD_X6200
+    /* On a supply that does not hold the battery up (#160), as on battery */
+    settled(BAT_LOW + 8, 118);
+    starts = said = 0;
+    for (int i = 0; i < 20; i++) {
+        starts += feed_tx(BAT_LOW, 116, true, true, FT8_TX) == off;
+        said += warned != NONE;
+        feed(BAT_LOW + 8, 118, true, true, FT8_RX);
+        said += warned != NONE;
+    }
+    check(starts == 20 && said == 0, "on 11.8 V, FT8 that sags the battery to 7.0 V: no warning", said);
+    feed_tx(BAT_LOW, 116, true, true, 4000);
+    check(feed(BAT_LOW, 118, true, true, 10000) == NONE && warned >= BAT_WARN_RX_MS - pace && warned < BAT_WARN_RX_MS,
+          "still at 7.0 V after a TX: the warning", warned);
+#endif
+    read_ms = READ_MS;
+}
+
+#ifdef BOARD_X6200
+/* Real readings continue between the minute samples. */
+static bool dc_minute(bat_dc_t *d, uint64_t ms, uint8_t cap) {
+    if (d->count) {
+        for (uint64_t t = d->last_ms + READ_MS; t < ms; t += READ_MS) {
+            bat_dc_falling(d, t, cap, true);
+        }
+    }
+    return bat_dc_falling(d, ms, cap, true);
+}
+#endif
 
 int main(void) {
     long t;
@@ -126,6 +275,9 @@ int main(void) {
     on_tx = false;
     check(feed(BAT_HIGH - 1, 0, false, false, 60000) == NONE && w.low, "the same from one step under BAT_HIGH: still low",
           0);
+
+    warnings(60);       /* the X6100's 12 packets, 5 ms each */
+    warnings(READ_MS);  /* the X6200's, 35 ms each */
 
     /* No battery, or none measured: never */
     settled(0, 138);
@@ -221,6 +373,7 @@ int main(void) {
     }
     check(low_on != NONE && low_on + OFF_MS < 120000 - 30000, "#160 on the charger at 11.6-11.8 V: off before the cut",
           low_on == NONE ? -1 : (120000 - low_on - OFF_MS) / 1000);
+    check(warned != NONE && warned == t, "#160 on the charger: said as the power-off starts", warned);
     printf("#160 on the charger: \"Low battery!\" %.1f s after the first reading, the radio off %ld s before the cut\n",
            low_on / 1000.0, (120000 - low_on - OFF_MS) / 1000);
 #else
@@ -248,6 +401,7 @@ int main(void) {
 
     check(low_at != NONE && low_at + OFF_MS < cut - 300000, "#160's discharge: off 5 min or more before the cut",
           low_at == NONE ? -1 : (cut - low_at - OFF_MS) / 1000);
+    check(w.low && warned == t, "#160's discharge: said as the power-off starts", warned);
     printf("#160's discharge: \"Low battery!\" %.1f s after the first 7.0 V, the radio off %ld s before the cut\n",
            (low_at - first70) / 1000.0, (cut - low_at - OFF_MS) / 1000);
 #else
@@ -404,6 +558,102 @@ int main(void) {
     start();
     pct_for(0, 138, 0, BAT_SETTLE_MS + READ_MS, &lo, &hi);
     check(pct(0, 138, 0) == 0, "no battery on a supply: the base's", 0);
+
+    /* A TX holds the preceding RX reading until exactly 30 s after the
+     * last TX sample. A change of supply always takes a fresh reading. */
+    settled(77, 120);
+    check(pct(77, 120, 60) == 60, "RX before TX", 0);
+    check(display(72, 120, 25, false, true) == 60, "hold through TX", 0);
+    uint64_t release = now - READ_MS + 30000;
+    while (now < release - READ_MS) pct(77, 120, 58);
+    check(pct(77, 120, 58) == 60, "hold before expiry", 0);
+    check(now == release && pct(77, 120, 58) == 58, "release after 30 seconds", 0);
+    display(72, 120, 25, false, true);
+    check(pct(77, 0, 55) == 55, "TX hold does not cross the supply change", 0);
+
+    /* A healthy gauge on DC, then the same voltage for a minute on battery.
+     * On the X6200 a power change alone must not select the X6100 curve. */
+    settled(76, 117);
+    check(pct(76, 117, 20) == 20, "on DC at 7.6 V, base at 20%", 0);
+    pct_for(76, 0, 20, 60000, &lo, &hi);
+#ifdef BOARD_X6200
+    check(lo == 20 && hi == 20, "unplug at 7.6 V: keep 20%", hi);
+    check(pct(77, 0, 19) == 19 && pct(76, 117, 19) == 19, "gauge changes and DC returns", 0);
+    check(pct(76, 0, 19) == 19 && pct(72, 0, 18) == 10, "keep the low-voltage caps", 0);
+    check(pct(71, 0, 17) == 3, "keep the last cap", 0);
+    check(pct(76, 0, 0) == 65, "a gauge at zero still gets the fallback", 0);
+
+    settled(76, 117);
+    check(pct(76, 117, 2) == 2 && pct(76, 0, 2) == 65, "a stuck gauge on DC still gets the fallback", 0);
+    settled(81, 117);
+    check(pct(81, 117, 68) == 68 && pct(83, 117, 69) == 69, "charging voltage alone cannot fill the pack", 0);
+    pct(0, 117, 0);
+    check(pct(78, 0, 40) == 80, "removing the pack clears the previous source", 0);
+
+    settled(76, 117);
+    pct(76, 117, 20);
+    check(pct(0, 0, 0) == NONE && pct(76, 0, 20) == 20, "one blank reading while unplugging", 0);
+    now += BAT_SAMPLE_GAP_MS + 1;
+    check(pct(76, 0, 20) == 65, "do not trust a prior pack after a long gap", 0);
+    settled(76, 117);
+    pct(76, 117, 20);
+    no_bat = true;
+    feed(76, 117, true, true, READ_MS);
+    no_bat = false;
+    check(pct(76, 0, 20) == 65, "an explicit removal clears the previous source", 0);
+
+    settled(77, 120);
+    pct(77, 120, 60);
+    display(72, 120, 25, false, true);
+    display(77, 120, 0, true, false);
+    check(pct(76, 120, 20) == 20 && pct(76, 0, 20) == 20, "replacement during a TX hold", 0);
+    check(pct(76, 0, 2) == 65, "gauge falls into the stuck range after unplug", 0);
+    display(76, 0, 10, false, true);
+    now += BAT_SAMPLE_GAP_MS + 1;
+    check(pct(76, 0, 50) == 50, "gap clears held percentage and voltage fallback", 0);
+
+    settled(83, 120);
+    check(pct(83, 120, 2) == 100, "voltage fallback before pack loss", 0);
+    display(0, 120, 0, false, false);
+    check(pct(77, 120, 20) == 20, "replacement does not inherit the voltage source", 0);
+    check(pct(77, 120, 255) == 20, "one bad gauge byte on DC", 0);
+    check(pct(77, 120, 101) == 73, "repeated bad gauge bytes use the voltage", 0);
+    check(pct(77, 120, 20) == 20 && pct(76, 0, 20) == 20, "real gauge resumes", 0);
+    check(pct(72, 0, 255) <= BAT_CAP_END_MAX, "bad byte at low voltage", 0);
+    check(pct(71, 0, 128) <= BAT_CAP_LAST_MAX, "bad byte at the last cap", 0);
+
+    /* A minute's worth of identical packets gives one sample. A gap or a
+     * source change starts a new window. A single gauge glitch cannot trip it. */
+    bat_dc_t dc = {0};
+    for (int i = 0; i <= BAT_DC_MINUTES; i++) {
+        uint64_t ms = T0 + i * 60000;
+        uint8_t level = 60 - i / 3;
+        bool falling = dc_minute(&dc, ms, level);
+        check(falling == (i == BAT_DC_MINUTES), "sustained loss on DC", i);
+        check(bat_dc_falling(&dc, ms + READ_MS, level, true) == falling, "between samples", i);
+    }
+    check(bat_dc_held_cap(&dc, 60) == 57, "a long TX hold follows a sustained loss", 0);
+    check(bat_dc_held_cap(&dc, 56) == 56, "never raise a held gauge", 0);
+    check(dc_minute(&dc, T0 + 11 * 60000, 58), "one point back, still down overall", 0);
+    check(bat_dc_held_cap(&dc, 60) == 58, "use the higher of two samples", 0);
+    check(dc_minute(&dc, T0 + 12 * 60000, 60), "a flat window does not imply charging", 0);
+    check(!dc_minute(&dc, T0 + 13 * 60000, 60), "recovery clears the decline", 0);
+    check(bat_dc_held_cap(&dc, 63) == 63, "leave a normal TX hold alone", 0);
+    check(!dc_minute(&dc, T0 + 14 * 60000, 25), "reject a sudden gauge jump", 0);
+    check(dc.count == 1, "start afresh after a jump", dc.count);
+    check(!bat_dc_falling(&dc, T0 + 16 * 60000, 24, true) && dc.count == 1, "gap breaks the window", dc.count);
+    check(!bat_dc_falling(&dc, T0 + 16 * 60000 + READ_MS, 24, false) && !dc.count, "DC lost", dc.count);
+    check(!bat_dc_falling(&dc, T0, 255, true) && !dc.count, "invalid percentage", dc.count);
+    check(!bat_dc_falling(&dc, T0, 2, true) && !dc.count, "a stuck gauge cannot establish a decline", 0);
+    for (int i = 0; i <= BAT_DC_MINUTES; i++) {
+        dc_minute(&dc, T0 + i * 60000, i == 9 ? 58 : 60);
+    }
+    check(!dc.falling, "one dip and recovery do not indicate a sustained decline", 0);
+    bat_dc_falling(&dc, T0, 55, true);
+    check(dc.count == 1 && !dc.falling, "time going backwards resets the window", dc.count);
+#else
+    check(lo == 65 && hi == 65, "X6100 keeps its voltage correction", hi);
+#endif
 
     /* The log's row a minute (bench X6100, 19 Nov: 7.7 V 73 %, then one row 7.7 V 0 %, then 73 % again) */
     bat_row_t r = {0, -1, false};

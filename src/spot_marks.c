@@ -3,6 +3,10 @@
  */
 
 #include "spot_marks.h"
+#include "band_plan.h"
+#include "calling_marks.h"
+#include "channel_list.h"
+#include "custom_markers.h"
 #include "birdie.h"
 #include "ghostbuster.h"
 #include "hfrecon.h"
@@ -25,7 +29,8 @@
 #define WIDTH    BOARD_DISP_W
 #define ROWS     2
 #define ROW_H    (SPOT_MARKS_H / ROWS)
-#define POOL     24
+#define SPOT_LIMIT 24
+#define POOL     (SPOT_LIMIT + MARKER_LIMIT + CHANNELS_MAX)
 #define GAP      6      /* between labels of a row */
 #define LINE_W   4      /* the line from a call to its frequency */
 #define SPOT_COLOR theme_hex(TC_spot)
@@ -41,7 +46,7 @@ typedef struct {
 #define BIRDIE_H    9
 static lv_obj_t      *bticks[BIRDIE_POOL];
 static mark_t         marks[POOL];
-static int32_t        shown_hz[POOL];   /* the spots drawn now, for the tuning snap */
+static int32_t        shown_hz[POOL];         /* the spots/tags drawn now, for the tuning snap */
 static int            shown_n;
 static bool           ready;
 static lv_coord_t     line_y0, tag_y0;
@@ -53,6 +58,62 @@ static uint16_t       last_min = 0xFFFF;
 static uint32_t       last_fgen;
 static uint32_t       last_rgen;
 static uint32_t       last_ggen;
+static bool           own_only;               /* spot_marks_own_only() */
+
+static int            last_calling_plan;
+static int            last_custom_region;
+static uint32_t       last_plan_gen;
+
+/* band_plan_now() returns the resolved plan even in Auto. Zero means
+ * the ordinary DX display. Keep the class, not just its region. */
+static int calling_plan(void) {
+    if (!param_i_get(cfg_call_marks)) return 0;
+    int plan = band_plan_now();
+    return plan >= BP_PLAN_R1 && plan < BP_PLAN_COUNT ? plan : 0;
+}
+
+static bool mark_in_plan(const calling_mark_t *mark, int plan) {
+    switch (plan) {
+        case BP_PLAN_R1: return (mark->plans & CM_R1) != 0;
+        case BP_PLAN_R2: return (mark->plans & CM_R2) != 0;
+        case BP_PLAN_R3: return (mark->plans & CM_R3) != 0;
+        case BP_PLAN_US_EXTRA:
+        case BP_PLAN_US_ADVANCED:
+        case BP_PLAN_US_GENERAL:
+        case BP_PLAN_US_TECH: {
+            if (!(mark->plans & CM_US)) return false;
+            /* The active US plan accounts for class and location, including
+             * the additional 40 m phone window. Never infer class from the VFO. */
+            int type = band_plan_type(mark->hz);
+            switch (mark->kind) {
+                case CM_CW:    return type == BP_CW || type == BP_ALL;
+                case CM_PHONE: return type == BP_ALL;
+                case CM_DATA:
+                    if (type == BP_DIG || type == BP_ALL) return true;
+                    /* The strip labels these two FT4 dials CW. US data
+                     * privileges extend past its preferred data windows
+                     * (47 CFR 97.305(c), 97.307(f)(9)). Technician has
+                     * data on 10 m, but only CW on 15 m. */
+                    if (type != BP_CW) return false;
+                    return mark->hz == 28180000 ||
+                           (mark->hz == 21140000 && plan != BP_PLAN_US_TECH);
+                default: return false;
+            }
+        }
+        default: return false;
+    }
+}
+
+const char *spot_marks_next_calling(int plan, unsigned *cursor, int32_t *hz) {
+    while (*cursor < CALLING_MARK_COUNT) {
+        const calling_mark_t *mark = &calling_marks[(*cursor)++];
+        if (mark_in_plan(mark, plan)) {
+            *hz = mark->hz;
+            return mark->label;
+        }
+    }
+    return NULL;
+}
 
 static uint16_t utc_now_min(void) {
     time_t    now = time(NULL);
@@ -62,19 +123,71 @@ static uint16_t utc_now_min(void) {
     return (uint16_t)(tm.tm_hour * 60 + tm.tm_min);
 }
 
+/* Match the label outline drawn by outline_cb. Outdoor has a white panel,
+ * Outdoor-Negative a dark one. Keep the saved colour indices in both. */
+static const uint32_t *marker_palette(void) {
+    /* Yellow, green, orange, pink, blue, white. */
+    static const uint32_t on_dark[MARKER_COLOURS] = {
+        0xffdf42, 0x58ed91, 0xff983d, 0xff83c5, 0x79baff, 0xffffff
+    };
+    static const uint32_t on_light[MARKER_COLOURS] = {
+        0x594600, 0x00522a, 0x772e00, 0x7d144c, 0x003e83, 0x1b2530
+    };
+    uint32_t bg = theme_hex(TC_panel);
+    unsigned luma = 299 * ((bg >> 16) & 255) + 587 * ((bg >> 8) & 255) + 114 * (bg & 255);
+    return luma >= 128000 ? on_light : on_dark;
+}
+
+/* Both views try two rows, first to the right of the tick, then to the left.
+ * The spectrum has its own zoom and no cluster column. */
+typedef struct {
+    lv_coord_t start[ROWS][POOL], end[ROWS][POOL];
+    int        count[ROWS];
+} label_rows_t;
+
+static int place_label(label_rows_t *rows, int bound, int x, int w, bool both_sides, lv_coord_t *lx) {
+    for (int side = 0; side < (both_sides ? 2 : 1); side++) {
+        *lx = side || x + w > bound ? x - w + 1 : x;
+        if (*lx < 0 || *lx + w > bound) continue;
+        for (int row = 0; row < ROWS; row++) {
+            int k;
+            for (k = 0; k < rows->count[row]; k++) {
+                if (*lx < rows->end[row][k] + GAP && *lx + w + GAP > rows->start[row][k]) break;
+            }
+            if (k == rows->count[row]) {
+                rows->start[row][k] = *lx;
+                rows->end[row][k] = *lx + w;
+                rows->count[row]++;
+                return row;
+            }
+        }
+    }
+    return ROWS;    /* tick alone */
+}
+
+/* Shared centre, independent spans. A stored channel can be as high as UINT32_MAX. */
+static lv_coord_t mark_x(int64_t hz, int32_t span, lv_coord_t width) {
+    int64_t off = hz - span_center + span / 2;
+
+    if (off < 0 || off >= span) return -1;
+    return off * width / span;
+}
+
+static mark_t *mark_at(int i);
+
 static void redraw(void) {
-    int      n = 0;
-    lv_coord_t end[ROWS][POOL];
-    lv_coord_t start[ROWS][POOL];
-    int      cnt[ROWS] = {0};
-    int32_t  left = span_center - span_half;
-    uint16_t now  = utc_now_min();
+    int          n = 0;
+    label_rows_t rows = {0};
+    int32_t      left = span_center - span_half;
+    uint16_t     now  = utc_now_min();
     const cluster_filter_t *flt = cluster_filter();
     lv_area_t col;
     /* The cluster column covers the calls' rows on the right: calls keep out of it */
     bool      has_col = cluster_column_area(&col) && tag_y0 + ROWS * ROW_H > col.y1;
 
     last_fgen = flt->gen;
+
+    shown_n = 0;
 
     /* Ghostbuster IMD / Birdie Verifier tags: painted with top priority in semantic colors
      * (REAL=green, IMD2=orange, IMD3=magenta, BIRDIE=red) and registered for magnetic snap */
@@ -84,40 +197,18 @@ static void redraw(void) {
         int gn = ghostbuster_snapshot_span(left, left + 2 * span_half, gtags, GHOST_MAX_TAGS);
         for (int i = 0; i < gn && n < POOL; i++) {
             const ghost_tag_t *gt = &gtags[i];
-            int64_t   dx = (int64_t)(gt->freq_hz - left) * WIDTH / (2 * span_half);
-            lv_coord_t x = (lv_coord_t)dx, lx, w;
-            int       row;
-
-            if (dx < 0 || dx >= WIDTH || !gt->label[0]) continue;
-            w  = lv_txt_get_width(gt->label, strlen(gt->label), &SPOT_FONT, 0, LV_TEXT_FLAG_NONE) + 4;
-            lx = (x + w > WIDTH) ? x - w + 1 : x;
-
-            if (has_col && lx + w > col.x1) {
-                if (x < col.x1) {
-                    lx = x - w + 1;
-                } else {
-                    continue;
-                }
-            }
-
-            for (row = 0; row < ROWS; row++) {
-                int k;
-                for (k = 0; k < cnt[row]; k++) {
-                    if (lx < end[row][k] + GAP && lx + w + GAP > start[row][k]) {
-                        break;
-                    }
-                }
-                if (k == cnt[row]) break;
-            }
+            if (!gt->label[0]) continue;
+            lv_coord_t x = mark_x(gt->freq_hz, 2 * span_half, WIDTH);
+            if (x < 0 || (has_col && x >= col.x1)) continue;
+            lv_coord_t w  = lv_txt_get_width(gt->label, strlen(gt->label), &SPOT_FONT, 0, LV_TEXT_FLAG_NONE) + 4;
+            lv_coord_t lx = 0;
+            int row = place_label(&rows, has_col ? col.x1 : WIDTH, x, w, false, &lx);
             if (row == ROWS) continue;
 
-            start[row][cnt[row]] = lx;
-            end[row][cnt[row]++] = lx + w;
-
-            mark_t  *m     = &marks[n++];
+            mark_t  *m     = mark_at(n++);
             uint32_t color = gt->color_hex;
 
-            lv_label_set_text(m->label, gt->label);
+            (lv_label_set_text)(m->label, gt->label);
             lv_obj_set_pos(m->label, lx, tag_y0 + row * ROW_H);
             lv_obj_set_style_text_color(m->label, lv_color_hex(color), 0);
             if (theme_shape.mono) {
@@ -126,7 +217,7 @@ static void redraw(void) {
             }
             lv_obj_clear_flag(m->label, LV_OBJ_FLAG_HIDDEN);
 
-            shown_hz[n - 1] = gt->freq_hz;
+            if (shown_n < POOL) shown_hz[shown_n++] = gt->freq_hz;
             lv_obj_set_pos(m->line, x - LINE_W / 2, line_y0);
             lv_obj_set_height(m->line, tag_y0 + row * ROW_H - line_y0 + 2);
             lv_obj_set_style_bg_color(m->line, lv_color_hex(color), 0);
@@ -134,61 +225,84 @@ static void redraw(void) {
         }
     }
 
-    if (span_half > 0 && param_i_get(cfg_cluster_spots_wf)) {
-        /* Newest first: they win the free places */
-        for (int i = spots_n - 1; i >= 0 && n < POOL; i--) {
-            const cluster_spot_t *s = &spots[i];
-            int64_t   dx = (int64_t)(s->freq_hz - left) * WIDTH / (2 * span_half);
-            lv_coord_t x = dx, lx, w;
-            int       row;
+    int  plan    = calling_plan();
+    bool calling = plan != 0;
+    last_calling_plan = plan;
+    last_plan_gen = band_plan_gen();
+    const custom_marker_list_t *list = param_i_get(cfg_custom_marks) ? custom_markers_current() : NULL;
+    int own = list ? (int)list->count : 0;
+    last_custom_region = own ? band_plan_region() : 0;
+    int memories = param_i_get(cfg_channel_marks) ? channels_count() : 0;
+    int other = own_only ? 0 : calling ? CALLING_MARK_COUNT : (param_i_get(cfg_cluster_spots_wf) ? spots_n : 0);
+    if (span_half > 0) {
+        /* Custom markers and channels first. Only DX spots that survive
+         * layout can enter the tuning snap list. */
+        const uint32_t *colours = marker_palette();
+        int32_t personal[MARKER_LIMIT + CHANNELS_MAX];
+        int used = 0;
+        int local = own + memories;
+        int count = local + other;
+        for (int i = 0; i < count && n < POOL; i++) {
+            const custom_marker_t *user = NULL;
+            const calling_mark_t  *ref = NULL;
+            const cluster_spot_t  *s = NULL;
+            const char *text;
+            int64_t hz;
 
-            if (dx < 0 || dx >= WIDTH || !cluster_filter_pass(flt, s, now)) {
-                continue;
+            if (i < own) {
+                user = &list->rows[i];
+                if (user->region && user->region != last_custom_region) continue;
+                hz = user->hz;
+                text = user->name;
+            } else if (i < local) {
+                hz = channels_get(i - own)->freq;
+                text = channels_display_name(i - own);
+            } else if (calling) {
+                ref = &calling_marks[i - local];
+                hz = ref->hz;
+                text = ref->label;
+            } else {
+                s = &spots[count - i - 1];
+                hz = s->freq_hz;
+                text = s->dx;
             }
-            w  = lv_txt_get_width(s->dx, strlen(s->dx), &SPOT_FONT, 0, LV_TEXT_FLAG_NONE) + 4;
-            lx = (x + w > WIDTH) ? x - w + 1 : x;  /* right-aligned at the right edge */
 
-            bool     alert = cluster_alert_match(flt, s) >= 0;
-            uint32_t color = alert ? theme_hex(TC_alert) : SPOT_COLOR;
-
-            if (has_col && lx + w > col.x1) {
-                if (x < col.x1) {
-                    lx = x - w + 1;     /* ends at its frequency, left of the column */
-                } else {
-                    /* Under the column (which lists it): only the tick down to the column top */
-                    mark_t *m = &marks[n++];
-
-                    lv_obj_add_flag(m->label, LV_OBJ_FLAG_HIDDEN);
-                    shown_hz[n - 1] = s->freq_hz;
-                    lv_obj_set_pos(m->line, x - LINE_W / 2, line_y0);
-                    lv_obj_set_height(m->line, LV_MAX(col.y1 - line_y0, 1));
-                    lv_obj_set_style_bg_color(m->line, lv_color_hex(color), 0);
-                    lv_obj_clear_flag(m->line, LV_OBJ_FLAG_HIDDEN);
-                    continue;
-                }
+            lv_coord_t x = mark_x(hz, 2 * span_half, WIDTH);
+            if (x < 0) continue;
+            if (i < local) {
+                personal[used++] = hz;
+            } else {
+                /* A personal label takes precedence over a DX or calling mark. */
+                if (n - used >= SPOT_LIMIT) break;
+                int k = 0;
+                while (k < used && personal[k] != hz) k++;
+                if (k < used) continue;
+                if (ref ? !mark_in_plan(ref, plan) : !cluster_filter_pass(flt, s, now)) continue;
             }
+            lv_coord_t w = lv_txt_get_width(text, strlen(text), &SPOT_FONT, 0, LV_TEXT_FLAG_NONE) + 4;
+            lv_coord_t lx = 0;   /* place_label sets it; a tick with no label never reads it */
+            bool alert = s && cluster_alert_match(flt, s) >= 0;
+            uint32_t color = user && !theme_shape.mono ? colours[user->colour] :
+                             alert ? theme_hex(TC_alert) : SPOT_COLOR;
 
-            for (row = 0; row < ROWS; row++) {
-                int k;
-                for (k = 0; k < cnt[row]; k++) {
-                    if (lx < end[row][k] + GAP && lx + w + GAP > start[row][k]) {
-                        break;
-                    }
-                }
-                if (k == cnt[row]) {
-                    break;
-                }
-            }
+            bool covered = has_col && x >= col.x1;
+            int row = covered ? ROWS : place_label(&rows, has_col ? col.x1 : WIDTH, x, w, !s, &lx);
+            if (row == ROWS && s && !covered) continue;
+
+            mark_t *m = mark_at(n++);
+            if (s && shown_n < POOL) shown_hz[shown_n++] = hz;
+            lv_coord_t bottom = row == ROWS ? tag_y0 : tag_y0 + row * ROW_H + 2;
+            if (covered) bottom = col.y1;
+            lv_obj_set_pos(m->line, x - LINE_W / 2, line_y0);
+            lv_obj_set_height(m->line, LV_MAX(bottom - line_y0, 1));
+            lv_obj_set_style_bg_color(m->line, lv_color_hex(color), 0);
+            lv_obj_clear_flag(m->line, LV_OBJ_FLAG_HIDDEN);
             if (row == ROWS) {
+                lv_obj_add_flag(m->label, LV_OBJ_FLAG_HIDDEN);
                 continue;
             }
-            start[row][cnt[row]] = lx;
-            end[row][cnt[row]++] = lx + w;
 
-            /* Cyan on the waterfall; an alert call stays pink */
-            mark_t  *m     = &marks[n++];
-
-            lv_label_set_text(m->label, s->dx);
+            (lv_label_set_text)(m->label, text);    /* user labels and DX calls bypass i18n_hook.h */
             lv_obj_set_pos(m->label, lx, tag_y0 + row * ROW_H);
             lv_obj_set_style_text_color(m->label, lv_color_hex(color), 0);
             if (theme_shape.mono) {     /* 1bit: an alert call inverted, not in its own colour */
@@ -196,16 +310,8 @@ static void redraw(void) {
                 lv_obj_set_style_bg_opa(m->label, alert ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
             }
             lv_obj_clear_flag(m->label, LV_OBJ_FLAG_HIDDEN);
-
-            shown_hz[n - 1] = s->freq_hz;
-            /* From the frequency on the top bar down to its call, either row */
-            lv_obj_set_pos(m->line, x - LINE_W / 2, line_y0);
-            lv_obj_set_height(m->line, tag_y0 + row * ROW_H - line_y0 + 2);
-            lv_obj_set_style_bg_color(m->line, lv_color_hex(color), 0);
-            lv_obj_clear_flag(m->line, LV_OBJ_FLAG_HIDDEN);
         }
     }
-
     /* HF Recon Waterfall Mod Tags: painted in each modulation's Signal Lab color,
      * anti-colliding with DX Cluster spots and registering tune_hz for magnetic snap */
     last_rgen = hfrecon_tags_gen();
@@ -214,40 +320,18 @@ static void redraw(void) {
         int rn = hfrecon_snapshot_span(left, left + 2 * span_half, rtags, POOL);
         for (int i = 0; i < rn && n < POOL; i++) {
             const hfrecon_tag_t *rt = &rtags[i];
-            int64_t   dx = (int64_t)(rt->freq_hz - left) * WIDTH / (2 * span_half);
-            lv_coord_t x = (lv_coord_t)dx, lx, w;
-            int       row;
-
-            if (dx < 0 || dx >= WIDTH || !rt->label[0]) continue;
-            w  = lv_txt_get_width(rt->label, strlen(rt->label), &SPOT_FONT, 0, LV_TEXT_FLAG_NONE) + 4;
-            lx = (x + w > WIDTH) ? x - w + 1 : x;
-
-            if (has_col && lx + w > col.x1) {
-                if (x < col.x1) {
-                    lx = x - w + 1;
-                } else {
-                    continue;
-                }
-            }
-
-            for (row = 0; row < ROWS; row++) {
-                int k;
-                for (k = 0; k < cnt[row]; k++) {
-                    if (lx < end[row][k] + GAP && lx + w + GAP > start[row][k]) {
-                        break;
-                    }
-                }
-                if (k == cnt[row]) break;
-            }
+            if (!rt->label[0]) continue;
+            lv_coord_t x = mark_x(rt->freq_hz, 2 * span_half, WIDTH);
+            if (x < 0 || (has_col && x >= col.x1)) continue;
+            lv_coord_t w  = lv_txt_get_width(rt->label, strlen(rt->label), &SPOT_FONT, 0, LV_TEXT_FLAG_NONE) + 4;
+            lv_coord_t lx = 0;
+            int row = place_label(&rows, has_col ? col.x1 : WIDTH, x, w, false, &lx);
             if (row == ROWS) continue;
 
-            start[row][cnt[row]] = lx;
-            end[row][cnt[row]++] = lx + w;
-
-            mark_t  *m     = &marks[n++];
+            mark_t  *m     = mark_at(n++);
             uint32_t color = rt->color_hex;
 
-            lv_label_set_text(m->label, rt->label);
+            (lv_label_set_text)(m->label, rt->label);
             lv_obj_set_pos(m->label, lx, tag_y0 + row * ROW_H);
             lv_obj_set_style_text_color(m->label, lv_color_hex(color), 0);
             if (theme_shape.mono) {
@@ -256,15 +340,14 @@ static void redraw(void) {
             }
             lv_obj_clear_flag(m->label, LV_OBJ_FLAG_HIDDEN);
 
-            shown_hz[n - 1] = rt->tune_hz;
+            if (shown_n < POOL) shown_hz[shown_n++] = rt->tune_hz;
             lv_obj_set_pos(m->line, x - LINE_W / 2, line_y0);
             lv_obj_set_height(m->line, tag_y0 + row * ROW_H - line_y0 + 2);
             lv_obj_set_style_bg_color(m->line, lv_color_hex(color), 0);
             lv_obj_clear_flag(m->line, LV_OBJ_FLAG_HIDDEN);
         }
     }
-    shown_n = n;
-    for (; n < POOL; n++) {
+    for (; n < POOL && marks[n].line; n++) {
         lv_obj_add_flag(marks[n].label, LV_OBJ_FLAG_HIDDEN);
         lv_obj_add_flag(marks[n].line, LV_OBJ_FLAG_HIDDEN);
     }
@@ -290,8 +373,14 @@ static void timer_cb(lv_timer_t *t) {
     uint16_t min  = utc_now_min();
     uint32_t rgen = hfrecon_tags_gen();
     uint32_t ggen = ghostbuster_tags_gen();
-    bool     changed = n >= 0 || min != last_min || cluster_filter()->gen != last_fgen
-                    || rgen != last_rgen || ggen != last_ggen;
+    /* Both Auto and the location used by a US preset can change while
+     * the dial is stationary. A filtered-out mark must disappear too. */
+    int      plan = calling_plan();
+    bool     changed = plan != last_calling_plan ||
+                       (last_custom_region && band_plan_region() != last_custom_region) ||
+                       (plan && band_plan_gen() != last_plan_gen) ||
+                       (!plan && (n >= 0 || min != last_min || cluster_filter()->gen != last_fgen)) ||
+                       rgen != last_rgen || ggen != last_ggen;
 
     if (n >= 0) {
         spots_n = n;
@@ -323,7 +412,7 @@ static void outline_cb(lv_event_t *e) {
     for (int i = 0; i < 8; i++) {
         lv_obj_get_content_coords(l, &a);
         lv_area_move(&a, off[i][0], off[i][1]);
-        lv_draw_label(lv_event_get_draw_ctx(e), &dsc, &a, lv_label_get_text(l), NULL);
+        (lv_draw_label)(lv_event_get_draw_ctx(e), &dsc, &a, lv_label_get_text(l), NULL);
     }
 }
 
@@ -335,38 +424,88 @@ void spot_marks_layout(lv_coord_t line_y, lv_coord_t tag_y) {
     }
 }
 
+/* The spectrum's ticks point up from its bottom edge. Its span can differ
+ * from the waterfall's when waterfall zoom is off. */
+void spot_marks_spectrum(lv_draw_ctx_t *ctx, const lv_area_t *area, int32_t span) {
+    label_rows_t        rows = {0};
+    lv_coord_t          width = lv_area_get_width(area);
+    lv_draw_label_dsc_t label;
+    lv_draw_rect_dsc_t  tick, bg;
+
+    lv_draw_label_dsc_init(&label);
+    label.font = &SPOT_FONT;
+    label.color = TC(spot);
+    lv_draw_rect_dsc_init(&tick);
+    tick.bg_color = label.color;
+    lv_draw_rect_dsc_init(&bg);
+    bg.bg_color = TC(panel);
+    bg.bg_opa = LV_OPA_80;
+
+    for (uint16_t i = 0; i < channels_count(); i++) {
+        lv_coord_t x = mark_x(channels_get(i)->freq, span, width);
+        if (x < 0) continue;
+
+        lv_coord_t tx = area->x1 + x;
+        lv_area_t line = {tx - LINE_W / 2, area->y2 - 7, tx + LINE_W / 2 - 1, area->y2};
+        /* Contrast against the trace fill as well as the panel. */
+        lv_area_t edge = {line.x1 - 1, line.y1, line.x2 + 1, line.y2};
+        lv_draw_rect(ctx, &bg, &edge);
+        lv_draw_rect(ctx, &tick, &line);
+
+        const char *name = channels_display_name(i);
+        lv_coord_t w = lv_txt_get_width(name, strlen(name), label.font, 0, LV_TEXT_FLAG_NONE) + 4;
+        lv_coord_t lx;
+        int row = place_label(&rows, width, x, w, true, &lx);
+        if (row == ROWS) continue;
+        lv_coord_t y = line.y1 - (row + 1) * ROW_H;
+        lv_area_t box = {area->x1 + lx, y, area->x1 + lx + w - 1, y + ROW_H - 1};
+        lv_draw_rect(ctx, &bg, &box);
+        box.x1 += 2;
+        box.y1 += (ROW_H - lv_font_get_line_height(label.font)) / 2;
+        (lv_draw_label)(ctx, &label, &box, name, NULL);
+    }
+}
+
+/* Allocate only as many pairs as have been visible at once. The layer keeps
+ * the main screen's waterfall child count fixed even in full-screen mode. */
+static lv_obj_t *layer;
+
+static mark_t *mark_at(int i) {
+    mark_t *m = &marks[i];
+    if (m->line) return m;
+
+    m->line = lv_obj_create(layer);
+    lv_obj_remove_style_all(m->line);
+    lv_obj_set_width(m->line, LINE_W);
+    lv_obj_set_style_bg_opa(m->line, LV_OPA_COVER, 0);
+    lv_obj_clear_flag(m->line, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_move_background(m->line);   /* labels over every line */
+
+    m->label = lv_label_create(layer);
+    lv_obj_set_style_text_font(m->label, &SPOT_FONT, 0);
+    lv_obj_set_style_pad_hor(m->label, 2, 0);
+    lv_obj_add_event_cb(m->label, outline_cb, LV_EVENT_ALL, NULL);
+    lv_obj_refresh_ext_draw_size(m->label);
+    return m;
+}
+
 void spot_marks_init(lv_obj_t *parent, lv_coord_t line_y, lv_coord_t tag_y) {
     line_y0 = line_y;
     tag_y0  = tag_y;
 
-    /* All the lines first: every call is drawn over the lines that cross its row */
-    for (int i = 0; i < POOL; i++) {
-        lv_obj_t *l = lv_obj_create(parent);
-        lv_obj_remove_style_all(l);
-        lv_obj_set_width(l, LINE_W);
-        lv_obj_set_style_bg_opa(l, LV_OPA_COVER, 0);
-        lv_obj_clear_flag(l, LV_OBJ_FLAG_CLICKABLE);
-        lv_obj_add_flag(l, LV_OBJ_FLAG_HIDDEN);
-        marks[i].line = l;
-    }
+    memset(marks, 0, sizeof(marks));
+    layer = lv_obj_create(parent);
+    lv_obj_remove_style_all(layer);
+    lv_obj_set_size(layer, WIDTH, BOARD_DISP_H);
+    lv_obj_clear_flag(layer, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
     for (int i = 0; i < BIRDIE_POOL; i++) {
-        lv_obj_t *t = lv_obj_create(parent);
+        lv_obj_t *t = lv_obj_create(layer);
         lv_obj_remove_style_all(t);
         lv_obj_set_size(t, LINE_W, BIRDIE_H);
         lv_obj_set_style_bg_opa(t, LV_OPA_COVER, 0);
         lv_obj_clear_flag(t, LV_OBJ_FLAG_CLICKABLE);
         lv_obj_add_flag(t, LV_OBJ_FLAG_HIDDEN);
         bticks[i] = t;
-    }
-    for (int i = 0; i < POOL; i++) {
-        lv_obj_t *l = lv_label_create(parent);
-        lv_obj_set_style_text_font(l, &SPOT_FONT, 0);
-        lv_obj_set_style_pad_hor(l, 2, 0);
-        /* Readable on the waterfall in every theme: an outline */
-        lv_obj_add_event_cb(l, outline_cb, LV_EVENT_ALL, NULL);
-        lv_obj_refresh_ext_draw_size(l);
-        lv_obj_add_flag(l, LV_OBJ_FLAG_HIDDEN);
-        marks[i].label = l;
     }
     /* Again on a theme change: drawn by spot_marks_layout(), once the cluster column is there too */
     if (!ready) {
@@ -399,6 +538,12 @@ void spot_marks_update(int32_t center, int32_t half_width) {
     span_center = center;
     span_half   = half_width;
     redraw();
+}
+
+void spot_marks_own_only(bool on) {
+    if (on == own_only) return;
+    own_only = on;
+    if (ready) redraw();
 }
 
 void spot_marks_refresh(void) {

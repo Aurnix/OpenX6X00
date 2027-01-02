@@ -16,7 +16,9 @@
 #include "cluster/client.h"
 #include "cluster_column.h"
 #include "mfk_control.h"
+#include "radio_controls.h"
 #include "vol_control.h"
+#include "voice.h"
 
 #include "cfg/settings_manager.h"
 
@@ -27,6 +29,7 @@
 
 extern "C" {
 #include "gui_styles.h"
+#include "msg_box.h"
 #include "screen_idle.h"
 #include "screen_light.h"
 #include "theme.h"
@@ -81,7 +84,10 @@ static const std::map<int, Knob> knobs = {
     {CTRL_PWR, num("Power", cfg_sm.p_pwr)},
     {CTRL_MONI, num("Moni level", cfg_sm.p_moni)},
     {CTRL_BRIGHTNESS, {"Brightness", &cfg_sm.s_brightness, [] { return std::string(backlight_normal_text()); }}},
-    {CTRL_SPECTRUM_FACTOR, num("Zoom", cfg_sm.p_mode_zoom)},
+    {CTRL_SPECTRUM_FACTOR, {"Zoom", &cfg_sm.p_mode_zoom, [] {
+        int32_t z = cfg_sm.p_mode_zoom.get();
+        return zoom_wide(z) ? std::to_string(zoom_span_hz(z) / 1000) + " kHz" : std::to_string(z);
+    }}},
     {CTRL_COMP, {"Compressor", &cfg_sm.p_comp, [] { return std::string(params_comp_str_get(cfg_sm.p_comp.get())); }}},
     {CTRL_VOX_ON, on_off("VOX", cfg_sm.p_vox_en)},
     {CTRL_RIT, num("RIT", cfg_sm.p_rit)},
@@ -126,12 +132,12 @@ static const std::map<int, Knob> knobs = {
     {CTRL_KEY_SPEED, num("Key speed", cfg_sm.p_key_speed)},
     {CTRL_KEY_TRAIN, on_off("Key train", cfg_sm.p_key_train)},
     {CTRL_KEY_MODE, pick("Key mode", cfg_sm.p_key_mode, {"Manual", "Auto-L", "Auto-R"})},
-    {CTRL_IAMBIC_MODE, pick("Iambic mode", cfg_sm.p_iambic_mode, {"A", "B"})},
+    {CTRL_IAMBIC_MODE, pick("Iambic mode", cfg_sm.cp_iambic_mode, {"A", "B", "Ultimatic"})},
     {CTRL_KEY_TONE, num("Key tone", cfg_sm.p_key_tone)},
     {CTRL_KEY_VOL, num("Key vol", cfg_sm.p_key_vol)},
     {CTRL_QSK_TIME, num("QSK time", cfg_sm.p_qsk_time)},
     {CTRL_KEY_RATIO, num("Key ratio", cfg_sm.p_key_ratio)},
-    {CTRL_CW_DECODER, on_off("CW decoder", cfg_sm.p_cw_decoder)},
+    {CTRL_CW_DECODER, {"CW decoder", &cfg_sm.cp_cw_reader, [] { return std::string(controls_cw_decoder_text()); }}},
     {CTRL_CW_TUNE, on_off("CW tuner", cfg_sm.p_cw_tune)},
     {CTRL_CW_DECODER_SNR, num("CW decoded snr", cfg_sm.p_cw_decoder_snr)},
     {CTRL_CW_PEAK_ON, on_off("CW peak", cfg_sm.p_cw_peak_on)},
@@ -171,15 +177,17 @@ class KnobLine {
             return;
         }
 
-        std::string val = knob->value();
+        show_value(knob->name, knob->value().c_str());
+    }
+
+    void show_value(const char *name, const char *val) {
         uint32_t    on = theme_hex(TC_btn_mark), off = theme_hex(TC_text_soft);
         char        buf[64];
 
         if (theme_shape.mono) {     /* 1bit: what the knob changes now in brackets, not in a colour */
-            snprintf(buf, sizeof(buf), edit ? "%s %s: [%s]" : "%s [%s]: %s", arrow, knob->name, val.c_str());
+            snprintf(buf, sizeof(buf), edit ? "%s %s: [%s]" : "%s [%s]: %s", arrow, name, val);
         } else {
-            snprintf(buf, sizeof(buf), "%s #%06x %s:# #%06x %s#", arrow, edit ? off : on, knob->name, edit ? on : off,
-                     val.c_str());
+            snprintf(buf, sizeof(buf), "%s #%06x %s:# #%06x %s#", arrow, edit ? off : on, name, edit ? on : off, val);
         }
         lv_label_set_text(label, buf);
     }
@@ -227,7 +235,7 @@ class KnobLine {
         /* the settings' ranges (settings_manager.h) */
         float max = ctrl == CTRL_VOL                                            ? BOARD_VOL_MAX
                   : ctrl == CTRL_SQL || ctrl == CTRL_RFG || ctrl == CTRL_MONI ? 100
-                  : ctrl == CTRL_PWR                                            ? BOARD_PWR_MAX
+                  : ctrl == CTRL_PWR                                            ? cfg_pwr_scale_max()
                   : ctrl == CTRL_BRIGHTNESS                                     ? SCREEN_BRIGHT_MAX
                                                                                 : 0;
 
@@ -246,6 +254,39 @@ static bool      stay;              /* Keep knob lines: shown while the buttons 
 static bool      covered;           /* the full-screen waterfall is over them (knobs_cover(), #302) */
 
 static void show_lines();
+
+static KnobLine    power_line(LV_SYMBOL_DOWN);
+static lv_timer_t *power_timer;
+
+static void hide_power(lv_timer_t *timer) {
+    lv_obj_add_flag(power_line.obj(), LV_OBJ_FLAG_HIDDEN);
+    lv_timer_pause(timer);
+}
+
+/* App windows and RTTY's decoder cover the normal knob lines. Show just the power in the MFK
+ * line's place until two seconds after the last turn, or until the main lines come back. */
+void knobs_show_digital_power(float watts) {
+    char value[16], line[32];
+
+    snprintf(value, sizeof(value), BOARD_PWR_LABEL_FMT " W", watts);
+    snprintf(line, sizeof(line), "Power: %s", value);
+    voice_say_ctrl(line);
+    if (!enabled) {
+        msg_update_knob(ENCODER_BIND_MFK, line, true);
+        return;
+    }
+
+    if (!power_line.obj()) {
+        power_line.make(lv_layer_top(), 0);
+        lv_obj_set_style_bg_opa(power_line.obj(), LV_OPA_COVER, 0);   /* over the decoded text */
+        power_timer = lv_timer_create(hide_power, 2000, nullptr);
+    }
+    power_line.show_value("Power", value);
+    lv_obj_align(power_line.obj(), LV_ALIGN_BOTTOM_LEFT, LEFT, -BTN_HEIGHT - 5);
+    lv_obj_clear_flag(power_line.obj(), LV_OBJ_FLAG_HIDDEN);
+    lv_timer_reset(power_timer);
+    lv_timer_resume(power_timer);
+}
 
 static void knob_info_cb(Subject *subj, void *user_data) {
     enabled = cfg_sm.p_knob_info.get();
@@ -295,6 +336,7 @@ static void show_lines() {
 }
 
 void knobs_display(bool on) {
+    if (on && power_timer) hide_power(power_timer);
     wanted = on;
     show_lines();
 }

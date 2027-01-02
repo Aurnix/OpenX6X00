@@ -19,6 +19,8 @@
 #include "params/params.h"
 
 #include <time.h>
+#include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -63,7 +65,7 @@ static void check_time_sync_cb(lv_timer_t * t);
 static time_t get_last_sync_time();
 
 /* % + V on a supply is the widest choice: "100%" with both signs and the supply's voltage is wider than the
- * box with the wider fonts (DejaVu, the default, and Sony in VISION's box). Then the gaps narrow, the one
+ * box with the wider fonts (such as DejaVu). Then the gaps narrow, the one
  * between the two halves last: 4 px between the labels and 4 more before the supply's sign when there is room,
  * else 2 or 1 between the labels and what is left (up to 4 more) before the supply's sign. The usual gaps in
  * the other choices */
@@ -130,6 +132,16 @@ int clock_hour(int h, const char **ampm) {
     return h % 12 ? h % 12 : 12;
 }
 
+const char *clock_hms(time_t when, char *buf, size_t size) {
+    struct tm tm;
+    const char *ampm;
+
+    localtime_r(&when, &tm);
+    int h = clock_hour(tm.tm_hour, &ampm);
+    snprintf(buf, size, ampm[0] ? "%i:%02i:%02i%s" : "%02i:%02i:%02i%s", h, tm.tm_min, tm.tm_sec, ampm);
+    return buf;
+}
+
 const char *clock_hm(const struct tm *tm, char *buf, size_t size) {
     const char *ampm;
     int         h = clock_hour(tm->tm_hour, &ampm);
@@ -155,6 +167,35 @@ static void deck_power_place(void) {
 }
 
 /* Time on top (seconds smaller), voltages below, both always shown. */
+/* The clock and the power box are set every 500 ms: a label's text or colour set again as it was is no change, which
+ * LVGL would lay out and draw again all the same */
+static void label_text(lv_obj_t *label, const char *text) {
+    if (strcmp(lv_label_get_text(label), text)) {
+        lv_label_set_text(label, text);
+    }
+}
+
+static void label_fmt(lv_obj_t *label, const char *fmt, ...) {
+    char    text[48];
+    va_list ap;
+
+    va_start(ap, fmt);
+    vsnprintf(text, sizeof(text), fmt, ap);
+    va_end(ap);
+    label_text(label, text);
+}
+
+static void label_color(lv_obj_t *label, lv_color_t color) {
+    if (lv_color_to32(lv_obj_get_style_text_color(label, 0)) != lv_color_to32(color)) {
+        lv_obj_set_style_text_color(label, color, 0);
+    }
+}
+
+bool clock_ext_low(float ext) {
+    /* Compare in the base's 0.1 V steps. Under 3 V the clock has no supply reading. */
+    return ext >= 3.0f && lroundf(ext * 10) < param_i_get(cfg_ext_volt_warn);
+}
+
 static void show_time() {
     time_t      now;
     struct tm   *t;
@@ -171,13 +212,13 @@ static void show_time() {
 
     /* 12-hour: "1:05" and ":30 PM" (12:34:56 PM is 154 px of the 168); VISION has no seconds, the AM or PM in
      * their place (12:34 PM is 130 px of its 132) */
-    lv_label_set_text_fmt(time_label, *ampm ? "%i:%02i" : "%02i:%02i", h, t->tm_min);
+    label_fmt(time_label, *ampm ? "%i:%02i" : "%02i:%02i", h, t->tm_min);
     if (theme_shape.vision) {
-        lv_label_set_text(sec_label, *ampm ? ampm + 1 : "");
+        label_text(sec_label, *ampm ? ampm + 1 : "");
         if (*ampm) lv_obj_clear_flag(sec_label, LV_OBJ_FLAG_HIDDEN);
         else lv_obj_add_flag(sec_label, LV_OBJ_FLAG_HIDDEN);
     } else {
-        lv_label_set_text_fmt(sec_label, ":%02i%s", t->tm_sec, ampm);
+        label_fmt(sec_label, ":%02i%s", t->tm_sec, ampm);
     }
 
     int  show = param_i_get(cfg_power_display);
@@ -210,27 +251,18 @@ static void show_time() {
     /* The % and the time left or to full (bat_est.c), the voltages, the two in turn, or the % and the
      * supply's voltage: Settings > Display > MAIN SCREEN > Power display. Without a battery the supply's
      * voltage, whatever it says */
-    if (v_bat < 3.0f && v_ext < 3.0f) {    /* no reading yet: radio.c gives the first some seconds after start */
-        for (int i = 0; i < 4; i++)
-            lv_label_set_text(power_labels[i], "");
-    } else if (no_battery) {        /* a red cross in place of the battery, as Xiegu's app shows it, and
-                                     * the plug: nothing to charge, whatever the charging flag says */
-        lv_label_set_text(power_labels[0], LV_SYMBOL_CLOSE);
-        lv_label_set_text(power_labels[1], "");
-        lv_label_set_text(power_labels[2], SYMBOL_PLUG);
-        lv_label_set_text_fmt(power_labels[3], "%.1fv", v_ext);
-        for (int i = 0; i < 4; i++)
-            lv_obj_set_style_text_color(power_labels[i], i == 0 ? TC(tx)
-                                        : (theme_shape.deck && i % 2) ? TC(text_mute) : TC(text_soft), 0);
-    } else if (v_bat < 3.0f) {      /* external power, no battery */
-        lv_label_set_text(power_labels[0], "");
-        lv_label_set_text(power_labels[1], "");
-        lv_label_set_text(power_labels[2], SYMBOL_PLUG);
-        lv_label_set_text_fmt(power_labels[3], "%.1fv", v_ext);
+    power_t pw = power_get();
+    bool    show_ext = pw.known && pw.ext && (!pw.battery || volts || pct_v);
+
+    if (!pw.known) {
+        for (int i = 0; i < 3; i++)
+            label_text(power_labels[i], "");
+    } else if (!pw.battery) {       /* a red cross when the base explicitly reports no battery */
+        label_text(power_labels[0], no_battery ? LV_SYMBOL_CLOSE : "");
+        label_text(power_labels[1], "");
+        label_text(power_labels[2], SYMBOL_PLUG);
     } else {
-        power_t pw  = power_get();
         bool    ext = pw.ext;
-        int     est = pw.est;
 
         /* The symbol before the %: the bolt while charging, the plug on external power without
          * charging (full, or the charger set off), the battery level on battery (power_get) */
@@ -238,39 +270,36 @@ static void show_time() {
 
         if (volts) {
             /* The voltages: the battery's after its level, on a supply its sign and its voltage */
-            lv_label_set_text(power_labels[0], bat_sym);
-            lv_label_set_text_fmt(power_labels[1], "%.1fv", v_bat);
-            lv_label_set_text(power_labels[2], !ext ? "" : chg ? LV_SYMBOL_CHARGE : SYMBOL_PLUG);
-            if (ext) {
-                lv_label_set_text_fmt(power_labels[3], "%.1fv", v_ext);
-            } else {
-                lv_label_set_text(power_labels[3], "");
-            }
+            label_text(power_labels[0], bat_sym);
+            label_fmt(power_labels[1], "%.1fv", v_bat);
+            label_text(power_labels[2], !ext ? "" : chg ? LV_SYMBOL_CHARGE : SYMBOL_PLUG);
         } else if (pct_v && ext) {
             /* % + V on a supply (#119): the battery's level and %, then the supply's sign and its voltage
              * as Volts has them. No time to full: no room for it. On battery as % + time, below */
-            lv_label_set_text(power_labels[0], bat_sym);
-            lv_label_set_text_fmt(power_labels[1], "%i%%", cap_bat);
-            lv_label_set_text(power_labels[2], chg ? LV_SYMBOL_CHARGE : SYMBOL_PLUG);
-            lv_label_set_text_fmt(power_labels[3], "%.1fv", v_ext);
+            label_text(power_labels[0], bat_sym);
+            label_fmt(power_labels[1], "%i%%", cap_bat);
+            label_text(power_labels[2], chg ? LV_SYMBOL_CHARGE : SYMBOL_PLUG);
             fit = true;
         } else {
-            lv_label_set_text(power_labels[0], !ext ? bat_sym : chg ? LV_SYMBOL_CHARGE : SYMBOL_PLUG);
-            lv_label_set_text_fmt(power_labels[1], "%i%%", cap_bat);
-            lv_label_set_text(power_labels[2], "");
-            if (est >= 0) {
-                lv_label_set_text_fmt(power_labels[3], "%s%ih%02i", est_approx ? "~" : "", est / 60, est % 60);
-            } else {
-                lv_label_set_text(power_labels[3], "");
-            }
+            label_text(power_labels[0], !ext ? bat_sym : chg ? LV_SYMBOL_CHARGE : SYMBOL_PLUG);
+            label_fmt(power_labels[1], "%i%%", cap_bat);
+            label_text(power_labels[2], "");
         }
+    }
 
-        /* On battery below the guard level (20% or under half an hour left): red */
-        bool low = pw.low;
-
-        for (int i = 0; i < 4; i++)
-            lv_obj_set_style_text_color(power_labels[i], low ? TC(tx)
-                                        : (theme_shape.deck && i % 2) ? TC(text_mute) : TC(text_soft), 0);
+    /* The last label is shared with the estimate. Only warn while it shows the supply's voltage. */
+    if (show_ext) {
+        label_fmt(power_labels[3], "%.1fv", v_ext);
+    } else if (!volts && pw.est >= 0) {
+        label_fmt(power_labels[3], "%s%ih%02i", est_approx ? "~" : "", pw.est / 60, pw.est % 60);
+    } else {
+        label_text(power_labels[3], "");
+    }
+    bool low_ext = show_ext && clock_ext_low(v_ext);
+    for (int i = 0; i < 4; i++) {
+        bool red = pw.low || (i == 0 && no_battery) || (i == 3 && low_ext);
+        label_color(power_labels[i], red ? TC(tx)
+                                    : (theme_shape.deck && i % 2) ? TC(text_mute) : TC(text_soft));
     }
     power_gaps(fit);
 
@@ -320,7 +349,7 @@ lv_obj_t * clock_init(lv_obj_t * parent) {
     if (theme_shape.vision)
         lv_obj_add_flag(sec_label, LV_OBJ_FLAG_HIDDEN);
 
-    /* Voltages: symbols in Montserrat, numbers in Sony */
+    /* Voltages: symbols in Montserrat, numbers in the live font */
     row = lv_obj_create(obj);
     lv_obj_remove_style_all(row);
     lv_obj_set_size(row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
@@ -369,7 +398,7 @@ lv_obj_t * clock_init(lv_obj_t * parent) {
     if (!timer_time_sync) {     /* not again on a theme change */
         lv_timer_create(show_time, 500, NULL);
         last_time_sync = get_last_sync_time();
-        timer_time_sync = lv_timer_create(check_time_sync_cb, 200, NULL);
+        timer_time_sync = lv_timer_create(check_time_sync_cb, 2000, NULL);  /* a stat() 5 a second was for nothing */
     }
     return obj;
 }
@@ -413,32 +442,33 @@ static time_t get_last_sync_time() {
     return 0;
 }
 
-/* Time zone: POSIX TZ string kept in /mnt/tz.conf, the system clock stays UTC */
+/* Time zone: kept in /mnt/tz.conf (clock_zones.h), the system clock stays UTC */
 
 #define TZ_FILE BOARD_DATA "/tz.conf"
 
-void clock_tz_init() {
-    char  line[64] = "UTC0";
-    FILE *f = fopen(TZ_FILE, "r");
+static int zone_now = -1;       /* the zone in use in clock_zones, -1 none of them */
 
-    if (f) {
-        if (fgets(line, sizeof(line), f)) {
-            line[strcspn(line, "\r\n")] = 0;
-        }
-        fclose(f);
+void clock_tz_init() {
+    char tz[64];
+    bool stale;
+
+    zone_now = clock_zone_load(TZ_FILE, tz, sizeof(tz), &stale);
+    if (stale) {                /* its rule changed in the database, or kept without its name before */
+        clock_zone_save(TZ_FILE, zone_now);
     }
-    setenv("TZ", line[0] ? line : "UTC0", 1);
+    setenv("TZ", tz, 1);
     tzset();
 }
 
-void clock_tz_set(const char *posix) {
-    FILE *f = fopen(TZ_FILE, "w");
-
-    if (f) {
-        fprintf(f, "%s\n", posix);
-        fclose(f);
+void clock_tz_set(size_t zone) {
+    if (zone >= clock_zones_n) {
+        return;
     }
-    setenv("TZ", posix, 1);
+    if (!clock_zone_save(TZ_FILE, zone)) {
+        LV_LOG_ERROR("Can't keep the time zone: %s\n", strerror(errno));
+    }
+    zone_now = (int)zone;
+    setenv("TZ", clock_zones[zone].posix, 1);
     tzset();
     if (time_label) {
         show_time();
@@ -449,43 +479,8 @@ bool clock_tz_chosen(void) {
     return access(TZ_FILE, F_OK) == 0;
 }
 
-const clock_zone_t clock_zones[] = {
-    { "UTC",                              "UTC0" },
-    { "Pacific/Honolulu (HST)",           "HST10" },
-    { "America/Anchorage (AKST/AKDT)",    "AKST9AKDT,M3.2.0,M11.1.0" },
-    { "America/Los_Angeles (PST/PDT)",    "PST8PDT,M3.2.0,M11.1.0" },
-    { "America/Denver (MST/MDT)",         "MST7MDT,M3.2.0,M11.1.0" },
-    { "America/Chicago (CST/CDT)",        "CST6CDT,M3.2.0,M11.1.0" },
-    { "America/New_York (EST/EDT)",       "EST5EDT,M3.2.0,M11.1.0" },
-    { "America/Sao_Paulo (BRT)",          "BRT3" },
-    { "America/Buenos_Aires (ART)",       "ART3" },
-    { "Europe/London (GMT/BST)",          "GMT0BST,M3.5.0/1,M10.5.0" },
-    { "Europe/Lisbon, Canary (WET/WEST)", "WET0WEST,M3.5.0/1,M10.5.0" },
-    { "Europe/Rome (CET/CEST)",           "CET-1CEST,M3.5.0,M10.5.0/3" },
-    { "Europe/Athens (EET/EEST)",         "EET-2EEST,M3.5.0/3,M10.5.0/4" },
-    { "Africa/Johannesburg (SAST)",       "SAST-2" },
-    { "Europe/Moscow (MSK)",              "MSK-3" },
-    { "Asia/Kolkata (IST)",               "IST-5:30" },
-    { "Asia/Singapore (SGT)",             "SGT-8" },
-    { "Asia/Shanghai (CST)",              "CST-8" },
-    { "Australia/Perth (AWST)",           "AWST-8" },
-    { "Asia/Seoul (KST)",                 "KST-9" },
-    { "Asia/Tokyo (JST)",                 "JST-9" },
-    { "Australia/Brisbane (AEST)",        "AEST-10" },
-    { "Australia/Sydney (AEST/AEDT)",     "AEST-10AEDT,M10.1.0,M4.1.0/3" },
-    { "Pacific/Auckland (NZST/NZDT)",     "NZST-12NZDT,M9.5.0,M4.1.0/3" },
-};
-const size_t clock_zones_n = sizeof(clock_zones) / sizeof(clock_zones[0]);
-
 size_t clock_zone_now(void) {
-    const char *tz = getenv("TZ");
-
-    for (size_t i = 0; tz && i < clock_zones_n; i++) {
-        if (!strcmp(tz, clock_zones[i].posix)) {
-            return i;
-        }
-    }
-    return 0;
+    return zone_now < 0 ? 0 : (size_t)zone_now;
 }
 
 const clock_field_t clock_fields[6] = {

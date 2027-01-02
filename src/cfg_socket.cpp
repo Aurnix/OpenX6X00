@@ -11,8 +11,13 @@
  *    {"cmd":"disp_set","text":"apps_show_all","val":1}   all of them back
  *    {"cmd":"eth_get"}                                -> {"t":"eth", ...}
  *    {"cmd":"eth_set","dhcp":0|1,"ip":..,"mask":..,"gw":..,"dns":..}
+ *    {"cmd":"wifi_get"}                               -> {"t":"wifi","profiles":[{"uuid":...,"name":...,...}]}
+ *    {"cmd":"hotspot_get"}                            -> {"t":"hotspot","state":"off","reason":""}
+ *    {"cmd":"hotspot_set","on":true|false}
+ *    {"cmd":"wifi_set","uuid":...,"dhcp":0|1,"ip":..,"mask":..,"gw":..,"dns":..}
  *    {"cmd":"band_use","lo":hz,"hi":hz}               -> {"t":"band_use","use":0|1|2} (none, receive, transmit)
  *    {"cmd":"digi_lists"}                             -> {"t":"digi_lists","plan":p,"region":r,"lists":{"6":[[hz,own]...],..}}
+ *    {"cmd":"calling_marks_get"}                      -> {"t":"calling_marks","plan":name,"region":r,"rows":[{"hz":hz,"label":text},...],...}
  *    {"cmd":"tx_ranges_read"}                         -> {"t":"tx_ranges", "tx_own_count":n, ...} after the own TX list
  *                                                        is read again (the web server wrote its file)
  *    {"cmd":"radio_get"}                              -> {"t":"radio","hz":..,"tx_hz":..,"mode":"USB-D",...}: what the
@@ -29,6 +34,12 @@
  *                                                        language, APP > Weather > Notices and Weather units
  *                                                        (METEO_UNITS_*). For the web Flights page (which leaves
  *                                                        "Country" aside) and the web Weather page
+ *    {"cmd":"readiness_get"}                          -> live station, clock, audio, mode and TX checks for Remote
+ *    {"cmd":"station_get"}                            -> {"t":"station","callsign":"IU1ABC","qth":"JN45ma",
+ *                                                        "qth_used":..,"src":"GPS"|"Phone"|"Locator"|"","tx":0|1}:
+ *                                                        saved identity and the locator of station_position()
+ *    {"cmd":"station_pos","lat":..,"lon":..,"acc":m}  -> as station_get. Update only the Field Ops phone fix, as the
+ *                                                        Panel's "pos" does. Accuracy optional. Refused during TX
  *  The values are checked here and applied on the LVGL thread through the scheduler, as the
  *  Settings pages apply them.
  *
@@ -36,6 +47,9 @@
  */
 
 #include "cfg_socket.h"
+#include "settings_window.h"
+#include "key_bindings.h"
+#include "custom_markers.h"
 
 #include "cfg/settings_manager.h"
 #include "cfg/settings_manager_api.h"
@@ -50,18 +64,24 @@
 extern "C" {
     #include "band_plan.h"
     #include "cJSON.h"
+    #include "channel_list.h"
+    #include "clock_sync.h"
+    #include "control_owner.h"
     #include "countries.h"
     #include "cpu_power.h"
     #include "digi_freqs.h"
     #include "ghostbuster.h"
+    #include "gps.h"
     #include "i18n.h"
     #include "meteo.h"
     #include "params/params.h"
+    #include "qth/qth.h"
     #include "radio.h"
     #include "scheduler.h"
     #include "screen_idle.h"
     #include "screen_light.h"
     #include "screen_main.h"
+    #include "station.h"
     #include "theme.h"
     #include "walkie.h"
     #include "waterfall_view.h"
@@ -77,7 +97,9 @@ extern "C" {
 }
 
 #define SOCK_PATH "/tmp/x6100_cfg.sock"
-#define IN_SIZE   1024
+/* markers_set carries both the original and the edited list (32 rows each,
+ * including JSON-escaped UTF-8). Keep the old limit on other requests. */
+#define IN_SIZE   8192
 #define OUT_SIZE  4096
 
 /* Screen options of Settings > Display, by name: the ranges the page may set */
@@ -86,6 +108,7 @@ static const struct {
     Parameter<int32_t> *p;
     int32_t             min, max;
 } disp_ints[] = {
+    {"wf_show", &cfg_sm.p_wf_show, 0, 1},
     {"wf_mode", &cfg_sm.p_wf_mode, 0, 1},
     {"wf_3d", &cfg_sm.p_wf_3d, 0, 1},             /* live, waterfall_view.c reads them at each draw */
     {"wf_3d_colors", &cfg_sm.p_wf_3d_colors, 0, 2},
@@ -103,6 +126,9 @@ static const struct {
     {"auto_level", &cfg_sm.p_auto_level_enabled, 0, 1},
     {"wf_speed", &cfg_sm.p_waterfall_speed, 1, 6},
     {"band_plan", &cfg_sm.p_band_plan, 0, 1},
+    {"call_marks", &cfg_sm.p_call_marks, 0, 1},
+    {"custom_marks", &cfg_sm.p_custom_marks, 0, 1},
+    {"marker_hold", &cfg_sm.p_marker_hold, 0, 1},
     {"cluster_spots_wf", &cfg_sm.p_cluster_spots_wf, 0, 1},
     {"cluster_column", &cfg_sm.p_cluster_column, 0, 1},
     {"cluster_order", &cfg_sm.p_cluster_order, 0, 1},
@@ -136,6 +162,8 @@ static const struct {
     {"walkie_wf", &cfg_sm.p_walkie_wf, 0, 1},           /* live: walkie.c looks at it ten times a second (#302) */
     {"speaker_off", &cfg_sm.p_speaker_off, 0, 1},       /* live: radio.c follows it */
     {"indep_vfo", &cfg_sm.p_indep_vfo, 0, 1},           /* Station: independent VFOs */
+    {"band_key_mode", &cfg_sm.p_band_key_mode, 0, 1},
+    {"dial_follow_mode", &cfg_sm.p_dial_follow_mode, 0, 1},
     {"mode_from_plan", &cfg_sm.p_mode_from_plan, 0, 1}, /* Station: the mode follows the band plan */
     {"band_region", &cfg_sm.p_band_region, 0, BP_PLAN_COUNT - 1},  /* Station: the band plan; live, screen_main.c */
     {"meteo_units", &cfg_sm.p_meteo_units, 0, 1},       /* Station: Weather units, the web Weather page (#315); live,
@@ -148,9 +176,12 @@ static const struct {
     {"freq_step_lo", &cfg_sm.p_freq_step_lo, 0, FREQ_STEPS_N - 1},  /* Main screen: Tuning steps, read at each FST */
     {"freq_step_hi", &cfg_sm.p_freq_step_hi, 0, FREQ_STEPS_N - 1},
     {"power_display", &cfg_sm.p_power_display, 0, 3},  /* Main screen: live, clock.c reads it */
+    {"ext_volt_warn", &cfg_sm.p_ext_volt_warn, 0, 255},
     {"callsign_show", &cfg_sm.p_callsign_show, 0, 1},  /* Main screen (#292): live, main_call.c follows it */
+    {"band_list_name", &cfg_sm.p_band_list_name, 0, 1},
     {"freq_one_dot", &cfg_sm.p_freq_one_dot, 0, 1},    /* Main screen (#344): live, freq_strip.c follows it */
     {"cw_tune_place", &cfg_sm.p_cw_tune_place, 0, 1},  /* Main screen (#308): live, freq_strip.c follows it */
+    {"cw_tune_position", &cfg_sm.p_cw_tune_position, 0, 2},
     {"tx_outside_bands", &cfg_sm.p_tx_outside_bands, 0, 1},   /* TX Cal (#121): live, radio.c, info_bar.c and
                                                                  * freq_strip.c follow it */
     {"tx_ranges", &cfg_sm.p_tx_ranges, TX_RANGES_BANDS, TX_RANGES_OWN},  /* TX Cal (#247): the same; Own list reads
@@ -343,13 +374,13 @@ static int tx_own_fields(char *buf, size_t size) {
 
 /* LVGL thread, the socket's thread waiting: the hidden apps' set (a text setting is not read from another thread) */
 static void apps_hidden_cb(void *arg) {
-    *(uint32_t *)arg = apps_hidden_parse(cfg_sm.p_apps_hidden.get().c_str());
+    *(uint64_t *)arg = apps_hidden_parse(cfg_sm.p_apps_hidden.get().c_str());
 }
 
 /* ',"apps":[["modes","Modes",0],...]': the apps that can be hidden, in the APP grid's order, 1 for a hidden one.
  * Nothing when it would not fit whole or the GUI thread does not answer: the page then shows no Apps card */
 static int apps_fields(char *buf, size_t size) {
-    uint32_t hidden = 0;
+    uint64_t hidden = 0;
     size_t   need = 16;
     int      l;
 
@@ -416,7 +447,7 @@ static int eth_get(char *buf, size_t size) {
     return l;
 }
 
-static const char *eth_set(cJSON *req, eth_cfg_t *cfg) {
+static const char *ip_settings(cJSON *req, eth_cfg_t *cfg) {
     cJSON *dhcp = cJSON_GetObjectItemCaseSensitive(req, "dhcp");
 
     memset(cfg, 0, sizeof(*cfg));
@@ -438,6 +469,82 @@ static const char *eth_set(cJSON *req, eth_cfg_t *cfg) {
 
 static void eth_apply_cb(void *arg) {
     eth_apply((eth_cfg_t *)arg);
+}
+
+/* Changing mode can disconnect the browser. The password stays on the radio. */
+static const char *hotspot_request(cJSON *req, char *out, size_t size, int *len) {
+    struct Job {
+        bool set, on;
+        hotspot_state_t state;
+        const char *reason;
+    } job = {};
+    if (req) {
+        cJSON *on = cJSON_GetObjectItemCaseSensitive(req, "on");
+        if (!cJSON_IsBool(on)) return "Invalid hotspot switch";
+        job.set = true;
+        job.on = cJSON_IsTrue(on);
+    }
+    if (!scheduler_call([](void *arg) {
+            auto &j = *static_cast<Job *>(arg);
+            if (j.set) {
+                j.reason = wifi_hotspot_set(j.on);
+            } else {
+                j.state = wifi_hotspot()->state;
+                if (j.state == HOTSPOT_OFF) j.reason = wifi_hotspot_unavailable();
+            }
+        }, &job))
+        return "Busy, try again";
+    if (job.set) return job.reason;
+    static const char *states[] = {"off", "starting", "on", "stopping"};
+    *len = snprintf(out, size, "{\"t\":\"hotspot\",\"state\":\"%s\",\"reason\":\"%s\"}\n",
+                    states[job.state], job.reason ? job.reason : "");
+    return NULL;
+}
+
+/* Read NetworkManager on the GUI thread. The list can exceed OUT_SIZE and names need JSON escaping. */
+static const char *wifi_get(std::string &reply) {
+    std::vector<wifi_profile_t> profiles;
+    if (!scheduler_call([](void *arg) { *static_cast<std::vector<wifi_profile_t> *>(arg) = wifi_profiles(); }, &profiles))
+        return "Busy, try again";
+
+    cJSON *root = cJSON_CreateObject();
+    cJSON *rows = cJSON_AddArrayToObject(root, "profiles");
+    bool ok = rows && cJSON_AddStringToObject(root, "t", "wifi");
+    for (const auto &profile : profiles) {
+        if (!ok) break;
+        cJSON *row = cJSON_CreateObject();
+        ok = row && cJSON_AddItemToArray(rows, row) &&
+             cJSON_AddStringToObject(row, "uuid", profile.uuid.c_str()) &&
+             cJSON_AddStringToObject(row, "name", profile.name.c_str()) &&
+             cJSON_AddBoolToObject(row, "active", profile.active) &&
+             cJSON_AddBoolToObject(row, "dhcp", profile.cfg.dhcp);
+        for (int i = 0; ok && i < ETH_FIELDS; i++)
+            ok = cJSON_AddStringToObject(row, eth_keys[i], profile.cfg.field[i]);
+    }
+    char *text = ok ? cJSON_PrintUnformatted(root) : NULL;
+    cJSON_Delete(root);
+    if (!text) return "No memory";
+    reply = text;
+    free(text);
+    reply += '\n';
+    return NULL;
+}
+
+static const char *wifi_set(cJSON *req) {
+    struct Job {
+        const char *uuid;
+        eth_cfg_t cfg;
+        const char *err;
+    } job = {};
+    job.uuid = cJSON_GetStringValue(cJSON_GetObjectItemCaseSensitive(req, "uuid"));
+    if (!job.uuid || !*job.uuid) return "Select a saved WiFi network";
+    if (const char *err = ip_settings(req, &job.cfg)) return err;
+    if (!scheduler_call([](void *arg) {
+            auto &j = *static_cast<Job *>(arg);
+            j.err = wifi_apply_ip(j.uuid, &j.cfg);
+        }, &job))
+        return "Busy, try again";
+    return job.err;
 }
 
 /* What the radio can do somewhere in [lo, hi] Hz (band_use: HF, the transverters that are on, the X6200's receive
@@ -577,15 +684,239 @@ static void ghost_clear_cb(void *arg) {
     ghostbuster_clear();
 }
 
+/* Phone station API adapted from martinoIU2IJW. Use a distinct command so a web server paired
+ * with the fork's GUI cannot send a fix to its persistent station_set handler. */
+#define STATION_ACC_MAX_M 1000      /* as station_position() takes the phone's */
+
+typedef struct {
+    bool        set;
+    double      lat, lon;
+    int         acc;
+    char        callsign[sizeof(params.callsign.x)];
+    char        qth[sizeof(params.qth.x)];
+    char        used[9];
+    const char *src;
+    bool        tx;
+} station_req_t;
+
+static void station_cb(void *arg) {
+    station_req_t *r = (station_req_t *)arg;
+    double         lat, lon;
+
+    r->tx = ctl_transmitting();
+    if (r->set) {
+        if (r->tx)
+            return;
+        gps_phone_set(r->lat, r->lon, r->acc);
+    }
+    snprintf(r->callsign, sizeof(r->callsign), "%s", params.callsign.x);
+    snprintf(r->qth, sizeof(r->qth), "%s", params.qth.x);
+    /* Report the locator of the fix that supplied src. Keep a saved locator at its original precision. */
+    if (station_position(&lat, &lon, &r->src)) {
+        if (!strcmp(r->src, "Locator")) {
+            snprintf(r->used, sizeof(r->used), "%.8s", r->qth);
+        } else {
+            qth_pos_to_str(lat, lon, r->used);
+            r->used[6] = 0;
+        }
+    }
+}
+
+static const char *station_parse(cJSON *req, station_req_t *r) {
+    cJSON *lat = cJSON_GetObjectItemCaseSensitive(req, "lat");
+    cJSON *lon = cJSON_GetObjectItemCaseSensitive(req, "lon");
+    cJSON *acc = cJSON_GetObjectItemCaseSensitive(req, "acc");
+
+    /* Exactly cmd, lat, lon and optionally acc. Reject extra or duplicate keys before scheduling. */
+    if (!cJSON_IsNumber(lat) || !cJSON_IsNumber(lon) || !std::isfinite(lat->valuedouble) ||
+        !std::isfinite(lon->valuedouble) || std::fabs(lat->valuedouble) > 90 || std::fabs(lon->valuedouble) > 180)
+        return "Invalid position";
+    if (cJSON_GetArraySize(req) != (acc ? 4 : 3))
+        return "Unexpected station field";
+    if (acc && (!cJSON_IsNumber(acc) || !std::isfinite(acc->valuedouble) || acc->valuedouble < 0))
+        return "Invalid accuracy";
+    if (acc && acc->valuedouble > STATION_ACC_MAX_M)
+        return "Position too coarse";
+    r->lat = lat->valuedouble;
+    r->lon = lon->valuedouble;
+    r->acc = acc ? (int)std::lround(acc->valuedouble) : 0;
+    return NULL;
+}
+
+static const char *station(cJSON *req, bool set, char *out, size_t size, int *l) {
+    station_req_t r = {};
+    const char   *err;
+    cJSON        *o;
+    char         *text;
+
+    r.set = set;
+    if (!set && cJSON_GetArraySize(req) != 1)
+        return "Unexpected station field";
+    if (set && (err = station_parse(req, &r)))
+        return err;
+    if (!scheduler_call(station_cb, &r))
+        return "Busy, try again";
+    if (set && r.tx)
+        return "The radio is transmitting";
+    o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "t", "station");
+    cJSON_AddStringToObject(o, "callsign", r.callsign);
+    cJSON_AddStringToObject(o, "qth", r.qth);
+    cJSON_AddStringToObject(o, "qth_used", r.used);
+    cJSON_AddStringToObject(o, "src", r.src);
+    cJSON_AddNumberToObject(o, "tx", r.tx);
+    text = cJSON_PrintUnformatted(o);
+    cJSON_Delete(o);
+    if (!text)
+        return "No memory";
+    *l = snprintf(out, size, "%s\n", text);
+    free(text);
+    return NULL;
+}
+
+/* One read of the operator's settings on the GUI thread. Query ntpd only on the socket thread. */
+static void readiness_cb(void *arg) {
+    cJSON      *o = (cJSON *)arg;
+    const char *app = main_screen_digital_app();
+    int         mic = radio_get_mic();
+    int32_t     hz;
+    char        why[128];
+
+    cJSON_AddStringToObject(o, "callsign", params.callsign.x);
+    cJSON_AddStringToObject(o, "grid", station_qth());
+    cJSON_AddStringToObject(o, "mic", mic == radio_mic_handle ? "Hand" : mic == radio_mic_builtin ? "Built-in" : "Auto");
+    cJSON_AddStringToObject(o, "app", app ? app : "");
+    cJSON_AddStringToObject(o, "mode", channels_mode_name((radio_mode_t)cfg_sm.cp_cur_mode.get()));
+    cJSON_AddBoolToObject(o, "train", cfg_sm.p_key_train.get());
+    const char *no = radio_listen_reason();
+    if (radio_no_data()) no = "no data from the base";
+    else if (ctl_transmitting()) no = "radio transmitting";
+    else if (!no && radio_key_refused(&hz)) {
+        no = cfg_tx_refusal_text(hz, why, sizeof(why));
+        if (!no) {    /* The base keys the dial in split, even with a valid TX VFO. */
+            no = cfg_sm.p_qo100_rx_if.get() == cfg_sm.p_qo100_tx_if.get()
+                     ? "QO-100: no uplink there" : "QO-100 with two IFs";
+        }
+    }
+    cJSON_AddStringToObject(o, "refusal", no ? no : "");
+}
+
+static const char *readiness_get(char *out, size_t size, int *l) {
+    cJSON *o = cJSON_CreateObject();
+    if (!o) return "No memory";
+    if (!scheduler_call(readiness_cb, o)) {
+        cJSON_Delete(o);
+        return "Busy, try again";
+    }
+    clock_by_t keeper = clock_sync_keeper(NULL), by;
+    char       name[64];
+    time_t     when;
+    double     step;
+
+    cJSON_AddStringToObject(o, "t", "readiness");
+    cJSON_AddStringToObject(o, "clock", keeper == CLOCK_BY_NONE ? "" : clock_sync_by_name(keeper));
+    if (clock_sync_last(&by, name, sizeof(name), &when, &step)) {
+        cJSON_AddStringToObject(o, "last_by", clock_sync_by_name(by));
+        cJSON_AddNumberToObject(o, "last_sync", when);
+    }
+    char *text = cJSON_PrintUnformatted(o);
+    cJSON_Delete(o);
+    if (!text) return "No memory";
+    *l = snprintf(out, size, "%s\n", text);
+    free(text);
+    return NULL;
+}
+
+/* Only the radio knows which mic keys exist and which actions each list offers.
+ * Read and write on the GUI thread so a reply includes any edit just made. */
+struct keys_job {
+    const char *cmd;
+    cJSON *req;
+    const char *error;
+    std::string &reply;
+};
+
+static void keys_request(void *arg) {
+    auto &j = *static_cast<keys_job *>(arg);
+    if (!strcmp(j.cmd, "keys_reset")) {
+        settings_keys_reset();
+        return;
+    }
+    if (!strcmp(j.cmd, "keys_set")) {
+        cJSON *name = cJSON_GetObjectItemCaseSensitive(j.req, "name");
+        cJSON *val = cJSON_GetObjectItemCaseSensitive(j.req, "val");
+        j.error = "Invalid key or action";
+        if (!cJSON_IsString(name) || !cJSON_IsNumber(val) || val->valuedouble != val->valueint) return;
+        if (!strcmp(name->valuestring, "mic_updown")) {
+            if (val->valueint != 0 && val->valueint != 1) return;
+            cfg_sm.p_mic_updown.set(val->valueint);
+        } else if (!key_assign(key_by_name(name->valuestring), val->valueint)) {
+            return;
+        }
+        settings_keys_refresh();
+        j.error = nullptr;
+        return;
+    }
+
+    static const char *sections[] = {"short", "main", "long", "mic"};
+    cJSON *root = cJSON_CreateObject();
+    cJSON *rows = cJSON_AddArrayToObject(root, "rows");
+    bool ok = rows && cJSON_AddStringToObject(root, "t", "keys") &&
+              cJSON_AddNumberToObject(root, "default", KEY_DEFAULT) &&
+              cJSON_AddNumberToObject(root, "mic_updown", cfg_sm.p_mic_updown.get());
+    for (size_t i = 0; ok && i < key_binding_count; i++) {
+        const auto &b = key_bindings[i];
+        cJSON *row = cJSON_CreateObject();
+        ok = row && cJSON_AddItemToArray(rows, row) &&
+             cJSON_AddStringToObject(row, "name", b.name) && cJSON_AddStringToObject(row, "label", b.label) &&
+             cJSON_AddStringToObject(row, "section", sections[b.section]) && cJSON_AddNumberToObject(row, "val", *b.value);
+    }
+    for (auto section : {KEYS_SHORT, KEYS_MIC}) {
+        size_t n;
+        const auto *list = key_actions(section, &n);
+        cJSON *actions = cJSON_AddArrayToObject(root, section == KEYS_MIC ? "mic" : "front");
+        for (size_t i = 0; ok && i < n; i++) {
+            cJSON *a = cJSON_CreateObject();
+            ok = a && cJSON_AddItemToArray(actions, a) && cJSON_AddNumberToObject(a, "val", list[i].action) &&
+                 cJSON_AddStringToObject(a, "label", list[i].label);
+        }
+    }
+    char *text = ok ? cJSON_PrintUnformatted(root) : nullptr;
+    cJSON_Delete(root);
+    if (!text) {
+        j.error = "No memory";
+        return;
+    }
+    j.reply = text;
+    free(text);
+    j.reply += '\n';
+}
+
 /* The answer to one request line */
-static int handle_line(const char *line, char *out, size_t size) {
-    cJSON      *req  = cJSON_Parse(line);
+static std::string handle_line(const char *line) {
+    char out[OUT_SIZE];
+    const size_t size = sizeof(out);
+    std::string reply;
+    cJSON      *req  = cJSON_ParseWithOpts(line, NULL, true);
     cJSON      *name = cJSON_GetObjectItemCaseSensitive(req, "cmd");
     const char *err  = NULL;
     int         l    = 0;
 
     if (!cJSON_IsString(name)) {
         err = "Bad request";
+    } else if (strlen(line) > 1022 && strcmp(name->valuestring, "markers_set")) {
+        err = "Request too long";
+    } else if (!strcmp(name->valuestring, "markers_get") || !strcmp(name->valuestring, "markers_set") ||
+               !strcmp(name->valuestring, "calling_marks_get")) {
+        marker_request_t job = {req, out, size, NULL};
+        if (!scheduler_call(custom_markers_request, &job))
+            err = "Busy, try again";
+        else if (!(err = job.error))
+            l = strlen(out);
+    } else if (!strcmp(name->valuestring, "keys_get") || !strcmp(name->valuestring, "keys_set") ||
+               !strcmp(name->valuestring, "keys_reset")) {
+        keys_job job{name->valuestring, req, nullptr, reply};
+        err = scheduler_call(keys_request, &job) ? job.error : "Busy, try again";
     } else if (!strcmp(name->valuestring, "disp_get")) {
         l = disp_get(out, size);
     } else if (!strcmp(name->valuestring, "disp_set")) {
@@ -596,8 +927,16 @@ static int handle_line(const char *line, char *out, size_t size) {
         l = eth_get(out, size);
     } else if (!strcmp(name->valuestring, "eth_set")) {
         eth_cfg_t cfg;
-        if (!(err = eth_set(req, &cfg)) && !scheduler_put(eth_apply_cb, &cfg, sizeof(cfg)))
+        if (!(err = ip_settings(req, &cfg)) && !scheduler_put(eth_apply_cb, &cfg, sizeof(cfg)))
             err = "Busy, try again";
+    } else if (!strcmp(name->valuestring, "hotspot_get")) {
+        err = hotspot_request(NULL, out, size, &l);
+    } else if (!strcmp(name->valuestring, "hotspot_set")) {
+        err = hotspot_request(req, out, size, &l);
+    } else if (!strcmp(name->valuestring, "wifi_get")) {
+        err = wifi_get(reply);
+    } else if (!strcmp(name->valuestring, "wifi_set")) {
+        err = wifi_set(req);
     } else if (!strcmp(name->valuestring, "band_use")) {
         err = band_use_get(req, out, size, &l);
     } else if (!strcmp(name->valuestring, "digi_lists")) {
@@ -608,6 +947,12 @@ static int handle_line(const char *line, char *out, size_t size) {
         err = tune(req);
     } else if (!strcmp(name->valuestring, "pos_get")) {
         err = pos_get(out, size, &l);
+    } else if (!strcmp(name->valuestring, "readiness_get")) {
+        err = readiness_get(out, size, &l);
+    } else if (!strcmp(name->valuestring, "station_get")) {
+        err = station(req, false, out, size, &l);
+    } else if (!strcmp(name->valuestring, "station_pos")) {
+        err = station(req, true, out, size, &l);
     } else if (!strcmp(name->valuestring, "tx_ranges_read")) {
         if (!scheduler_call(tx_ranges_read_cb, NULL)) {
             err = "Busy, try again";
@@ -643,13 +988,15 @@ static int handle_line(const char *line, char *out, size_t size) {
     }
     cJSON_Delete(req);
     if (err)
-        return snprintf(out, size, "{\"t\":\"err\",\"err\":\"%s\"}\n", err);
-    return l ? l : snprintf(out, size, "{\"t\":\"ok\"}\n");
+        l = snprintf(out, size, "{\"t\":\"err\",\"err\":\"%s\"}\n", err);
+    if (l) return l > 0 && l < (int)size ? std::string(out, l) : "";
+    if (!reply.empty()) return reply;
+    return "{\"t\":\"ok\"}\n";
 }
 
 /* One request per connection: a line in, a line out, the socket closes */
 static void serve(int fd) {
-    char   in[IN_SIZE], out[OUT_SIZE];   /* disp_get: every option, the themes' names, the band plan, the own list */
+    char   in[IN_SIZE];
     size_t n = 0;
     struct timeval tv = {3, 0};
 
@@ -667,9 +1014,12 @@ static void serve(int fd) {
     char *nl = strchr(in, '\n');
     if (nl) {
         *nl  = 0;
-        int l = handle_line(in, out, sizeof(out));
-        if (l > 0 && l < (int)sizeof(out))
-            send(fd, out, l, MSG_NOSIGNAL);
+        std::string reply = handle_line(in);
+        for (size_t sent = 0; sent < reply.size();) {
+            ssize_t n = send(fd, reply.data() + sent, reply.size() - sent, MSG_NOSIGNAL);
+            if (n <= 0) break;
+            sent += n;
+        }
     }
     close(fd);
 }

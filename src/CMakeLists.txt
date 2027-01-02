@@ -3,25 +3,27 @@
 add_executable(${PROJECT_NAME})
 
 target_sources(${PROJECT_NAME} PUBLIC
-    gui_main.c gui_wake.c ops_room.c perf_hud.c load_meter.c load_stat.c screen_main.c walkie.c gui_styles.c dropdown_fit.c mono.c wf_palettes.c
+    gui_main.c gui_wake.c ops_room.c perf_hud.c load_meter.c load_stat.c screen_main.c sdr.c sdr_audio.c sdr_ui.c walkie.c gui_styles.c dropdown_fit.c mono.c wf_palettes.c
     spectrum_view.c radio.c dsp.cpp util.cpp
     waterfall_view.c wf3d_shape.c closeup_view.c closeup_est.c knob_device.c key_input.c input_caps.c evdev_sync.c mfk_device.c
     gui_events.c msg_box.c msg_note.c front_keys.c kbd_rollover.c kbd_hyper.c kbd_keymap.c kbd_layout.c kbd_ptt.c
     mic_keys.c clock.c bat_est.c bat_watch.c info_bar.c smeter.c audio_meter.c
     band_names.cpp tx_meters.c
     audio.c audio_owner.c mfk_control.cpp cw.cpp cw_decoder.c cw_parse.c text_panel.cpp
-    rtty.c rtty_tx.c rtty_send.c rtty_macro.c screen_shot.c screen_rec.c avi_writer.c screen_light.c screen_idle.c screen_saver.c gps.c
-    cat.cpp tci_ws.c tci_audio.c tci_server.c tci_ask.c cfg_socket.cpp wavelog_cat.c
+    rtty.c rtty_tx.c rtty_send.c rtty_macro.c screen_shot.c screen_rec.c avi_writer.c screen_light.c screen_idle.c screen_saver.c gps.c gps_network.c
+    cat.cpp wfview.c wf_proto.c wfview_config.c network_tx.c rigctl_server.c tci_ws.c tci_audio.c tci_server.c tci_ask.c cfg_socket.cpp wavelog_cat.c
     app_window.c settings_window.cpp settings_place.c swrscan_window.c ft8_window.c
     freq_entry.c gps_window.c cw_messages.c
     voice_messages.c recorder_window.c qth_entry.c station.c dialog_channels.c
-    js8_window.c js8_map.c map_geo.c ghostnet.c ghostnet_gui.c ghostnet_tr.c
+    js8_window.c js8_map.c map_geo.c map_draw.c ghostnet.c ghostnet_gui.c ghostnet_tr.c
     dialog_psk.c psk_rx.c psk_tx.c psk_spec.c psk_macro.c digi_qso.c
     dialog_olivia.c olivia.c olivia_app.c olivia_demod.c olivia_macro.c olivia_mod.c olivia_resamp.c
     olivia_rx.c olivia_tx.c
     dialog_jtty.c jtty.c jtty_rx.c jtty_tx.c
+    dialog_hell.c feld_hell.c
+    dialog_ale.c ale.c ale_modem.c ale_ear.c ale_lqa.c ale_link.c ale_setup.c ale_tx.c
     digi_freqs.c
-    digi_textlog.c
+    digi_textlog.c digi_history.c
     tx_player.c tx_level.c voice_eq.c bt_micgain.c
     swr_guard.c tune_tx.c ext_tune.c
     base_guard.c cpu_power.c ghostbuster.c
@@ -33,27 +35,29 @@ target_sources(${PROJECT_NAME} PUBLIC
     ft8_udp.c
     pskreporter.c
     freedv_report.c
-    dxcc.c countries.c
+    dxcc.c countries.c clock_zones.c
     dialog_modes.c
     apps_menu.c
-    birdie.c dialog_birdie.c dialog_flights.c
+    birdie.c dialog_birdie.c dialog_flights.c dialog_hfdl.c hfdl.c hfdl_decoder.c
     siglab_dsp.c siglab_audio.c siglab_classify.c siglab_cnn.c siglab_comint.c dialog_siglab.c
     hfrecon.c dialog_hfrecon.c
     rfihunt_dsp.c dialog_rfihunt.c
     astro_dsp.c dialog_astro.c
     globe_engine.c dialog_globe.c
-    dialog_zello.c zello.c voice_net.c voice_link.c voice_ptt.c ctcss.c dialog_svx.c svx.c svx_proto.c
+    dialog_zello.c zello.c voice_net.c voice_link.c voice_ptt.c ctcss.c dialog_dv.c dv_config.c dialog_svx.c svx.c svx_profiles.c svx_proto.c node.c node_conf.c node_rules.c
     dialog_dmr.c dmr_ambe.c dmr_proto.c live_map.c
     dialog_meteo.c meteo.c meteo_alerts.c units.c
     first_start.c first_start_rule.c first_start_kbd.c
-    dialog_cw_trainer.c cw_trainer_score.c
+    dialog_cw_trainer.c cw_trainer_score.c cw_trainer_key.cpp
+    dialog_mic_shy.c mic_shy.c
     dialog_cw_kbd.c recolor_rows.c
+    dialog_cw_console.c cw_console_qso.c cw_deep.c deepcw/deepcw_model.c deepcw/deepcw_stream.c
     theme.c
     freq_strip.c main_call.c boot_cw.c
     lcd_panel.c
     panel_stripes.c
     freq_scale.c
-    spot_marks.c
+    spot_marks.c custom_markers.cpp
     band_plan.c
     itu_region.c
     cw_field.c
@@ -67,19 +71,19 @@ target_sources(${PROJECT_NAME} PUBLIC
     sstv/sstv_png.c
     sstv/denoise.c
     wefax_window.c wefax_bulletin.c wefax_viewer.c wefax_night.c wefax/decoder.c wefax/encoder.c wefax/plan.c
-    wefax/quality.c wefax/thumb.c wefax/tilt.c wefax/night.c clock_sync.c clock_rule.c time_station.c
+    wefax/quality.c wefax/thumb.c wefax/tilt.c wefax/night.c clock_sync.c clock_rule.c time_station.c time_code.c
     navtex_window.c navtex/sitorb.c navtex/dsc.c
     dialog_freedv.c freedv_rx.c freedv_text.c freedv_tx.c
-    channel_list.c broadcast_db.c cJSON.c
-    text_popup.c cw_encoder.c image_level.c start_trace.c card_space.c card_space_notice.c
-    cw_beacon.c
-    button_bar.cpp button_page.c vol_control.cpp recorder.c
-    cw_tune_view.c adif.c qso_log.c scheduler.cpp
+    channel_list.c broadcast_db.c swl_list.c dialog_swl.c cJSON.c
+    text_popup.c cw_encoder.c cw_macro.c image_level.c start_trace.c card_space.c card_space_notice.c
+    cw_beacon.c opera.c
+    button_bar.cpp button_page.c key_bindings.c vol_control.cpp recorder.c
+    cw_tune_view.c adif.c qso_log.c log_power.c scheduler.cpp
     wifi_window.c wifi.cpp btaudio.cpp bt_dev.c radio_controls.cpp
     usb_devices.cpp knob_info.cpp
-    wr12.c pa_bias.c
+    wr12.c pa_bias.c qo100.c
     dialog_wspr.c app_frame.c
-    dialog_field.c field_map.c field_maps.c field_zone.c
+    dialog_field.c field/sotamat.c field_map.c field_maps.c field_zone.c
     dialog_bands.c
     sun.c prop_map.c conditions.c beacons.c dialog_propagation.c
     scan.c dialog_scan.c band_keep.c
@@ -87,12 +91,17 @@ target_sources(${PROJECT_NAME} PUBLIC
     dialog_snake.c
     dialog_iradio.c iradio_list.c
     remote_server.c
+    remote_psd.c
     control_owner.c
     winlink.c
     i18n.cpp
     voice.cpp voice_focus.c voice_text.c speech_engine.c
-    winlink_mail.c
+    winlink_mail.c aprs.c
 )
+
+# DeepCW's model in C (it reads received CW): dot products, which the compiler only puts on NEON when it may
+# reorder the sums
+set_source_files_properties(deepcw/deepcw_model.c PROPERTIES COMPILE_OPTIONS "-O3;-ffast-math")
 
 # Spoken feedback (voice.cpp): RHVoice is not linked. speech_engine.c opens its library when speech is first asked for
 # (dlopen), with the C interface of third-party/rhvoice/RHVoice.h, so the same GUI runs on a card image without it
@@ -114,7 +123,7 @@ if(HW_BACKEND STREQUAL "x6100")
     target_sources(${PROJECT_NAME} PUBLIC hw/x6100/hw_x6100.c hw/x6100/test_base.c)
     set(HW_LIBS aether_x6100_control)
 elseif(HW_BACKEND STREQUAL "x6200")
-    target_sources(${PROJECT_NAME} PUBLIC hw/x6200/hw_x6200.c hw/x6200/ext_page.c)
+    target_sources(${PROJECT_NAME} PUBLIC hw/x6200/hw_x6200.c hw/x6200/ext_page.c hw/x6200/rds_report.c rds_clock.c)
     set(HW_LIBS aether_x6200_control)
 elseif(HW_BACKEND STREQUAL "stub")
     target_sources(${PROJECT_NAME} PUBLIC hw/stub/hw_stub.c)
@@ -147,7 +156,7 @@ find_package(Threads REQUIRED)
 pkg_check_modules(deps REQUIRED IMPORTED_TARGET
     libnm dbus-glib-1 sqlite3 libpng sndfile libudev libpulse libpulse-simple alsa libjpeg gio-unix-2.0
 )
-# gpsd's library: the radio has it; a PC without it builds without GPS (gps.c)
+# gpsd's library: the radio has it; a PC without it builds without USB GPS (gps.c)
 pkg_check_modules(gps IMPORTED_TARGET libgps)
 if(gps_FOUND)
     target_compile_definitions(${PROJECT_NAME} PRIVATE HAVE_LIBGPS=1)

@@ -16,11 +16,13 @@
 
 extern "C" {
     #include "rtty.h"
+    #include "digi_textlog.h"
     #include "gui_styles.h"
     #include "theme.h"
     #include "scheduler.h"
     #include "radio.h"
     #include "params/params.h"
+    #include "cw_field.h"
     #include "cw_parse.h"
     #include "cw_tune_view.h"
     #include "freq_strip.h"
@@ -37,6 +39,7 @@ static char         buf[4096];      /* the text as decoded, '\n' between the lin
                                      * the whole screen (#352) has twenty and more of them */
 static char        *buf_write = buf;   /* its end, where the next text goes */
 static bool         own[sizeof(buf)];   /* buf's characters that were sent (RTTY's TX, #312), not received */
+static char         last_call[16];  /* last confirmed RX call in the text */
 static char         shown[24576];   /* buf with the words coloured (label recolour), up to 9 more chars a word */
 static uint8_t      max_line_count;
 static radio_mode_t prev_mode;      /* CW-R kept as CW: switching between them keeps the text */
@@ -55,7 +58,18 @@ static bool too_wide();
 static lv_obj_t   *scope_box;
 static lv_obj_t   *scope_cv;
 static lv_obj_t   *scope_off;
+static lv_obj_t   *rtty_info;
 static lv_color_t  scope_buf[SCOPE_SZ * SCOPE_SZ];
+
+/* The writer names the file after the first character. Refresh on the scope's timer, also on a card error. */
+static void rtty_info_update() {
+    char status[64], line[112];
+
+    digi_textlog_rtty_status(status, sizeof(status));
+    const char *hint = !full && params.long_dfl == ACTION_WF_FULL ? "     Hold DFL for full screen" : "";
+    snprintf(line, sizeof(line), "%s%s", status, hint);
+    if (strcmp(lv_label_get_text(rtty_info), line)) lv_label_set_text(rtty_info, line);
+}
 
 static void scope_tick(lv_timer_t *t) {
     static float x[RTTY_SCOPE_LEN], y[RTTY_SCOPE_LEN];
@@ -64,6 +78,7 @@ static void scope_tick(lv_timer_t *t) {
     if (lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN) || lv_obj_has_flag(scope_box, LV_OBJ_FLAG_HIDDEN))
         return;
 
+    rtty_info_update();
     bool tuned = rtty_scope_get(x, y, &off);
 
     /* Phosphor: the old trace fades out in a few frames */
@@ -201,6 +216,7 @@ static void show() {
     snprintf(abbr, sizeof(abbr), "%06X", (unsigned)(theme_hex(TC_text_dim) & 0xFFFFFF));
     snprintf(rst, sizeof(rst), "%06X", (unsigned)(theme_hex(TC_text_head) & 0xFFFFFF));
     snprintf(tx, sizeof(tx), "%06X", (unsigned)(theme_hex(TC_tx) & 0xFFFFFF));
+    last_call[0] = 0;
     for (const char *p = buf; *p && o < end; p += n) {
         n = strcspn(p, " \n");
         if (n == 0) {           /* a separator */
@@ -213,6 +229,7 @@ static void show() {
             color = tx;         /* ours, the word being sent too */
         } else if (p[n] && sent_call(p, n)) {
             color = call;
+            snprintf(last_call, sizeof(last_call), "%.*s", (int)n, p);
         } else if (p[n] && parse) {
             cwp_class_t c = cw_parse_class(p, n);
             color = c == CWP_ABBR ? abbr : c == CWP_RST ? rst : NULL;
@@ -225,6 +242,7 @@ static void show() {
     }
     *o = '\0';
     lv_label_set_text_static(obj, shown);
+    if (panel_shown() && prev_mode == radio_mode_cw) cw_field_dx_decoded(last_call);
 }
 
 /* CW with Parse: the words this text finished, split in place where they ran together
@@ -260,17 +278,7 @@ static void split_words(char *from) {
 }
 
 const char *panel_last_call(void) {
-    static char call[16];
-    const char *p = buf;
-    size_t      n;
-
-    call[0] = '\0';
-    for (; *p; p += n ? n : 1) {
-        n = strcspn(p, " \n");
-        /* the calls received: in RTTY's own text are the station's and the one it calls (#312) */
-        if (n && p[n] && !own[p - buf] && sent_call(p, n)) snprintf(call, sizeof(call), "%.*s", (int)n, p);
-    }
-    return call;
+    return last_call;
 }
 
 /* Settings > Display > Decoder text: Large (the stock sony_24) or Compact (sony_18, more lines).
@@ -393,6 +401,16 @@ lv_obj_t *panel_init(lv_obj_t *parent) {
     lv_label_set_text_static(obj, buf);
     scope_create();
 
+    rtty_info = lv_label_create(obj);
+    lv_obj_set_style_text_font(rtty_info, &sony_20, 0);
+    lv_obj_set_style_text_color(rtty_info, TC(text_head), 0);
+    lv_obj_set_style_bg_color(rtty_info, TC(chip), 0);
+    lv_obj_set_style_bg_opa(rtty_info, LV_OPA_COVER, 0);
+    lv_obj_set_style_pad_hor(rtty_info, 6, 0);
+    lv_obj_set_style_pad_ver(rtty_info, 2, 0);
+    lv_obj_set_style_radius(rtty_info, LV_MIN(theme_shape.radius, 4), 0);
+    lv_obj_add_flag(rtty_info, LV_OBJ_FLAG_HIDDEN);
+
     info_line = lv_label_create(obj);
     lv_obj_add_style(info_line, &panel_info_style, 0);
     lv_label_set_text(info_line, "");
@@ -485,13 +503,17 @@ bool panel_full(void) {
     return full;
 }
 
-/* A hidden panel keeps its text */
-void panel_clear(void) {
+/* A mode change discards even hidden text so a later CW decode cannot pick up an RTTY call. */
+static void clear_text() {
+    cw_field_dx_decoded(NULL);
     cw_parse_forget();      /* the calls the app confirmed: they go with the text */
-    if (lv_obj_has_flag(obj, LV_OBJ_FLAG_HIDDEN)) return;
     buf_write = buf;
-    *buf = '\0';
+    *buf = last_call[0] = '\0';
     lv_label_set_text_static(obj, buf);
+}
+
+void panel_clear(void) {
+    if (panel_shown()) clear_text();
 }
 
 /* CW with the decoder on, or SSB with RTTY (and NavTex) running; *rtty for the second */
@@ -521,9 +543,24 @@ static void info_place(bool on, bool rtty) {
     bool was_cw = vision_cw;
 
     vision_cw = theme_shape.vision && on && !rtty && !strip;
-    if (theme_shape.vision) {
-        lv_obj_set_style_pad_top(obj, rtty || strip ? 10 : 10 + lv_font_get_line_height(&sony_24), 0);   /* styles.c */
+    /* A line inside the panel, or next to the frequency tag in the full-screen header. */
+    lv_coord_t top = 10;
+    if (rtty) {
+        lv_coord_t h = lv_font_get_line_height(&sony_20) + 4;
+
+        if (!full) top += h;
+        rtty_info_update();
+        lv_obj_align(rtty_info, LV_ALIGN_TOP_LEFT, 0, full ? -lv_obj_get_style_y(obj, 0) : -h - 5);
+        lv_obj_clear_flag(rtty_info, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        lv_obj_add_flag(rtty_info, LV_OBJ_FLAG_HIDDEN);
+        if (vision_cw) top += lv_font_get_line_height(&sony_24);
+    }
+    if (top != lv_obj_get_style_pad_top(obj, 0)) {
+        lv_obj_set_style_pad_top(obj, top, 0);
         text_size_cb(NULL, NULL);
+    }
+    if (theme_shape.vision) {
         cw_tune_set_y(vision_cw ? lv_obj_get_style_y(obj, 0) + 2 : -1);
     } else if (was_cw) {
         cw_tune_set_y(-1);      /* VISION left for another theme */
@@ -557,7 +594,10 @@ void panel_update_visibility(bool clear) {
     } else if (!on) {
         panel_hide();
     }
-    if (clear) panel_clear();
+    /* Switching off the decoder drops its suggestion. MSG only hides the
+     * panel (panel_hide), so its macros keep the call the operator saw. */
+    if (clear) clear_text();
+    else if (!rtty) cw_field_dx_decoded(on ? last_call : "");
 }
 
 static radio_mode_t cw_as_one(radio_mode_t m) {

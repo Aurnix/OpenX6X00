@@ -1,7 +1,10 @@
 #include "settings_manager.h"
 
 #include "smeter_att.h"
+#include "cursor_tune.h"
+#include "fm_shift.h"
 #include "lo_offset.h"
+#include "../qo100.h"
 #include "../wfm_filter.h"
 #include "../boot_cw.h"
 #include "kbd_devices.h"
@@ -12,6 +15,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <iterator>
 
 extern "C" {
@@ -54,16 +58,30 @@ SettingsManager::SettingsManager()
       // switch_mode() whenever the current mode changes.
       cp_cur_mode([this]() { return cur_mode_get(); }, [this](int32_t mode) { cur_mode_set(mode); }),
 
+      cp_dial_lock([this]() { return (p_band_dial_locks.get() >> cp_cur_mode.get()) & 1; },
+                   [this](int32_t on) {
+                       int32_t mask = p_band_dial_locks.get(), bit = 1 << cp_cur_mode.get();
+                       p_band_dial_locks.set(on ? mask | bit : mask & ~bit);
+                   }),
+
       // Computed current VFO's att/pre/agc. The compute fns read the active
       // VFO's value; the reverse fns write back into it.
       cp_cur_att([this]() { return cur_att_get(); }, [this](int32_t att) { cur_att_set(att); }),
       cp_cur_pre([this]() { return cur_pre_get(); }, [this](int32_t pre) { cur_pre_set(pre); }),
       cp_cur_agc([this]() { return cur_agc_get(); }, [this](int32_t agc) { cur_agc_set(agc); }),
 
+      // The carrier's distance from the dial (RTTY with its dial on the mark), 0 otherwise. One-way.
+      cp_carrier_offset([this]() { return carrier_offset(cp_cur_mode.get()); }),
       // Mode LO offset: CW→-key_tone, CWR→+key_tone, else 0 (0 also in CW where the base's
-      // spectrum is centred on the dial). One-way (no reverse).
+      // spectrum is centred on the dial), and the carrier's distance from the dial. One-way (no reverse).
       cp_mode_lo_offset([this]() { return lo_offset_compute(); }),
       cp_mode_tx_lo_offset([this]() { return tx_lo_offset_compute(); }),
+
+      // Iambic as the base keys it: B for an Ultimatic it lacks. The reverse fn sets the setting.
+      cp_iambic_mode([this]() { return iambic_mode_compute(); }, [this](int32_t mode) { p_iambic_mode.set(mode); }),
+
+      // CW's reader out of the Decoder switch and the DeepCW setting.
+      cp_cw_reader([this]() { return cw_reader_compute(); }, [this](int32_t v) { cw_reader_reverse(v); }),
 
       // Computed current filter params. The compute fns derive the effective
       // filter edges/bw from the MODE-scoped filter params (and key_tone for
@@ -135,6 +153,13 @@ void SettingsManager::init_load(void (*on_db_error)(const char *msg)) {
     // of the persisted band does not trigger a switch.
     band_id_obs_ = Subscription(p_band_id.subscribe(switch_band_observer_cb, this));
 
+    cursor_obs_ = Subscription(p_wf_cursor.subscribe(cursor_cb, this));
+
+    // NFM's IF shift, before the radio hears of split or the other VFO: its VFOs are on their frequencies by then
+    Subject *fm_subj[] = {&p_band_current_vfo, &p_band_split, &p_qo100, &p_qo100_rx_if, &p_qo100_tx_if};
+    for (size_t i = 0; i < std::size(fm_obs_); i++)
+        fm_obs_[i] = Subscription(fm_subj[i]->subscribe(fm_cb, this));
+
     // Bind the computed fg_freq to its sources (VFO frequency params +
     // current_vfo) so it recomputes automatically when they change.
     cp_fg_freq.bind(p_band_vfoa_freq);
@@ -151,6 +176,14 @@ void SettingsManager::init_load(void (*on_db_error)(const char *msg)) {
     cp_cur_mode.bind(p_band_vfob_mode);
     cp_cur_mode.bind(p_band_current_vfo);
     cp_cur_mode.recompute();
+
+    cp_dial_lock.bind(p_band_dial_locks);
+    cp_dial_lock.bind(cp_cur_mode);
+    cp_dial_lock.recompute();
+    if (p_dial_lock.get()) {
+        cp_dial_lock.set(1);
+        p_dial_lock.set(0);
+    }
 
     // The starting mode is the active VFO's mode of the restored band.
     mode_group_id_ = mode_group((radio_mode_t)cp_cur_mode.get());
@@ -193,6 +226,9 @@ void SettingsManager::init_load(void (*on_db_error)(const char *msg)) {
     cp_bg_freq.bind(p_band_current_vfo);
     cp_bg_freq.recompute();
 
+    cp_carrier_offset.bind(cp_cur_mode);
+    cp_carrier_offset.recompute();
+
     cp_mode_lo_offset.bind(cp_cur_mode);
     cp_mode_lo_offset.bind(p_key_tone);
     cp_mode_lo_offset.recompute();
@@ -200,6 +236,13 @@ void SettingsManager::init_load(void (*on_db_error)(const char *msg)) {
     cp_mode_tx_lo_offset.bind(p_key_tone);
     cp_mode_tx_lo_offset.bind(p_mode_zoom);
     cp_mode_tx_lo_offset.recompute();
+
+    cp_iambic_mode.bind(p_iambic_mode);
+    cp_iambic_mode.recompute();
+
+    cp_cw_reader.bind(p_cw_decoder);
+    cp_cw_reader.bind(p_cw_deep);
+    cp_cw_reader.recompute();
 
     // Bind the computed filter params to their sources (filter_low/high +
     // key_tone) so reverse writes to them propagate to the sibling cur_* and
@@ -259,6 +302,33 @@ void SettingsManager::filter_reset() {
     }
 }
 
+bool SettingsManager::filter_bw_lock_available() const {
+    return filter_mode(cp_cur_mode.get()) == FilterMode::SSB;
+}
+
+// Only knob turns follow BW lock. Apps and remote clients still set absolute edges.
+void SettingsManager::filter_turn(ComputedParameter<int32_t> &control, int32_t diff, int32_t step) {
+    if (&control == &cp_cur_filter_bw || !p_filter_bw_lock.get() || !filter_bw_lock_available()) {
+        control.set(align(control.get() + diff * step, step));
+        return;
+    }
+
+    const int32_t low   = cp_cur_filter_low.get();
+    const int32_t high  = cp_cur_filter_high.get();
+    const int32_t shift = clip(diff * step, -low, filter_high_max() - high);
+
+    // Move the leading edge first so a turn wider than the passband passes both
+    // validators. Observers see the two new edges together and no change of width.
+    NotifySuppressGuard guard;
+    if (shift > 0) {
+        cp_cur_filter_high.set(high + shift);
+        cp_cur_filter_low.set(low + shift);
+    } else if (shift < 0) {
+        cp_cur_filter_low.set(low + shift);
+        cp_cur_filter_high.set(high + shift);
+    }
+}
+
 void SettingsManager::on_mode_filter_low_not_found() {
     p_mode_filter_low.set_quiet(mode_group_filter_low_default((ModeGroup)p_mode_filter_low.context_id()));
 }
@@ -281,8 +351,12 @@ void SettingsManager::on_mode_zoom_not_found() {
 }
 
 void SettingsManager::zoom_step_scope(bool at_init) {
-    Parameter<int32_t> *const zs[] = {&p_mode_zoom,    &p_mode_freq_step, &p_mode_step_z1,
-                                      &p_mode_step_z2, &p_mode_step_z4,   &p_mode_step_z8};
+    Parameter<int32_t> *const zs[] = {
+        &p_mode_zoom, &p_mode_freq_step, &p_mode_step_z1, &p_mode_step_z2, &p_mode_step_z4, &p_mode_step_z8,
+#ifdef BOARD_X6200
+        &p_mode_step_192, &p_mode_step_384,
+#endif
+    };
 
     if (p_zoom_step_per_mode.get()) {
         if (p_mode_zoom.context_id() != MODE_ALL) {
@@ -322,6 +396,10 @@ void SettingsManager::zoom_step_scope_cb(Subject * /*subj*/, void *user_data) {
 
 Parameter<int32_t> *SettingsManager::step_zoom_slot(int32_t zoom) {
     switch (zoom) {
+#ifdef BOARD_X6200
+        case ZOOM_192_KHZ: return &p_mode_step_192;
+        case ZOOM_384_KHZ: return &p_mode_step_384;
+#endif
         case 1: return &p_mode_step_z1;
         case 2: return &p_mode_step_z2;
         case 4: return &p_mode_step_z4;
@@ -367,7 +445,7 @@ void SettingsManager::step_zoom_cb(Subject *subj, void *user_data) {
     static_cast<SettingsManager *>(user_data)->step_zoom(subj);
 }
 
-void SettingsManager::switch_band(int new_band_id, bool implicit) {
+void SettingsManager::switch_band(int new_band_id, bool implicit, int32_t key_hz, int32_t key_mode) {
     // Re-entrancy guard: an explicit switch triggered by setting p_band_id calls
     // switch_band(implicit=false). If that happens from inside this call (the
     // implicit path sets p_band_id below, firing the observer), return early so
@@ -399,7 +477,21 @@ void SettingsManager::switch_band(int new_band_id, bool implicit) {
 
         set_band_context(band_id_);
 
+        // A band with no IF shift saved keeps the last one's: the band's own, not where Cursor or NFM had it
+        cursor_end();
+
         load_band_switch(band_id_, implicit);
+
+        // Override the active dial inside this same notification batch. Neither
+        // CAT nor the radio sees an intermediate stop at the old (e.g. FT8) dial.
+        if (key_hz) {
+            fg_freq_set(key_hz);
+            cur_mode_set(key_mode);
+        }
+
+        // Cursor, the main dial over this band's edge: the LO stays where the span received takes in both sides
+        if (turn_lo_) cursor_move(*turn_lo_);
+        fm_look(true);
 
         cp_fg_freq.recompute();
         cp_cur_mode.recompute();
@@ -929,6 +1021,7 @@ void SettingsManager::switch_mode_observer_cb(Subject * /*subj*/, void *user_dat
     SettingsManager *mgr = static_cast<SettingsManager *>(user_data);
     auto group = mode_group((radio_mode_t)mgr->cp_cur_mode.get());
     mgr->switch_mode(group);
+    mgr->fm_look(false);
 }
 
 void SettingsManager::vfo_freq_change_cb(Subject *subj, void *user_data) {
@@ -960,7 +1053,82 @@ void SettingsManager::band_follow(int32_t freq) {
     BandInfoLoadResult result = BandsTable::get_by_freq(static_cast<uint32_t>(freq));
     if (result.rc == SUCCESS && result.value.id != band_id_) {
         switch_band(result.value.id, true);
+    } else {
+        if (turn_lo_) cursor_move(*turn_lo_);
+        fm_look(false);     // the dial onto QO-100 or off it
     }
+}
+
+// Cursor: the base listens at its LO plus its IF shift, and radio.c sends it the dial less the shift as its frequency.
+// The dial's step put into the shift as well leaves the LO alone. band_follow does that, the first to hear of a new
+// frequency: by the time radio.c does, the shift is there too, and the base is never sent the LO away and back
+void SettingsManager::dial_turn(bool on) {
+    turn_lo_.reset();
+    if (on && cursor_on()) turn_lo_ = cursor_tune_grid(cursor_lo());
+}
+
+void SettingsManager::shift_lend(int32_t hz) {
+    if (hz != p_band_if_shift.get()) {
+        if (!if_shift_own_) if_shift_own_ = p_band_if_shift.get();
+        p_band_if_shift.set_quiet(hz);
+    }
+}
+
+void SettingsManager::cursor_move(int32_t lo) {
+    const int32_t own = if_shift_own_.value_or(p_band_if_shift.get());
+    const int32_t hz  = cursor_tune_shift(lo, fg_freq_get(), p_mode_zoom.get(), own);
+
+    // NFM: never nearer the LO than its shift, on the side of it the dial is on
+    shift_lend(!fm_lo_apart() || fm_shift_clear(hz) ? hz : fg_freq_get() < lo ? -FM_SHIFT : FM_SHIFT);
+}
+
+void SettingsManager::cursor_fit() {
+    if (cursor_on()) cursor_move(cursor_tune_grid(cursor_lo()));
+}
+
+void SettingsManager::cursor_end() {
+    if (if_shift_own_) {
+        p_band_if_shift.set_quiet(*if_shift_own_);
+        if_shift_own_.reset();
+    }
+}
+
+void SettingsManager::cursor_look() {
+    if (!cursor_on()) cursor_end();
+    fm_look(true);
+}
+
+void SettingsManager::cursor_cb(Subject * /*subj*/, void *user_data) {
+    static_cast<SettingsManager *>(user_data)->cursor_look();
+}
+
+// Not where the radio transmits on the base's other VFO, in split (a repeater's shift is one) or on QO-100 with two
+// IFs. The base transmits its IF shift above the frequency of the VFO in use, as one on 1.1.9 was measured to (#191).
+// Whether it does on the other VFO nobody knows: Xiegu's app sends it that one without its shift taken off
+bool SettingsManager::fm_lo_apart() {
+    const qo100_t sat = {p_qo100.get() != 0, p_qo100_rx_if.get(), p_qo100_tx_if.get()};
+
+    return (hw_caps_ & HW_CAP_FM_ZERO_HZ) && cur_mode_get() == radio_mode_nfm && !p_band_split.get() &&
+           !(qo100_two_ifs(&sat) && qo100_here(&sat, fg_freq_get()));
+}
+
+// Only when that changes, so that a shift set by hand in NFM stays where it is while the dial turns
+void SettingsManager::fm_look(bool again) {
+    const bool on = fm_lo_apart();
+
+    if (on == fm_apart_ && !again) return;
+    fm_apart_ = on;
+    if (on) shift_lend(fm_shift(p_band_if_shift.get()));
+    else if (!cursor_on()) cursor_end();
+}
+
+void SettingsManager::fm_cb(Subject * /*subj*/, void *user_data) {
+    static_cast<SettingsManager *>(user_data)->fm_look(false);
+}
+
+void SettingsManager::if_shift_set(int32_t hz) {
+    if (cursor_on() || fm_apart_) shift_lend(hz);
+    else p_band_if_shift.set(hz);
 }
 
 void SettingsManager::switch_band_observer_cb(Subject * /*subj*/, void *user_data) {
@@ -1090,6 +1258,12 @@ void SettingsManager::load_band_all(int band_id) {
 }
 
 void SettingsManager::load_mode_all() {
+    // Low loads first. A shifted passband can start above the previous mode's
+    // high edge (or the startup default), so validate it against the mode limit.
+    if (filter_bw_lock_available()) {
+        p_mode_filter_high.set_quiet(filter_high_max());
+    }
+
     // Not the zoom and step of every mode: a mode change keeps them, and their row may lag a change still queued
     for (ParamBase *p : mode_params_) {
         if (p->context_id() != MODE_ALL) {
@@ -1285,6 +1459,19 @@ std::string SettingsManager::encoder_bind_validate(const std::string &val) {
     return result;
 }
 
+// Same grammar as the web Bands editor. Names go into an LVGL dropdown and
+// start with a letter so SQLite does not interpret them as numbers.
+std::string SettingsManager::band_key_group_validate(const std::string &s) {
+    if (s.empty() || s == BandParamsTable::GROUP_NONE || s == BandParamsTable::GROUP_ALL) return s;
+    constexpr const char *letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    if (s.size() > 16 || !strchr(letters, s.front()) || s.back() == ' ' ||
+        s.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 _-") != std::string::npos)
+        return "";
+    std::string lower = s;
+    for (char &c : lower) if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
+    return lower == "all" || lower == "none" ? "" : s;
+}
+
 std::string SettingsManager::country_validate(const std::string &val) {
     if (val.size() != 2 || !isalpha(static_cast<unsigned char>(val[0])) || !isalpha(static_cast<unsigned char>(val[1])))
         return "";
@@ -1325,13 +1512,34 @@ std::string SettingsManager::apps_hidden_validate(const std::string &val) {
 }
 
 /* Where the base's frames are centred, Hz from the dial (lo_offset.h): the X6100's in CW and CW-R on the oscillator
- * the tone is heard from, the X6200's on the dial in every mode (#115) */
+ * the tone is heard from, the X6200's on the dial in every mode (#115); in RTTY with the dial on the mark either
+ * radio's on the carrier, where the base is tuned (#495) */
 int32_t SettingsManager::lo_offset_compute() {
-    return lo_offset_rx(cp_cur_mode.get(), p_key_tone.get(), hw_caps_);
+    int32_t mode = cp_cur_mode.get();
+
+    return lo_offset_rx(mode, p_key_tone.get(), hw_caps_) + carrier_offset(mode);
 }
 
 /* The same while the base transmits, at the zoom the picture is drawn at: on Xiegu's X6100 base from 1.1.9 on the
  * receive offset over the zoom, where the carrier is drawn on the line (lo_offset.h, #191) */
 int32_t SettingsManager::tx_lo_offset_compute() {
-    return lo_offset_tx(cp_cur_mode.get(), p_key_tone.get(), hw_caps_, p_mode_zoom.get());
+    return lo_offset_tx_from(lo_offset_compute(), hw_caps_, p_mode_zoom.get());
+}
+
+/* What the base got for KEY > Iambic: B for Ultimatic when its keyer has none (hw_x6200.c, HW_IAMBIC_MODE) */
+int32_t SettingsManager::iambic_mode_compute() {
+    int32_t mode = p_iambic_mode.get();
+
+    return mode == radio_iambic_ultimatic && !(hw_caps_ & HW_CAP_ULTIMATIC) ? radio_iambic_b : mode;
+}
+
+int32_t SettingsManager::cw_reader_compute() {
+    return !p_cw_decoder.get() ? CW_READER_OFF : p_cw_deep.get() ? CW_READER_DEEP : CW_READER_CLASSIC;
+}
+
+/* The reader before the switch: from Off the decoder comes on with the right one */
+void SettingsManager::cw_reader_reverse(int32_t v) {
+    if (v != CW_READER_OFF)
+        p_cw_deep.set(v == CW_READER_DEEP);
+    p_cw_decoder.set(v != CW_READER_OFF);
 }

@@ -20,7 +20,7 @@ country list, the default settings) and the data directory (`build-host/data`: t
 What the PC needs: a C/C++ toolchain, cmake and ninja, sqlite3, and the development packages
 for SDL2, libdrm, xkbcommon, NetworkManager (libnm), dbus-glib, libpng, libjpeg, libsndfile,
 libudev, PulseAudio, ALSA and FFTW 3 (WSPR and JS8). gpsd's library is optional: without it
-the GUI builds without GPS.
+the GUI can still read network GPS, but cannot read a USB GPS.
 
 ## In Docker (macOS, Windows)
 
@@ -51,6 +51,10 @@ anywhere else: `HOST_STUB_SCAN=118300000,27185000` (Hz, on 15 s and off 15 s, so
 and `HOST_STUB_BEACONS=13,0` (the NCDXF beacons by their place in the round, here OH2B and 4U1UN, each keyed in
 its own slots on 14.100 to 28.200 MHz, at the CW pitch).
 
+`HOST_STUB_IF_SHIFT=1` gives the stub radio an IF shift, as the X6100's base has from 1.1.9 on, and Settings >
+Display > WATERFALL its Cursor. The stub's own carrier goes along with the LO, as a birdie does;
+`HOST_STUB_CARRIERS=10000` adds one on every 10 kHz that keeps its frequency.
+
 ## Keys
 
 The front keys and the knobs are FIFOs under `build-host/data/run`, named as the board's
@@ -74,7 +78,7 @@ here are the radio's front keys; a USB keyboard's do nothing on the radio.
 | Ctrl+V, Ctrl+G, Ctrl+F      | V/M, AGC, FST                 |
 | Ctrl+P                      | PTT (the stub only pretends)  |
 | CapsLock+L, K, P, S, F      | a USB keyboard's chords (docs/MANUAL.md, Keyboard): log a QSO, lock, screenshot, Settings, frequency box |
-| CapsLock+1 .. 8, Up / Down  | CW messages 1-5 (JTTY's macros 1-8), band up / down |
+| CapsLock+1 .. 8, Up / Down  | CW messages 1-5 on the main screen or 1-8 in CW Console, JTTY macros 1-8, RTTY macros 1-6, band up / down |
 | CapsLock+Space              | PTT on, again off, as a USB keyboard's (this PC's Caps Lock still turns with each chord) |
 
 The mouse is a pointer: what is clickable on the screen can be clicked. The F1–F5

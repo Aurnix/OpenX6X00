@@ -17,6 +17,7 @@
 #include "radio.h"
 #include "tx_player.h"
 #include "knob_info.h"
+#include "log_power.h"
 #include "cfg/settings_manager.h"
 #include "cfg/encoder_defaults.h"
 #include "cfg/apps_list.h"
@@ -29,11 +30,13 @@
 
 extern "C" {
 #include "ext_tune.h"
+#include "key_bindings.h"
 #include "screen_rec.h"
 #include "msg_box.h"
 #include "walkie.h"
 #include "cw_field.h"
 #include "front_keys.h"
+#include "freq_entry.h"
 #include "control_owner.h"
 #include "screen_light.h"
 #include "rtty_send.h"
@@ -44,6 +47,7 @@ extern "C" {
 }
 #include "voice.h"
 
+#define STATE_MARK_OK  LV_STATE_USER_3  /* alternative active colour on the button itself */
 #define STATE_ASSIGNED LV_STATE_USER_1  /* bound to a knob in the knob binds */
 #define STATE_ACTIVE   LV_STATE_USER_2  /* the knob is on this control now */
 
@@ -79,8 +83,10 @@ static void knob_press(button_data_t *d) {
 
     if (ctrl < CTRL_FAST_ACCESS_LAST && vol_by_default(ctrl) && !walkie_on()) {
         vol_set_ctrl(ctrl);
+        controls_encoder_remember(ENCODER_BIND_VOL, ctrl);
     } else {
         mfk_set_ctrl(ctrl);
+        controls_encoder_remember(ENCODER_BIND_MFK, ctrl);
     }
 }
 
@@ -168,39 +174,47 @@ static const char *eco_turbo_label() {
 }
 
 /* Label shows the span the button selects */
-static const char *span_label(int32_t zoom) {
+static const char *span_label(int diff) {
     static char buf[2][24];
     static int  n;
 
     n ^= 1;
-    snprintf(buf[n], sizeof buf[n], "Span %s\n%g kHz", zoom < cfg_sm.p_mode_zoom.get() ? "+" : "-", 100.0 / zoom);
+    int32_t z = cfg_sm.p_mode_zoom.get();
+    int32_t next = zoom_step(z, diff);
+    if (next == z) return diff < 0 ? "Span +\nmax" : "Span -\nmin";
+    snprintf(buf[n], sizeof buf[n], "Span %s\n%g kHz", diff < 0 ? "+" : "-", zoom_span_hz(next) / 1000.0);
     return buf[n];
 }
 
 static const char *span_wider_label() {
-    int32_t z = cfg_sm.p_mode_zoom.get();
-    return z > 1 ? span_label(z >> 1) : "Span +\nmax";
+    return span_label(-1);
 }
 
 static const char *span_narrower_label() {
-    int32_t z = cfg_sm.p_mode_zoom.get();
-    return z < 8 ? span_label(z << 1) : "Span -\nmin";
+    return span_label(1);
 }
 
-/* TX power in the digital apps: press for the next step, up to the apps' 7 W cap */
+/* TX power in the digital apps, after the app and radio limits */
 static const char *dig_pwr_label() {
+    float w = log_power(0);
+    if (w) return text("LOG %g W:\n%g W", w, tx_player_power());
     static char buf[20];
-    snprintf(buf, sizeof(buf), "Power\n%g W", LV_MIN(cfg_sm.p_pwr.get(), TX_PLAYER_MAX_PWR_W));
+    snprintf(buf, sizeof(buf), "Power\n%g W", tx_player_power());
     return buf;
 }
 
+#ifdef BOARD_X6200
+static constexpr auto dig_pwr_cb = nullptr;    /* readout only: the control ring sets power */
+#else
 /* The setting itself (the radio follows it): radio_set_pwr() alone left the label and the
  * next step on the old value, and the transmission levelled to it */
 static void dig_pwr_cb(button_data_t *data) {
-    static const float steps[] = {0.1f, 0.2f, 0.5f, 1.0f, 2.0f, 3.0f, 5.0f, TX_PLAYER_MAX_PWR_W};
-    float p = LV_MIN(cfg_sm.p_pwr.get(), TX_PLAYER_MAX_PWR_W), next = steps[0];
+    static const float steps[] = {0.1f, 0.2f, 0.5f, 1.0f, 2.0f, 3.0f, 5.0f, 7.0f, 10.0f};
+    float cap = tx_digital_cap();
+    float p = LV_MIN(cfg_sm.p_pwr.get(), cap), next = steps[0];
 
     for (float s : steps) {
+        if (s > cap) break;
         if (s > p + 0.05f) {
             next = s;
             break;
@@ -213,6 +227,7 @@ static void dig_pwr_cb(button_data_t *data) {
         cfg_sm.p_pwr.set(steps[0]);
     }
 }
+#endif
 
 /* TUNE for an external tuner: a press starts it at its own power (the label's), again stops it. ext_tune.c
  * refreshes and marks it as it starts and ends */
@@ -263,9 +278,20 @@ static button_data_t btn_sql = knob([] { return text("Squelch:\n%i", cfg_sm.p_sq
                                     CTRL_SQL, &cfg_sm.p_squelch);
 static button_data_t btn_rfg = knob([] { return text("RF gain:\n%i", cfg_sm.p_rfgain.get()); },
                                     CTRL_RFG, &cfg_sm.p_rfgain);
-button_data_t btn_tx_pwr = knob([] { return text("TX power:\n%0.1f W", cfg_sm.p_pwr.get()); },
-                                CTRL_PWR, &cfg_sm.p_pwr);
-button_data_t btn_dig_pwr = fn_btn(dig_pwr_label, dig_pwr_cb, &cfg_sm.p_pwr);
+
+static const char *tx_pwr_label() {
+    float w = log_power(0);
+    return w ? text("LOG %g W:\n%0.1f W", w, cfg_sm.p_pwr.get()) : text("TX power:\n%0.1f W", cfg_sm.p_pwr.get());
+}
+
+static void power_hold(button_data_t *) {
+    log_power_hold();
+}
+
+button_data_t btn_tx_pwr = {.type = BTN_TEXT_FN, .label_fn = tx_pwr_label, .press = knob_press, .hold = power_hold,
+                            .ctrl = CTRL_PWR, .encoder_allowed = true, .subj = &cfg_sm.p_pwr};
+button_data_t btn_dig_pwr = {.type = BTN_TEXT_FN, .label_fn = dig_pwr_label, .press = dig_pwr_cb, .hold = power_hold,
+                             .subj = &cfg_sm.p_pwr};
 button_data_t btn_ext_tune = fn_btn(ext_tune_label, [](button_data_t *) { ext_tune_toggle(); }, &cfg_sm.p_tune_pwr);
 /* The screen's brightness, as Settings > Display sets it: a press puts it on VOL (#271). It took Moni level's
  * place on VOL 2:2; Moni level is in Settings > Audio, and a knob bound to it keeps it (CTRL_MONI) */
@@ -279,21 +305,37 @@ static button_data_t btn_flt_high = knob([] { return text("Filter high:\n%i Hz",
                                          CTRL_FILTER_HIGH, &cfg_sm.cp_cur_filter_high);
 static button_data_t btn_flt_bw = knob([] { return text("Filter BW:\n%i Hz", cfg_sm.cp_cur_filter_bw.get()); },
                                        CTRL_FILTER_BW, &cfg_sm.cp_cur_filter_bw);
-/* The current mode's filter back as it comes new; the label shows what a press sets */
-static button_data_t btn_flt_reset = fn_btn([] {
-                                                int32_t lo, hi;
+/* F5 still resets on a press. Holding the three filter values changes their knob binds. */
+static const char *filter_reset_label() {
+    int32_t lo, hi;
 
-                                                cfg_sm.filter_default(&lo, &hi);
-                                                return text("Filter reset\nto %i-%i Hz", lo, hi);
-                                            },
-                                            [](button_data_t *b) {
-                                                int32_t lo, hi;
+    cfg_sm.filter_default(&lo, &hi);
+    if (!cfg_sm.filter_bw_lock_available()) return text("Filter reset\nto %i-%i Hz", lo, hi);
+    if (cfg_sm.p_filter_bw_lock.get()) return text("Reset %i-%i\nBW lock ON", lo, hi);
+    return text("Reset %i-%i\nHold: BW lock", lo, hi);
+}
 
-                                                cfg_sm.filter_reset();
-                                                cfg_sm.filter_default(&lo, &hi);
-                                                msg_update_text_fmt("Filter reset: %i-%i Hz", lo, hi);
-                                                buttons_refresh(b);
-                                            }, &cfg_sm.cp_cur_mode);
+static void filter_reset_press(button_data_t *b) {
+    int32_t lo, hi;
+
+    cfg_sm.filter_reset();
+    cfg_sm.filter_default(&lo, &hi);
+    msg_update_text_fmt("Filter reset: %i-%i Hz", lo, hi);
+    buttons_refresh(b);
+}
+
+static void filter_reset_hold(button_data_t *b) {
+    if (!cfg_sm.filter_bw_lock_available()) return;
+
+    auto &lock = cfg_sm.p_filter_bw_lock;
+    lock.set(!lock.get());
+    msg_update_text_fmt("BW lock: %s", on_off(lock.get()));
+    buttons_refresh(b);
+}
+
+static button_data_t btn_flt_reset = {.type = BTN_TEXT_FN, .label_fn = filter_reset_label,
+                                      .press = filter_reset_press, .hold = filter_reset_hold,
+                                      .subj = &cfg_sm.cp_cur_mode};
 
 /* MFK */
 static button_data_t btn_rit = knob([] { return text("RIT:\n%+i", cfg_sm.p_rit.get()); }, CTRL_RIT, &cfg_sm.p_rit);
@@ -302,9 +344,20 @@ static button_data_t btn_zoom = {.type = BTN_TEXT, .label = "Spectrum\nZoom", .p
                                  .hold = knob_bind_hold, .ctrl = CTRL_SPECTRUM_FACTOR, .encoder_allowed = true};
 static button_data_t btn_wf_ref = knob([] { return text("WF ref:\n%+i dB", cfg_sm.p_waterfall_ref.get()); },
                                        CTRL_WF_REF, &cfg_sm.p_waterfall_ref);
-/* AGC, PRE, ATT and ATU: a press does what their key does; held, they go on a knob like NB and NR */
-static button_data_t btn_agc = knob_toggle(agc_label, [](button_data_t *) { main_screen_agc_next(); }, CTRL_AGC,
-                                           &cfg_sm.cp_cur_agc);
+/* The X6200 has no physical AGC key. With a shift stored, holding AGC on MFK 2 pauses or resumes it. */
+static void agc_hold(button_data_t *d) {
+#ifdef BOARD_X6200
+    if (cfg_sm.p_band_tx_shift.get()) {
+        main_screen_toggle_split();
+        return;
+    }
+#endif
+    knob_bind_hold(d);
+}
+
+static button_data_t btn_agc = {.type = BTN_TEXT_FN, .label_fn = agc_label,
+                                .press = [](button_data_t *) { main_screen_agc_next(); }, .hold = agc_hold,
+                                .ctrl = CTRL_AGC, .encoder_allowed = true, .subj = &cfg_sm.cp_cur_agc};
 /* PRE and ATT: the X6200 has no PRE key (the X6100's PRE key, held: ATT), and its sensitivity is specified with
  * the preamp on; per band, as the keys set them */
 static button_data_t btn_pre = knob_toggle([] { return text("PRE:\n%s", on_off(cfg_sm.cp_cur_pre.get())); },
@@ -412,8 +465,10 @@ static button_data_t btn_key_mode = knob(
     [] { return text("Mode:\n%s", params_key_mode_str_get((radio_key_mode_t)cfg_sm.p_key_mode.get())); },
     CTRL_KEY_MODE, &cfg_sm.p_key_mode);
 static button_data_t btn_iambic = knob_toggle(
-    [] { return text("Iambic:\n%s mode", params_iambic_mode_str_ger((radio_iambic_mode_t)cfg_sm.p_iambic_mode.get())); },
-    controls_toggle_key_iambic_mode, CTRL_IAMBIC_MODE, &cfg_sm.p_iambic_mode);
+    [] {    /* as the base keys it: B for an Ultimatic it lacks */
+        return text("Iambic:\n%s mode", params_iambic_mode_str_ger((radio_iambic_mode_t)cfg_sm.cp_iambic_mode.get()));
+    },
+    controls_cycle_key_iambic_mode, CTRL_IAMBIC_MODE, &cfg_sm.cp_iambic_mode);
 static button_data_t btn_qsk = knob([] { return text("QSK time:\n%i ms", cfg_sm.p_qsk_time.get()); },
                                     CTRL_QSK_TIME, &cfg_sm.p_qsk_time);
 static button_data_t btn_ratio = knob([] { return text("Ratio:\n%0.1f", cfg_sm.p_key_ratio.get()); },
@@ -421,20 +476,16 @@ static button_data_t btn_ratio = knob([] { return text("Ratio:\n%0.1f", cfg_sm.p
 
 /* CW decoder */
 static button_data_t btn_cw_zap = {.type = BTN_TEXT, .label = "CW\nZAP", .press = controls_cw_zap};
-static button_data_t btn_cw_peak = knob_toggle([] { return text("CW peak:\n%s", on_off(cfg_sm.p_cw_peak_on.get())); },
-                                               controls_toggle_cw_peak, CTRL_CW_PEAK_ON, &cfg_sm.p_cw_peak_on);
-static button_data_t btn_cw_peak_q = knob(
-#ifdef BOARD_X6200      /* in tenths there (board.h) */
-    [] { return text("CW peak Q:\n%0.1f", cfg_sm.p_cw_peak_q.get() / (float)BOARD_CW_PEAK_Q_DIV); },
-#else
-    [] { return text("CW peak Q:\n%i", cfg_sm.p_cw_peak_q.get()); },
-#endif
-    CTRL_CW_PEAK_Q, &cfg_sm.p_cw_peak_q);
+/* Tap to toggle the peak, hold to put its Q on the MFK. */
+static button_data_t btn_cw_peak = {
+    .type = BTN_TEXT_FN, .label_fn = [] { return text("CW peak:\n%s", on_off(cfg_sm.p_cw_peak_on.get())); },
+    .press = controls_toggle_cw_peak, .hold = knob_press, .ctrl = CTRL_CW_PEAK_Q,
+    .encoder_allowed = true, .subj = &cfg_sm.p_cw_peak_on};
 static button_data_t btn_cw_log = {.type = BTN_TEXT, .label = "Log\nQSO",
                                    .press = [](button_data_t *) { cw_field_log_open(); }};
 static button_data_t btn_cw_decoder = knob_toggle(
-    [] { return text("Decoder:\n%s", on_off(cfg_sm.p_cw_decoder.get())); },
-    controls_toggle_cw_decoder, CTRL_CW_DECODER, &cfg_sm.p_cw_decoder);
+    [] { return text("Decoder:\n%s", controls_cw_decoder_text()); },
+    controls_cycle_cw_decoder, CTRL_CW_DECODER, &cfg_sm.cp_cw_reader);
 static button_data_t btn_cw_tuner = knob_toggle([] { return text("Tuner:\n%s", on_off(cfg_sm.p_cw_tune.get())); },
                                                 controls_toggle_cw_tuner, CTRL_CW_TUNE, &cfg_sm.p_cw_tune);
 static button_data_t btn_cw_snr = knob([] { return text("Dec SNR:\n%0.1f dB", cfg_sm.p_cw_decoder_snr.get()); },
@@ -470,6 +521,13 @@ static button_data_t btn_mem[] = {mem_btn("Set 1", 1), mem_btn("Set 2", 2), mem_
 /* APP; the digital mode apps are in the Modes menu */
 static button_data_t btn_modes = app_btn("Modes", ACTION_APP_MODES);
 static button_data_t btn_cluster = app_btn("Cluster", ACTION_APP_CLUSTER);
+static button_data_t btn_freq = {.type = BTN_TEXT, .label = "Frequency",
+                                 .press = [](button_data_t *) {
+                                     if (!main_screen_freq_locked()) main_screen_open_dialog(dialog_freq);
+                                 },
+                                 .hold = [](button_data_t *) { main_screen_action(ACTION_RX_SDR); }};
+static button_data_t btn_xota = app_btn("xOTA\nHunter", ACTION_APP_XOTA);
+static button_data_t btn_cwconsole = app_btn("CW\nConsole", ACTION_APP_CW_CONSOLE);
 static button_data_t btn_swr = app_btn("SWR\nScan", ACTION_APP_SWRSCAN);
 static button_data_t btn_siglab = app_btn("Signal\nLab", ACTION_APP_SIGLAB);
 static button_data_t btn_hfrecon = app_btn("HF\nRecon", ACTION_APP_HFRECON);
@@ -479,6 +537,7 @@ static button_data_t btn_globe = app_btn("3D\nGlobe", ACTION_APP_GLOBE);
 static button_data_t btn_rec = app_btn("RX\nRecorder", ACTION_APP_RECORDER);
 static button_data_t btn_settings = app_btn("Settings", ACTION_APP_SETTINGS);
 static button_data_t btn_cwt = app_btn("CW\nTrainer", ACTION_APP_CWTRAINER);
+static button_data_t btn_mic_shy = app_btn("Mic Shy", ACTION_APP_MIC_SHY);
 static button_data_t btn_cwkbd = app_btn("CW\nKeyboard", ACTION_APP_CW_KBD);
 static button_data_t btn_field = app_btn("Field\nOps", ACTION_APP_FIELD);
 static button_data_t btn_chans = app_btn("Channels", ACTION_APP_CHANNELS);
@@ -488,10 +547,15 @@ static button_data_t btn_scan = app_btn("Scanner", ACTION_APP_SCAN);
 static button_data_t btn_iradio = app_btn("Internet\nradio", ACTION_APP_IRADIO);
 static button_data_t btn_zello = app_btn("Zello", ACTION_APP_ZELLO);
 static button_data_t btn_svx = app_btn("SVXConnect", ACTION_APP_SVX);
+static button_data_t btn_allstar = app_btn("AllStarLink", ACTION_APP_ALLSTAR);
+static button_data_t btn_echolink = app_btn("EchoLink", ACTION_APP_ECHOLINK);
+static button_data_t btn_dv = app_btn("D-Star/\nFusion", ACTION_APP_DV);
 static button_data_t btn_dmr = app_btn("DMR", ACTION_APP_DMR);
+static button_data_t btn_hfdl = app_btn("HFDL", ACTION_APP_HFDL);
 static button_data_t btn_flights = app_btn("Flights", ACTION_APP_FLIGHTS);
 static button_data_t btn_aero = app_btn("HF Air\nBand", ACTION_APP_AERO);
 static button_data_t btn_cb = app_btn("CB", ACTION_APP_CB);
+static button_data_t btn_swl = app_btn("SWL list", ACTION_APP_SWL);
 static button_data_t btn_meteo = app_btn("Weather", ACTION_APP_METEO);
 static button_data_t btn_mail = app_btn("Mail", ACTION_APP_MAIL);
 static button_data_t btn_gps = {.type = BTN_TEXT, .label = "GPS /\nClock", .press = app_press,
@@ -507,7 +571,7 @@ static button_data_t btn_rtty_center = {.type = BTN_TEXT, .label = "Center", .pr
                                         .ctrl = CTRL_RTTY_CENTER, .encoder_allowed = true};
 static button_data_t btn_rtty_reverse = {.type = BTN_TEXT, .label = "Reverse", .press = knob_press,
                                          .ctrl = CTRL_RTTY_REVERSE, .encoder_allowed = true};
-static button_data_t btn_rtty_p1 = {.type = BTN_TEXT, .label = "(RTTY 1:6)", .press = button_next_page_cb,
+static button_data_t btn_rtty_p1 = {.type = BTN_TEXT, .label = "(RTTY 1:7)", .press = button_next_page_cb,
                                     .hold = button_prev_page_cb, .next = &rtty_page_send, .prev = &rtty_page_log};
 buttons_page_t buttons_page_rtty = {{&btn_rtty_p1, &btn_rtty_rate, &btn_rtty_shift, &btn_rtty_center, &btn_rtty_reverse}};
 
@@ -517,10 +581,11 @@ static button_data_t btn_vol_p1 = page_btn("(VOL 1:2)"), btn_vol_p2 = page_btn("
 static button_data_t btn_mfk_p1 = page_btn("(MFK 1:5)"), btn_mfk_p2 = page_btn("(MFK 2:5)"),
                      btn_mfk_p3 = page_btn("(MFK 3:5)"), btn_mfk_p4 = page_btn("(MFK 4:5)"),
                      btn_mfk_p5 = page_btn("(MFK 5:5)");
-static button_data_t btn_app_p1 = page_btn("(APP 1:7)"), btn_app_p2 = page_btn("(APP 2:7)"),
-                     btn_app_p3 = page_btn("(APP 3:7)"), btn_app_p4 = page_btn("(APP 4:7)"),
-                     btn_app_p5 = page_btn("(APP 5:7)"), btn_app_p6 = page_btn("(APP 6:7)"),
-                     btn_app_p7 = page_btn("(APP 7:7)");
+static button_data_t btn_app_p1 = page_btn("(APP 1:10)"), btn_app_p2 = page_btn("(APP 2:10)"),
+                     btn_app_p3 = page_btn("(APP 3:10)"), btn_app_p4 = page_btn("(APP 4:10)"),
+                     btn_app_p5 = page_btn("(APP 5:10)"), btn_app_p6 = page_btn("(APP 6:10)"),
+                     btn_app_p7 = page_btn("(APP 7:10)"), btn_app_p8 = page_btn("(APP 8:10)"),
+                     btn_app_p9 = page_btn("(APP 9:10)"), btn_app_p10 = page_btn("(APP 10:10)");
 static button_data_t btn_key_p1 = page_btn("(KEY 1:2)"), btn_key_p2 = page_btn("(KEY 2:2)");
 static button_data_t btn_cw_p1 = page_btn("(CW 1:2)"), btn_cw_p2 = page_btn("(CW 2:2)");
 static button_data_t btn_dfn_p1 = page_btn("(DFN 1:3)"), btn_dfn_p2 = page_btn("(DFN 2:3)"),
@@ -528,6 +593,43 @@ static button_data_t btn_dfn_p1 = page_btn("(DFN 1:3)"), btn_dfn_p2 = page_btn("
 static button_data_t btn_mem_p1 = page_btn("(MEM 1:2)"), btn_mem_p2 = page_btn("(MEM 2:2)");
 
 buttons_page_t        buttons_page_vol_1 = {{&btn_vol_p1, &btn_vol, &btn_sql, &btn_rfg, &btn_tx_pwr}};
+
+/* A separate home page so even a reassigned F1 leaves the entire VOL/MFK ring
+ * available via GEN. Default slots use the real controls, with their holds and
+ * live values. Each override has its own button even for duplicate actions. */
+static buttons_page_t home;
+static bool custom_home;
+
+static void home_press(button_data_t *button) {
+    main_screen_action((press_action_t)button->ctrl);
+}
+
+void buttons_home_update() {
+    static button_data_t assigned[BUTTONS];
+
+    bool was_custom = custom_home;
+    custom_home = false;
+    for (int i = 0; i < BUTTONS; i++) {
+        const key_action_t *a = key_override((keypad_key_t)(KEYPAD_F1 + i));
+
+        home.items[i] = buttons_page_vol_1.items[i];
+        if (!a) continue;
+        custom_home = true;
+        assigned[i] = {.type = BTN_TEXT, .label = a->caption, .press = home_press, .ctrl = a->action};
+        home.items[i] = &assigned[i];
+    }
+    if (cur_page == &home || (!was_custom && custom_home && cur_page == &buttons_page_vol_1 && !walkie_on()))
+        buttons_load_home();
+}
+
+bool buttons_home_custom() {
+    return custom_home;
+}
+
+void buttons_load_home() {
+    buttons_load_page(custom_home ? &home : &buttons_page_vol_1);
+}
+
 static buttons_page_t page_vol_2 = {{&btn_vol_p2, &btn_bright, &btn_pre, &btn_att, &btn_atu}};
 static buttons_page_t page_mfk_1 = {{&btn_mfk_p1, &btn_rit, &btn_xit, &btn_zoom, &btn_wf_ref}};
 static buttons_page_t page_mfk_2 = {{&btn_mfk_p2, &btn_agc, &btn_comp, &btn_if_shift, &btn_vox}};
@@ -535,19 +637,22 @@ static buttons_page_t page_mfk_3 = {{&btn_mfk_p3, &btn_wf_mode, &btn_span_wider,
 static buttons_page_t page_mfk_4 = {{&btn_mfk_p4, &btn_wf_3d, &btn_3d_depth, &btn_3d_tilt, &btn_3d_floor}};
 static buttons_page_t page_mfk_5 = {{&btn_mfk_p5, &btn_wf_view, &btn_ghost_check, &btn_eco_turbo, &btn_wf_base_rst}};
 
-static buttons_page_t page_app_1 = {{&btn_app_p1, &btn_modes, &btn_cluster, &btn_swr, &btn_rec}};
-static buttons_page_t page_app_2 = {{&btn_app_p2, &btn_settings, &btn_cwt, &btn_field, &btn_chans}};
+static buttons_page_t page_app_1 = {{&btn_app_p1, &btn_modes, &btn_cluster, &btn_freq, &btn_rec}};
+static buttons_page_t page_app_2 = {{&btn_app_p2, &btn_swr, &btn_settings, &btn_cwt, &btn_mic_shy}};
 /* Screen rec: the MFK 3:4 one too */
-static buttons_page_t page_app_3 = {{&btn_app_p3, &btn_bands, &btn_gps, &btn_screen_rec, &btn_cwkbd}};
-static buttons_page_t page_app_4 = {{&btn_app_p4, &btn_prop, &btn_scan, &btn_iradio, &btn_zello}};
+static buttons_page_t page_app_3 = {{&btn_app_p3, &btn_chans, &btn_bands, &btn_gps, &btn_screen_rec}};
+static buttons_page_t page_app_4 = {{&btn_app_p4, &btn_cwkbd, &btn_prop, &btn_scan, &btn_iradio}};
 /* SVXConnect next to Zello, the voice links one after the other */
-static buttons_page_t page_app_5 = {{&btn_app_p5, &btn_svx, &btn_flights, &btn_aero, &btn_cb}};
-static buttons_page_t page_app_6 = {{&btn_app_p6, &btn_meteo, &btn_mail, &btn_dmr}};
-static buttons_page_t page_app_7 = {{&btn_app_p7}};
+static buttons_page_t page_app_5 = {{&btn_app_p5, &btn_zello, &btn_svx, &btn_allstar, &btn_echolink}};
+static buttons_page_t page_app_6 = {{&btn_app_p6, &btn_cb, &btn_meteo, &btn_dv, &btn_dmr}};
+static buttons_page_t page_app_7 = {{&btn_app_p7, &btn_hfdl, &btn_xota, &btn_cwconsole, &btn_swl}};
+static buttons_page_t page_app_8 = {{&btn_app_p8, &btn_flights, &btn_aero, &btn_mail, &btn_field}};
+static buttons_page_t page_app_9 = {{&btn_app_p9, &btn_siglab, &btn_hfrecon, &btn_rfihunt, &btn_astro}};
+static buttons_page_t page_app_10 = {{&btn_app_p10, &btn_globe}};
 
 static buttons_page_t page_key_1 = {{&btn_key_p1, &btn_key_speed, &btn_key_vol, &btn_key_train, &btn_key_tone}};
 static buttons_page_t page_key_2 = {{&btn_key_p2, &btn_key_mode, &btn_iambic, &btn_qsk, &btn_ratio}};
-static buttons_page_t page_cw_1 = {{&btn_cw_p1, &btn_cw_zap, &btn_cw_peak, &btn_cw_peak_q, &btn_cw_log}};
+static buttons_page_t page_cw_1 = {{&btn_cw_p1, &btn_cw_zap, &btn_cw_peak, &btn_cw_dx, &btn_cw_log}};
 static buttons_page_t page_cw_2 = {{&btn_cw_p2, &btn_cw_decoder, &btn_cw_tuner, &btn_cw_snr, &btn_cw_parse}};
 
 static buttons_page_t page_dfn_1 = {{&btn_dfn_p1, &btn_dnf, &btn_dnf_center, &btn_dnf_width, &btn_dnf_auto}};
@@ -562,27 +667,30 @@ static buttons_page_t page_mem_2 = {{&btn_mem_p2, &btn_mem[4], &btn_mem[5], &btn
 
 buttons_group_t buttons_group_gen = {&buttons_page_vol_1, &page_vol_2,
                                      &page_mfk_1, &page_mfk_2, &page_mfk_3, &page_mfk_4, &page_mfk_5};
-buttons_group_t buttons_group_app = {&page_app_1, &page_app_2, &page_app_3, &page_app_4, &page_app_5, &page_app_6, &page_app_7};
+buttons_group_t buttons_group_app = {&page_app_1, &page_app_2, &page_app_3, &page_app_4, &page_app_5,
+                                     &page_app_6, &page_app_7, &page_app_8, &page_app_9, &page_app_10};
 buttons_group_t buttons_group_key = {&page_key_1, &page_key_2, &page_cw_1, &page_cw_2};
 buttons_group_t buttons_group_dfn = {&page_dfn_1, &page_dfn_2, &page_dfn_3};
 buttons_group_t buttons_group_dfl = {&page_dfl};
 buttons_group_t buttons_group_vm = {&page_mem_1, &page_mem_2};
 
 /* The APP pages as they come, four apps to a page in this order. Settings > Apps hides apps (cfg/apps_list.h, #351):
- * app_pages_fill() then puts the ones left on the pages in the same order, closed up, on as many pages as they need */
+ * app_pages_fill() then puts the ones left on the pages in the same order, closed up, on as many pages as they need.
+ * Frequency is a front-key shortcut only. APPID_COUNT is outside the grid's IDs, so apps_hidden_has leaves it visible. */
 static const struct {
     button_data_t *btn;
     app_id_t       id;
 } app_btns[] = {
-    {&btn_modes, APPID_MODES},       {&btn_cluster, APPID_CLUSTER},       {&btn_swr, APPID_SWRSCAN},
-    {&btn_siglab, APPID_SIGLAB},     {&btn_hfrecon, APPID_HFRECON},       {&btn_rfihunt, APPID_RFIHUNT},       {&btn_astro, APPID_ASTRO},
-    {&btn_globe, APPID_GLOBE},       {&btn_rec, APPID_RECORDER},          {&btn_settings, APPID_SETTINGS},     {&btn_cwt, APPID_CWTRAINER},
-    {&btn_field, APPID_FIELD},       {&btn_chans, APPID_CHANNELS},        {&btn_bands, APPID_BANDS},
-    {&btn_gps, APPID_GPS},           {&btn_screen_rec, APPID_SCREEN_REC}, {&btn_cwkbd, APPID_CW_KBD},
-    {&btn_prop, APPID_PROPAGATION},  {&btn_scan, APPID_SCAN},             {&btn_iradio, APPID_IRADIO},
-    {&btn_zello, APPID_ZELLO},       {&btn_svx, APPID_SVX},               {&btn_flights, APPID_FLIGHTS},
-    {&btn_aero, APPID_AERO},         {&btn_cb, APPID_CB},                 {&btn_meteo, APPID_METEO},
-    {&btn_mail, APPID_MAIL},         {&btn_dmr, APPID_DMR},
+    {&btn_modes, APPID_MODES},      {&btn_cluster, APPID_CLUSTER},   {&btn_freq, APPID_COUNT},           {&btn_rec, APPID_RECORDER},
+    {&btn_swr, APPID_SWRSCAN},      {&btn_settings, APPID_SETTINGS}, {&btn_cwt, APPID_CWTRAINER},        {&btn_mic_shy, APPID_MIC_SHY},
+    {&btn_chans, APPID_CHANNELS},   {&btn_bands, APPID_BANDS},       {&btn_gps, APPID_GPS},              {&btn_screen_rec, APPID_SCREEN_REC},
+    {&btn_cwkbd, APPID_CW_KBD},     {&btn_prop, APPID_PROPAGATION},  {&btn_scan, APPID_SCAN},            {&btn_iradio, APPID_IRADIO},
+    {&btn_zello, APPID_ZELLO},      {&btn_svx, APPID_SVX},           {&btn_allstar, APPID_ALLSTAR},      {&btn_echolink, APPID_ECHOLINK},
+    {&btn_cb, APPID_CB},            {&btn_meteo, APPID_METEO},       {&btn_dv, APPID_DV},                {&btn_dmr, APPID_DMR},
+    {&btn_hfdl, APPID_HFDL},        {&btn_xota, APPID_XOTA},         {&btn_cwconsole, APPID_CW_CONSOLE}, {&btn_swl, APPID_SWL},
+    {&btn_flights, APPID_FLIGHTS},  {&btn_aero, APPID_AERO},         {&btn_mail, APPID_MAIL},            {&btn_field, APPID_FIELD},
+    {&btn_siglab, APPID_SIGLAB},    {&btn_hfrecon, APPID_HFRECON},   {&btn_rfihunt, APPID_RFIHUNT},      {&btn_astro, APPID_ASTRO},
+    {&btn_globe, APPID_GLOBE},
 };
 
 #define APP_BTNS  ARRAY_SIZE(app_btns)
@@ -670,6 +778,7 @@ static void slot_refresh(disp_btn_t *s) {
             set_btn_text(s, "");
     }
     set_state(s->parent, LV_STATE_CHECKED, d->mark);
+    set_state(s->parent, STATE_MARK_OK, d->mark && d->mark_ok);
     set_state(s->parent, LV_STATE_DISABLED, d->disabled);
     marks_refresh(s);
 }
@@ -678,7 +787,7 @@ static void slot_clear(disp_btn_t *s) {
     button_data_t *d = s->data;
 
     set_btn_text(s, "");
-    lv_obj_clear_state(s->parent, LV_STATE_CHECKED | LV_STATE_DISABLED);
+    lv_obj_clear_state(s->parent, LV_STATE_CHECKED | LV_STATE_DISABLED | STATE_MARK_OK);
     for (lv_obj_t *m : {s->vol_mark, s->mfk_mark}) {
         lv_obj_clear_state(m, STATE_ASSIGNED);
         lv_obj_add_flag(m, LV_OBJ_FLAG_HIDDEN);
@@ -746,6 +855,7 @@ static void make_slot(disp_btn_t *s, lv_obj_t *parent, lv_coord_t x, uint8_t idx
     lv_obj_remove_style_all(f);
     lv_obj_add_style(f, &btn_style, 0);
     lv_obj_add_style(f, &btn_active_style, LV_STATE_CHECKED);
+    lv_obj_add_style(f, &btn_ok_style, STATE_MARK_OK);
     lv_obj_add_style(f, &btn_disabled_style, LV_STATE_DISABLED);
     /* Drawn buttons: 1 px apart on every side, more when the theme says (btn_gap) */
     lv_obj_set_pos(f, x + BTN_INSET, BOARD_DISP_H - BTN_HEIGHT + BTN_INSET);
@@ -788,7 +898,7 @@ static char app_page_names[APP_PAGES][16];
 
 static size_t app_pages_fill() {
     uint8_t  order[APP_BTNS], left[APP_BTNS];
-    uint32_t out = apps_menu_hidden();      /* the apps taken out */
+    uint64_t out = apps_menu_hidden();      /* the apps taken out */
 
     for (size_t i = 0; i < APP_BTNS; i++) order[i] = (uint8_t)app_btns[i].id;
 
@@ -831,13 +941,12 @@ static void apps_hidden_cb(Subject *subj, void *user_data) {
     if (at < APP_PAGES) buttons_load_page(buttons_group_app[at < n ? at : n - 1]);
 }
 
-/* The CW peak's two buttons, only where the base has it: not on an X6200 with Xiegu's base. Looked at each time the
+/* CW peak only where the base has it: not on an X6200 with Xiegu's base. Looked at each time the
  * page comes up: at the start of an X6200 its base may answer some seconds late (hw_x6200.c, ext_detect) */
 static void cw_page_fill() {
     bool has = (radio_caps() & HW_CAP_CW_PEAK) != 0;
 
     page_cw_1.items[2] = has ? &btn_cw_peak : NULL;
-    page_cw_1.items[3] = has ? &btn_cw_peak_q : NULL;
 }
 
 void buttons_init(lv_obj_t *parent) {
@@ -854,13 +963,17 @@ void buttons_init(lv_obj_t *parent) {
             first->prev = g.pages[(i + g.n - 1) % g.n];
         }
     }
+    buttons_home_update();
     for (int i = 0; i < BUTTONS; i++) make_slot(&slots[i], parent, i * BTN_WIDTH, (uint8_t)i);
     hidden = false;     /* made shown (a theme change), the knob lines too (knobs_init()) */
     cfg_sm.p_encoder_bind.subscribe_delayed_and_notify(knob_binds_cb, NULL);
-    static bool apps_followed;      /* once: this runs again at a theme change */
+    static bool subscribed;      /* once: this runs again at a theme change */
 
-    if (!apps_followed) cfg_sm.p_apps_hidden.subscribe_delayed(apps_hidden_cb, NULL);
-    apps_followed = true;
+    if (!subscribed) {
+        log_power_init();
+        cfg_sm.p_apps_hidden.subscribe_delayed(apps_hidden_cb, NULL);
+        subscribed = true;
+    }
 }
 
 void buttons_hide(bool hide) {
@@ -937,9 +1050,12 @@ void buttons_screen_rec_update() {
 
 /* ---- spoken feedback (voice.cpp) ---- */
 
+static constexpr size_t button_text_size = 96;
+static constexpr char unavailable[] = ", unavailable";
+
 /* The button's text as shown now, "Name:\nvalue" as "Name, value" */
 static const char *button_text(button_data_t *d) {
-    static char s[96];
+    static char s[button_text_size];
     const char *t = d->type == BTN_TEXT_FN ? d->label_fn() : d->type == BTN_TEXT ? d->label : "";
     const char *c = t ? strstr(t, ":\n") : NULL;
 
@@ -970,12 +1086,15 @@ static const char *button_text(button_data_t *d) {
     return s;
 }
 
-void buttons_page_text(char *out, size_t size) {
-    size_t n = 0;
+static void page_keys(char *out, size_t size) {
+    char   labels[5][button_text_size] = {};
+    size_t lengths[5] = {};
+    size_t needed = 1;
+    int    last = -1;
 
     if (!out || !size) return;
     out[0] = 0;
-    for (int i = 0; cur_page && i < 5 && n + 8 < size; i++) {
+    for (int i = 0; cur_page && i < 5; i++) {
         button_data_t *d = cur_page->items[i];
 
         if (!d) continue;
@@ -985,8 +1104,33 @@ void buttons_page_text(char *out, size_t size) {
         const char *t = button_text(d);
 
         if (!t || !t[0]) continue;
-        n += snprintf(out + n, size - n, "%sF%d %s", n ? ", " : "", i + 1, t);
+        lengths[i] = strlen(t);
+        memcpy(labels[i], t, lengths[i] + 1);
+        needed += (last < 0 ? 3 : 5) + lengths[i] + (d->disabled ? sizeof(unavailable) - 1 : 0);
+        last = i;
     }
+
+    /* Shorten the longest earlier labels only if necessary, keeping the last key and every "unavailable". */
+    while (needed > size && last > 0) {
+        int i = std::max_element(lengths, lengths + last) - lengths;
+        if (lengths[i] <= 1) break;
+        do {
+            lengths[i]--;
+            needed--;
+        } while (lengths[i] && (labels[i][lengths[i]] & 0xc0) == 0x80);
+        labels[i][lengths[i]] = '\0';
+    }
+    size_t n = 0;
+    for (int i = 0; i <= last && n < size; i++) {
+        if (!labels[i][0]) continue;
+        n += snprintf(out + n, size - n, "%sF%d %s%s", n ? ", " : "", i + 1, labels[i],
+                      cur_page->items[i]->disabled ? unavailable : "");
+    }
+}
+
+void buttons_page_text(char *out, size_t size) {
+    /* voice_focus_read_full reserves 300 bytes for the keys including the prefix added by say_screen. */
+    page_keys(out, std::min(size, 300 - (sizeof(". F-keys: ") - 1)));
 }
 
 /* A page loaded: "(SETTINGS\n1:3)" on its first button is said "SETTINGS page 1" */
@@ -994,7 +1138,7 @@ static void say_page(buttons_page_t *page) {
     button_data_t *first = page->items[0];
 
     if (page == &page_dfl && voice_auto_active()) {    /* DFL's one page has no page button to name it */
-        char s2[300];
+        char s2[600];
         size_t n2 = (size_t)snprintf(s2, sizeof(s2), "Filter page");
 
         for (int i = 0; i < 5 && n2 + 8 < sizeof(s2); i++) {
@@ -1004,16 +1148,17 @@ static void say_page(buttons_page_t *page) {
             const char *t = button_text(d);
 
             if (!t || !t[0]) continue;
-            n2 += snprintf(s2 + n2, sizeof(s2) - n2, "%s F%d %s", i == 0 ? "." : ",", i + 1, t);
+            n2 += snprintf(s2 + n2, sizeof(s2) - n2, "%s F%d %s%s", i == 0 ? "." : ",", i + 1, t,
+                           d->disabled ? unavailable : "");
         }
         voice_say_clean(s2, true);
         return;
     }
     if (voice_auto_active() && (!first || first->type != BTN_TEXT || !first->label || first->label[0] != '(')) {
-        char keys[300];
+        char keys[600];
 
-        cur_page = page;    /* buttons_page_text() reads the one loaded */
-        buttons_page_text(keys, sizeof(keys));
+        cur_page = page;
+        page_keys(keys, sizeof(keys));
         if (keys[0]) voice_focus_hint_add(keys);
         return;
     }
@@ -1032,9 +1177,7 @@ static void say_page(buttons_page_t *page) {
     name[n] = '\0';
     while (*p == '\n' || *p == ' ') p++;
     if (sscanf(p, "%d:", &num) == 1 && n) {
-        char s[80];
-
-        char   s2[400];
+        char   s2[600];
         size_t n2;
 
         snprintf(s2, sizeof(s2), "%s page %d", name, num);
@@ -1047,9 +1190,9 @@ static void say_page(buttons_page_t *page) {
             const char *t = button_text(d);
 
             if (!t || !t[0]) continue;
-            n2 += snprintf(s2 + n2, sizeof(s2) - n2, "%s F%d %s", i == 1 ? "." : ",", i + 1, t);
+            n2 += snprintf(s2 + n2, sizeof(s2) - n2, "%s F%d %s%s", i == 1 ? "." : ",", i + 1, t,
+                           d->disabled ? unavailable : "");
         }
-        (void)s;
         if (voice_focus_hint_waiting()) {
             voice_focus_hint_add(s2);   /* a window opening: with its name, not cut short by it */
         } else {
@@ -1071,6 +1214,7 @@ void buttons_load(uint8_t n, button_data_t *data) {
  * No page (an app's page button without one): the buttons stay empty */
 void buttons_load_page(buttons_page_t *page) {
     buttons_unload_page();
+    if (page == &home && !custom_home) page = &buttons_page_vol_1;   /* reset while an app was open */
     if (!page) return;
     if (page == &page_cw_1) cw_page_fill();
     cur_page = page;
@@ -1079,6 +1223,7 @@ void buttons_load_page(buttons_page_t *page) {
 }
 
 void buttons_unload_page() {
+    log_power_cancel_entry();
     cur_page = NULL;
     for (disp_btn_t &s : slots) slot_clear(&s);
 }
@@ -1095,6 +1240,7 @@ void button_prev_page_cb(button_data_t *data) {
 }
 
 void buttons_press(uint8_t n, bool hold) {
+    if (log_power_cancel_entry()) return;   /* the keys under the keypad */
     button_data_t *d = slots[n].data;
 
     if (!d) {
@@ -1139,6 +1285,13 @@ void buttons_press(uint8_t n, bool hold) {
 void buttons_load_page_group(buttons_group_t group) {
     for (const auto &g : groups) {
         if (g.pages != group) continue;
+        /* GEN from home falls through to VOL 1. From another group or the
+         * last MFK page it returns to home. Walkie has its own pages. */
+        if (group == buttons_group_gen && custom_home && !walkie_on() &&
+            (!buttons_group_shown(group) || cur_page == g.pages[g.n - 1])) {
+            buttons_load_home();
+            return;
+        }
         for (size_t i = 0; i < g.n; i++) {
             button_data_t *first = cur_page == g.pages[i] ? cur_page->items[0] : NULL;
 
@@ -1153,6 +1306,7 @@ void buttons_load_page_group(buttons_group_t group) {
 }
 
 bool buttons_group_shown(buttons_group_t group) {
+    if (group == buttons_group_gen && cur_page == &home) return true;
     for (const auto &g : groups) {
         if (g.pages != group) continue;
         for (size_t i = 0; i < g.n; i++) {

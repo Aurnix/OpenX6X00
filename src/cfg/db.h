@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <mutex>
 #include <string>
 #include <type_traits>
@@ -199,6 +200,7 @@ class BandsTable {
     static BandInfoLoadResult    get_by_freq(uint32_t freq);
     static BandInfoLoadResult    next(int32_t cur_band_id, uint32_t cur_freq, bool up);
     static std::vector<BandInfo> all_bands();
+    static std::string           name_at(int32_t freq);
     // The rows whose default edges differ by IARU region still on region from's: to region to's. The count changed
     static int                   follow_region(int from, int to);
 
@@ -231,6 +233,9 @@ class BandsTable {
     // read_all_bands: dump every band row.
     inline static sqlite3_stmt *read_all_bands_stmt_ = nullptr;
     inline static std::mutex    read_all_bands_mutex_;
+
+    inline static sqlite3_stmt *name_at_stmt_ = nullptr;
+    inline static std::mutex    name_at_mutex_;
 
     // Cache for last loaded band info, protected by its own mutex (the cache
     // is read/written outside the statement guard). A frequency result is
@@ -332,6 +337,27 @@ class BandParamsTable {
 
     // The band's row of this param gone: the next load of the band takes its default again
     static bool Remove(int32_t band_id, const char *name);
+
+    // The empty selection leaves navigation unfiltered. Neither token is a valid group name.
+    static constexpr const char *GROUP_NONE = "-";
+    static constexpr const char *GROUP_ALL = "*";
+
+    // Read groups and split settings for navigation. Only BAND keys request a dial memory.
+    struct KeyRow {
+        std::string group;
+        int32_t     hz = 0;
+        int32_t     shift = 0;
+        bool        split = false;
+
+        bool in_group(const std::string &selection) const {
+            if (selection.empty()) return true;
+            if (selection == GROUP_NONE) return group.empty();
+            if (selection == GROUP_ALL) return !group.empty();
+            return group == selection;
+        }
+    };
+    using KeyRows = std::map<int32_t, KeyRow>;
+    static bool key_rows(KeyRows &rows, const char *memory = nullptr);
 
   private:
     // Database handle shared by all statements of this table.

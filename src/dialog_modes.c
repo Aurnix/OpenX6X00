@@ -1,7 +1,7 @@
 /*
  *  SPDX-License-Identifier: LGPL-2.1-or-later
  *
- *  APP "Modes" menu: one button for all the digital mode apps. The MFK
+ *  APP "Modes" menu: the radio's HF modes. The MFK
  *  chooses, a press opens the app; Modes again closes the menu.
  */
 
@@ -26,15 +26,15 @@
 
 #define BOX_W  796     /* the screen less the top bar's margins: nothing of the strip shows at the sides */
 #define COL_W  ((BOX_W - 4) / 2)
-#define ROW_H  37
+#define ROW_H  30
 #define HEAD_H 38
 #define HINT_H 28
 #define BOX_Y  (TOP_BAR_STD_H + 4)
 #define ROWS_N ((MODES_N + 1) / 2)    /* two columns, filled top to bottom, left first */
 #define BOX_H  (HEAD_H + ROWS_N * ROW_H + HINT_H + 8)
 
-/* The icon grid: five tiles to a row */
-#define T_COLS  5
+/* The icon grid: six tiles to a row */
+#define T_COLS  6
 #define T_GAP   4
 #define T_PAD   6
 #define T_W     ((BOX_W - 2 * T_PAD - (T_COLS - 1) * T_GAP) / T_COLS)
@@ -57,6 +57,7 @@ static const struct {
     {"JTTY", "1.9 s", ACTION_APP_JTTY, -1, "text"},
     {"PSK31", "31 bd", ACTION_APP_PSK, 0, "text"},
     {"PSK63", "63 bd", ACTION_APP_PSK, 1, "text"},
+    {"Feld Hell", "122.5 bd", ACTION_APP_HELL, -1, "text"},
     {"FT8", "15 s", ACTION_APP_FT8, FTX_PROTOCOL_FT8, "ft"},
     {"FT4", "7.5 s", ACTION_APP_FT8, FTX_PROTOCOL_FT4, "ft"},
     {"FT2", "3.75 s", ACTION_APP_FT8, 2 /* FTX_PROTOCOL_FT2, ft8/ft2.h */, "ft"},
@@ -67,11 +68,12 @@ static const struct {
     {"WeFax", "", ACTION_APP_WEFAX, -1, "image"},
     {"NavTex", "", ACTION_APP_NAVTEX, -1, "navtex"},
     {"RADE", "FreeDV", ACTION_APP_FREEDV, -1, "text"},
+    {"ALE", "HFLink", ACTION_APP_ALE, -1, "scan"},
 };
 
 #define MODES_N ((int)(sizeof(modes) / sizeof(modes[0])))
 
-/* 80 + 333 = 413 with 2 x 7 rows of 37: stays clear of the buttons (BOARD_DISP_H - BUTTONS_H_MAX = 418). */
+/* Eight rows in the list, three in the grid, even with the tallest buttons. */
 _Static_assert(BOX_Y + BOX_H <= BOARD_DISP_H - BUTTONS_H_MAX, "Modes menu overlaps the buttons");
 _Static_assert(BOX_Y + T_BOX_H <= BOARD_DISP_H - BUTTONS_H_MAX, "Modes grid overlaps the buttons");
 

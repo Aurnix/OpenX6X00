@@ -27,9 +27,11 @@
  *  pairing paused ..."; a code asked on the radio itself starts the waits over); "pair CODE NAME" with
  *  the right code makes a session (the first one ever is admin, the others operate, with TX),
  *  answered "paired TOKEN ROLE TX"; the page keeps the token and sends "auth TOKEN" at every
- *  connection, answered "role ROLE TX NAME" (view, operate, admin). Keys, knobs, "set", "ft8"
+ *  connection, answered "role ROLE TX NAME" (view, operate, admin). Keys, knobs, "set", "ft8", "settings"
  *  need operate and control: one holder at a time for what touches the RF side, taken with
  *  "control take" (refused while the radio is on the air), given back with "control release";
+ *  "ft8cap handback" advertises "control handback" (paired operator, RX, free or local holder only)
+ *  and "ft8 stop" (paired operator, even during TX with a local holder, no control transfer).
  *  "ctl WHO MINE" tells every client who has it (none, local, tci, browser NAME). The log needs
  *  operate, as "field ref REF" (the Field Operations page: that reference chosen in Field Ops, as Ref... does,
  *  answered "field sent REF"; what came of it shows on the radio). An admin lists the sessions ("sessions" -> "sessions [...]") and ends one ("revoke
@@ -51,7 +53,10 @@
  *  the cluster spots as they change ("spots [...]") and the spectrum as binary frames: 16 bytes
  *  header {u16 0xFFFF, u16 bins, u32 centre Hz, u32 width Hz, u32 sequence}, then one int8 dB
  *  per bin (the waterfall's own FFT, up to 15 a second, a kilobyte each where a screen frame is
- *  thirty). "screen 0" stops the screen frames for a client that does not show them. "set NAME
+ *  thirty). "psd?" answers the asking client alone with one frame of the spectrum as the radio had it, before
+ *  the screen's processing: 0xFFFC, int16 tenths of a dB, laid out in remote_psd.h ("err psd: ..." when there is
+ *  none to give; an older radio answers "err unknown command psd?"). Nothing is sent to anyone who does not ask.
+ *  "screen 0" stops the screen frames for a client that does not show them. "set NAME
  *  VALUE" changes the radio on the LVGL thread: freq, mode, agc, pre, att, nb, nr, sql, rfg,
  *  vol, pwr (tenths of a watt), step, zoom, band (+1/-1), vfo (toggle), filter LO HI, atu, lock;
  *  one refused ("err ...") is followed by the whole state, changed or not (audit C13).
@@ -60,7 +65,7 @@
  *  list's rows go out as they come ("ft8r {...}", the last 48 to a page that opens later), the
  *  app's state when it changes ("ft8 {...}"), the CW decoder's text ("cw \"...\""), and only while asked for on the
  *  radio the FT8 decoder's record of each slot ("ft8d {...}", numbers only: src/ft8/slot_diag.h); "ft8
- *  open|close|cq|stop|auto|hold|mode", "ft8 txfreq HZ", "ft8 reply ID" work the app, "wefax
+ *  open|close|cq|cqrun|stop|auto|hold|mode", "ft8 txfreq HZ", "ft8 reply ID" work the app, "wefax
  *  open|close|auto|cont|save|clear|plan|unplan" the WeFax app (the state's "app" names the one open), whose state goes
  *  out as "wefax {...}" and, to a page that sent "wefax rows 1", its picture row by row (binary 0xFFFE,
  *  remote_server_wefax_row); "ft8 wf 1" asks for the FT8 app's waterfall row by row (binary 0xFFFD,
@@ -79,6 +84,8 @@
  *  so a QSO sent into a gap is found ("ok", "no", "pending" while the GUI still has it) or declared
  *  "unknown", never logged twice by a retry (R6). A receipt is bound to its QSO: the same number
  *  with another QSO is answered "conflict", never with the other QSO's answer (audit C03).
+ *  The Panel includes the log destination before CALL in both messages: @START:PROG:REF| for
+ *  an activation, @| for the day log (dialog_field_qso_log).
  *
  *  The Origin check of ws_handshake() keeps pages from other sites out, and on the radio Pat's
  *  web mailbox (port 8080) too; like the TCI server there is no login: the radio's own network is
@@ -101,6 +108,7 @@
 
 #include <stdio.h>       /* before jpeglib.h, which wants FILE */
 
+#include "remote_psd.h"
 #include "remote_server.h"
 #include "remote_sessions.h"
 #include "control_owner.h"
@@ -114,8 +122,10 @@
 
 #include "band_plan.h"
 #include "cfg/cfg_api.h"
+#include "cfg/scope_zoom.h"
 #include "cluster/client.h"
 #include "cluster/spots.h"
+#include "conditions.h"
 #include "dialog_field.h"
 #include "dsp.h"
 #include "ext_tune.h"
@@ -127,6 +137,7 @@
 #include "scheduler.h"
 #include "screen_light.h"
 #include "screen_main.h"
+#include "settings_window.h"
 #include "smeter.h"
 #include "tci_server.h"
 #include "tci_ws.h"
@@ -186,7 +197,8 @@ static const struct { const char *name; int quality; bool half; } pics[PIC_N] = 
 #define SPOT_MAX    80              /* the newest spots the page gets */
 #define PANEL_ROOM  (16 * 1024)     /* a spectrum frame waits while this much is still on its way */
 #define FT8_MS      250             /* the FT8 app's state is read this often */
-#define FT8_RING    48              /* rows of the FT8 list kept for a page that opens later */
+#define FT8_RING    512             /* reply targets for the page (400 activity rows plus notes) */
+#define FT8_HISTORY 48              /* rows of the FT8 list kept for a page that opens later */
 #define CW_HIST     1024            /* the CW decoder's last characters, for the same */
 
 /* The input devices: what the GUI reads (gui_main.c inputs_open), board.h */
@@ -234,6 +246,7 @@ typedef struct {
     uint64_t        tune_ms;        /* its last renewal */
     uint32_t        tune_hold;      /* the page's number for its last TUNE */
     atomic_uint     tune_want;      /* that number while the start waits for the LVGL thread, 0 let go (tune_apply) */
+    atomic_uint     connection;     /* a new socket in this slot must not inherit a pending Stop */
     uint32_t        ctl_told;       /* the control version last told ("ctl"), 0 never */
 } client_t;
 
@@ -282,8 +295,9 @@ static atomic_bool     forget_all_due;       /* Settings: every session revoked 
 
 /* What the panel clients are told; read from the radio every PANEL_MS */
 typedef struct {
-    int32_t freq, mode, flo, fhi, kt, agc, pre, att, nb, nr, sql, rfg, vol, pwr10, step, zoom, vfo, atu, bat;
+    int32_t freq, mode, flo, fhi, kt, agc, pre, att, nb, nr, sql, rfg, vol, pwr10, pwrmax10, step, zoom, vfo, atu, bat;
     int32_t tune, tune_s;   /* TUNE for an external tuner on, its time limit */
+    int32_t carrier;        /* the carrier's distance from the dial, Hz: RTTY with its dial on the mark (#495), else 0 */
     bool    tx, lock;
     bool    ulock;          /* the user's lock alone (LOCK), not an app's hold: the page's LOCK button */
     bool    cwrise;         /* CW's tone rises with the dial, as CW-R's (the X6200): its CW passband the other side */
@@ -310,6 +324,7 @@ static atomic_int  port    = REMOTE_DEFAULT_PORT;
 static atomic_int  nclients;
 static atomic_int  npanel;          /* clients on the panel feed */
 static atomic_bool spots_resend;    /* a new panel client: the spots go out again */
+static atomic_bool ft8_resend;      /* a fresh FT8 snapshot even if arm and Stop fell between samples */
 static atomic_bool state_resend;    /* a "set" dropped on the LVGL thread: the state goes out to all again */
 static int         wake_fd[2] = {-1, -1};
 static int         dev_keypad = -1, dev_power = -1, dev_main = -1, dev_vol = -1, dev_mfk = -1;
@@ -1029,14 +1044,16 @@ static void panel_apply(void *arg) {
         case P_SQL:    param_i_set(cfg_squelch, LV_CLAMP(0, p->a, BOARD_SQL_MAX)); break;
         case P_RFG:    param_i_set(cfg_rfgain, LV_CLAMP(0, p->a, BOARD_RFG_MAX)); break;
         case P_VOL:    param_i_set(cfg_volume, LV_CLAMP(0, p->a, BOARD_VOL_MAX)); break;
-        case P_PWR:    cfg_pwr_set(LV_CLAMP((int)(BOARD_PWR_MIN * 10), p->a, (int)(BOARD_PWR_MAX * 10)) / 10.0f); break;
+        case P_PWR:    cfg_pwr_set(p->a / 10.0f); break;    /* PWR clips to the current supply and transverter */
         case P_STEP:   param_i_set(cfg_mode_freq_step, LV_CLAMP(1, p->a, CFG_FREQ_STEP_MAX)); break;
-        case P_ZOOM:   param_i_set(cfg_mode_zoom, LV_CLAMP(1, p->a, 8)); break;
+        case P_ZOOM:   param_i_set(cfg_mode_zoom, zoom_clamp(p->a)); break;
         case P_BAND:
-            if (!main_screen_band_locked())
-                cfg_band_load_next(p->a > 0);
-            else
+            if (main_screen_band_locked()) {
                 atomic_store(&state_resend, true);
+            } else if (!cfg_band_key(p->a > 0, band_plan_builtin_type)) {
+                msg_update_text_fmt("No bands available. Check Band group");
+                atomic_store(&state_resend, true);
+            }
             break;
         case P_VFO:    cfg_vfo_toggle(); break;
         case P_FILTER:
@@ -1112,6 +1129,7 @@ static void pstate_read(pstate_t *s) {
     s->fhi   = cparam_i_get(cfg_cur_filter_high);
     s->kt    = param_i_get(cfg_key_tone);       /* CW: the filter edges are tones, the band is around the dial */
     s->cwrise = radio_cw_tone_dir(radio_mode_cw) > 0;
+    s->carrier = cparam_i_get(cfg_carrier_offset);
     s->agc   = cparam_i_get(cfg_cur_agc);
     s->pre   = cparam_i_get(cfg_cur_pre);
     s->att   = cparam_i_get(cfg_cur_att);
@@ -1121,6 +1139,7 @@ static void pstate_read(pstate_t *s) {
     s->rfg   = param_i_get(cfg_rfgain);
     s->vol   = param_i_get(cfg_volume);
     s->pwr10 = (int32_t)lroundf(param_f_get(cfg_pwr) * 10.0f);
+    s->pwrmax10 = (int32_t)lroundf(cfg_pwr_scale_max() * 10.0f);
     s->step  = param_i_get(cfg_mode_freq_step);
     s->zoom  = param_i_get(cfg_mode_zoom);
     s->vfo   = param_i_get(cfg_band_current_vfo);
@@ -1140,11 +1159,13 @@ static void pstate_line(char *buf, size_t n, const pstate_t *s) {
     snprintf(buf, n,
              "state {\"freq\":%d,\"mode\":%d,\"flo\":%d,\"fhi\":%d,\"kt\":%d,\"agc\":%d,\"pre\":%d,\"att\":%d,"
              "\"nb\":%d,\"nr\":%d,\"sql\":%d,\"rfg\":%d,\"vol\":%d,\"pwr\":%d.%d,\"step\":%d,\"zoom\":%d,"
+             "\"span\":%d,\"zin\":%d,\"zout\":%d,\"widest\":%d,"
              "\"vfo\":%d,\"atu\":%d,\"bat\":%d,\"tx\":%d,\"lock\":%d,\"tune\":%d,\"tune_s\":%d,\"ulock\":%d,"
-             "\"cwrise\":%d,\"app\":\"%s\"}",
+             "\"cwrise\":%d,\"carrier\":%d,\"app\":\"%s\"}",
              s->freq, s->mode, s->flo, s->fhi, s->kt, s->agc, s->pre, s->att, s->nb, s->nr, s->sql, s->rfg, s->vol,
-             s->pwr10 / 10, s->pwr10 % 10, s->step, s->zoom, s->vfo, s->atu, s->bat, s->tx, s->lock, s->tune, s->tune_s,
-             s->ulock, s->cwrise, s->app);
+             s->pwr10 / 10, s->pwr10 % 10, s->step, s->zoom,
+             zoom_span_hz(s->zoom), zoom_step(s->zoom, 1), zoom_step(s->zoom, -1), ZOOM_WIDEST,
+             s->vfo, s->atu, s->bat, s->tx, s->lock, s->tune, s->tune_s, s->ulock, s->cwrise, s->carrier, s->app);
 }
 
 /* A string into JSON: quotes and backslashes escaped, control characters dropped */
@@ -1230,6 +1251,30 @@ static void panel_broadcast(const char *s) {
             client_text(&clients[i], s);
 }
 
+/* One shared Propagation snapshot. Only an explicit operator request goes online.
+ * A new panel sees the current copy, and all panels follow the radio's own updates. */
+static void panel_conditions(client_t *client, unsigned *seen) {
+    conditions_status_t s;
+    char                line[512], updated[2 * sizeof(s.data.updated) + 4];
+
+    conditions_status(&s);
+    if (seen) {
+        if (*seen == s.revision) return;
+        *seen = s.revision;
+    }
+    const conditions_t *d = &s.data;
+    json_str(updated, sizeof(updated), d->updated);
+    int len = snprintf(line, sizeof(line),
+                       "conditions {\"busy\":%d,\"failed\":%d,\"wait\":%d,\"fetched\":%lld,\"updated\":%s,"
+                       "\"sfi\":%d,\"ssn\":%d,\"a\":%d,\"k\":%d,\"bands\":[[%d,%d],[%d,%d],[%d,%d],[%d,%d]]}",
+                       s.fetching, s.failed, s.wait_s, (long long)d->fetched, updated, d->sfi, d->ssn, d->a, d->k,
+                       d->band[0][0], d->band[0][1], d->band[1][0], d->band[1][1],
+                       d->band[2][0], d->band[2][1], d->band[3][0], d->band[3][1]);
+    if (len <= 0 || (size_t)len >= sizeof(line)) return;
+    if (client) client_text(client, line);
+    else panel_broadcast(line);
+}
+
 /* The bands and the band plan: to one client, when it subscribes */
 static void panel_hello(client_t *c) {
     static int32_t start[32], stop[32];
@@ -1239,7 +1284,7 @@ static void panel_hello(client_t *c) {
 
     client_textf(c, "modes %d", radio_caps() & HW_CAP_SAM_WFM ? radio_mode_last + 1 : radio_mode_sam);
     client_textf(c, "volmax %d", BOARD_VOL_MAX);
-    client_textf(c, "pwrmax %d", (int)(BOARD_PWR_MAX * 10));   /* in tenths of a watt, as set pwr */
+    client_text(c, "ft8cap handback");
     int n = cfg_bands_active(start, stop, names, 32);
     k += snprintf(buf + k, sizeof(buf) - k, "bands [");
     for (int i = 0; i < n && k < sizeof(buf) - 64; i++) {
@@ -1359,6 +1404,13 @@ void remote_server_ft8_diag(const char *line) {
 
 int remote_server_panel_clients(void) {
     return atomic_load(&npanel);
+}
+
+/* The decoder was closed or retuned. Never reuse an old station ID on a different band. */
+void remote_server_ft8_clear(void) {
+    pthread_mutex_lock(&app_mux);
+    memset(ft8_ring, 0, sizeof(ft8_ring));
+    pthread_mutex_unlock(&app_mux);
 }
 
 /* LVGL thread (decode_list.c): kept, and to the panel clients at once */
@@ -1568,7 +1620,7 @@ static void panel_app_history(client_t *c) {
     char line[CW_HIST * 2 + 16];
 
     pthread_mutex_lock(&app_mux);
-    uint32_t first = ft8_ids > FT8_RING ? ft8_ids - FT8_RING + 1 : 1;
+    uint32_t first = ft8_ids > FT8_HISTORY ? ft8_ids - FT8_HISTORY + 1 : 1;
     for (uint32_t id = first; id <= ft8_ids; id++) {
         if (ft8_ring[id % FT8_RING].id != id)
             continue;
@@ -1617,12 +1669,14 @@ static void ft8_status_line(char *buf, size_t n, const ft8_status_t *s) {
     k += snprintf(buf + k, n - k, ",\"in\":%d,\"slot\":%d,\"rep\":%d,\"qso\":%d,\"hound\":%d,\"nocall\":%d,\"logged\":",
                   s->in_ms, s->slot_ms, s->repeats, s->qso, s->hound, s->nocall);
     k += json_str(buf + k, n - k, s->logged);
-    snprintf(buf + k, n - k, ",\"logged_s\":%d}", s->logged_s);
+    snprintf(buf + k, n - k, ",\"logged_s\":%d,\"maxrep\":%d,\"gatherer\":%d,\"gathering\":%d,"
+                             "\"limit\":%d,\"digmax\":%d,\"cqrun\":%d}",
+             s->logged_s, s->max_repeats, s->gatherer, s->gathering, s->gather_min, s->digmax10, s->cq_run);
 }
 
 /* What the panel asks of the apps, on the LVGL thread */
 typedef enum { A_FT8_OPEN, A_FT8_CLOSE, A_FT8, A_WEFAX_OPEN, A_WEFAX_CLOSE, A_WEFAX, A_JS8_OPEN, A_JS8_CLOSE, A_JS8,
-               A_LOG } acmd_id_t;
+               A_SETTINGS, A_LOG } acmd_id_t;
 
 typedef struct {
     acmd_id_t   id;
@@ -1753,6 +1807,8 @@ static void app_apply(void *arg) {
                 main_screen_close_app();
             break;
         case A_FT8:
+            /* A retune could be ahead of this reply in the GUI queue. Only the GUI writes the ring. */
+            if (a->has_cell && ft8_ring[(uint32_t)a->arg % FT8_RING].id != (uint32_t)a->arg) break;
             ft8_window_remote((ft8_rc_t)a->what, a->arg, a->has_cell ? &a->cell : NULL);
             break;
         case A_WEFAX_OPEN:
@@ -1781,22 +1837,59 @@ static void app_apply(void *arg) {
         case A_JS8:
             js8_window_remote((remote_js8_rc_t)a->what, a->arg, a->text);
             break;
+        case A_SETTINGS:
+            /* A shortcut must never close an app (or a draft) to reach Settings. */
+            if (ctl_transmitting() || !main_screen_has_keys() || main_screen_digital_app()) {
+                msg_update_text_fmt("Return to the main screen in RX first");
+                break;
+            }
+            backlight_tick();
+            settings_window_readiness((settings_target_t)a->what);
+            break;
         case A_LOG:
             log_answer(a->who, a->log_id, a->sum, dialog_field_qso_log(a->text));
             break;
     }
 }
 
-/* "ft8 open|close|cq|stop|auto|hold|mode|txcall", "ft8 txfreq HZ", "ft8 reply ID" */
+/* Canonical tenths of a watt. The GUI checks the supply and digital ceiling at execution. */
+static int ft8_power_arg(const char *arg) {
+    if (!arg || !*arg || *arg == '0' || strlen(arg) > 3 || strspn(arg, "0123456789") != strlen(arg))
+        return 0;
+    int value = atoi(arg);
+    return value <= 100 ? value : 0;
+}
+
+/* "ft8 open|close|cq|cqrun|stop|auto|hold|mode|txcall|bandup|banddown", "ft8 txfreq HZ", "ft8 reply ID", "ft8 power N",
+ * "ft8 retries N", "ft8 gatherer 0|1", "ft8 limit MINUTES" */
 static bool app_ft8_cmd(const char *what, const char *arg) {
     static const struct {
         const char *name;
         ft8_rc_t    rc;
     } rcs[] = {{"cq", FT8_RC_CQ},     {"stop", FT8_RC_STOP},     {"auto", FT8_RC_AUTO},   {"hold", FT8_RC_HOLD},
-               {"mode", FT8_RC_MODE}, {"txfreq", FT8_RC_TXFREQ}, {"reply", FT8_RC_REPLY}, {"txcall", FT8_RC_TXCALL}};
+               {"mode", FT8_RC_MODE}, {"txfreq", FT8_RC_TXFREQ}, {"reply", FT8_RC_REPLY}, {"txcall", FT8_RC_TXCALL},
+               {"bandup", FT8_RC_BAND_UP}, {"banddown", FT8_RC_BAND_DOWN}, {"cqrun", FT8_RC_CQ_RUN}};
     acmd_t a = {.id = A_FT8};
 
-    if (!strcasecmp(what, "open")) {
+    if (!strcmp(what, "power")) {
+        a.what = FT8_RC_POWER;
+        a.arg = ft8_power_arg(arg);
+        if (!a.arg) return false;
+    } else if (!strcasecmp(what, "retries") || !strcasecmp(what, "gatherer") || !strcasecmp(what, "limit")) {
+        if (!arg || !*arg || strlen(arg) > 2 || (*arg == '0' && arg[1]) || strspn(arg, "0123456789") != strlen(arg))
+            return false;
+        a.arg  = atoi(arg);
+        if (!strcasecmp(what, "gatherer")) {
+            a.what = FT8_RC_GATHERER;
+            if (a.arg > 1) return false;
+        } else if (!strcasecmp(what, "limit")) {
+            a.what = FT8_RC_LIMIT;
+            if (!ft8_limit_valid(a.arg)) return false;
+        } else {
+            a.what = FT8_RC_RETRIES;
+            if (!ft8_retries_valid(a.arg)) return false;
+        }
+    } else if (!strcasecmp(what, "open")) {
         a.id = A_FT8_OPEN;
     } else if (!strcasecmp(what, "close")) {
         a.id = A_FT8_CLOSE;
@@ -1806,6 +1899,7 @@ static bool app_ft8_cmd(const char *what, const char *arg) {
         if (i == sizeof(rcs) / sizeof(rcs[0]))
             return false;
         a.what = rcs[i].rc;
+        if (a.what == FT8_RC_CQ_RUN && arg) return false;
         a.arg  = arg ? (int32_t)strtol(arg, NULL, 10) : 0;
         if (a.what == FT8_RC_REPLY) {
             uint32_t id = (uint32_t)a.arg;
@@ -1819,8 +1913,7 @@ static bool app_ft8_cmd(const char *what, const char *arg) {
                 return false;
         }
     }
-    scheduler_put(app_apply, &a, sizeof(a));
-    return true;
+    return scheduler_put(app_apply, &a, sizeof(a));
 }
 
 /* "wefax open|close|auto|cont|save|clear|plan|unplan": Auto waits for the start tone and saves at the stop tone, Cont
@@ -1922,6 +2015,8 @@ static void *panel_thread(void *arg) {
     static char    jline[1024];     /* the JS8 state's line: its texts may be escaped whole */
     bool           have_last = false;
     uint32_t       sp_seq = 0, spots_gen = 0, plan_gen = band_plan_gen();
+    unsigned       cond_seen = 0;
+    uint64_t       cond_ms = 0;
     uint64_t       state_ms = 0, meter_ms = 0, spots_ms = 0, ft8_ms = 0, ft8_sent_ms = 0;
     char           line[512];
     (void)arg;
@@ -1965,6 +2060,7 @@ static void *panel_thread(void *arg) {
             state_ms = now;
             pstate_t s;
             pstate_read(&s);
+            bool scale_changed = !have_last || s.pwrmax10 != last.pwrmax10;
             bool changed = !have_last || memcmp(&s, &last, sizeof(s)) != 0;
             if (changed) {
                 pstate_line(line, sizeof(line), &s);
@@ -1977,14 +2073,18 @@ static void *panel_thread(void *arg) {
                 if (c->fd < 0 || !c->up || !c->panel)
                     continue;
                 bool due = atomic_exchange(&c->state_due, false) || all_due;
+                if (c->panel_fresh || scale_changed) client_textf(c, "pwrmax %d", s.pwrmax10);
                 if (c->panel_fresh) {
                     c->panel_fresh = false;
                     panel_hello(c);
+                    panel_conditions(c, NULL);
                     if (!changed)
                         pstate_line(line, sizeof(line), &s);
                     client_text(c, line);
-                    ft8_window_status(&ft8_last);
-                    ft8_status_line(line, sizeof(line), &ft8_last);
+                    /* This client's snapshot must not consume an update owed to all the others. */
+                    ft8_status_t initial;
+                    ft8_window_status(&initial);
+                    ft8_status_line(line, sizeof(line), &initial);
                     client_text(c, line);
                     wefax_window_status(&fax_last);
                     wefax_status_line(line, sizeof(line), &fax_last);
@@ -2033,8 +2133,13 @@ static void *panel_thread(void *arg) {
         }
 
         /* The apps: the FT8 state when it changed, the CW text, a log's answer */
+        if (now - cond_ms >= 1000) {
+            cond_ms = now;
+            panel_conditions(NULL, &cond_seen);
+        }
         if (now - ft8_ms >= FT8_MS) {
             ft8_ms = now;
+            bool force = atomic_exchange(&ft8_resend, false);
             ft8_status_t fs, a, b;
             ft8_window_status(&fs);
             /* The clocks (the slot countdown, the age of the log) tick on their own: those go
@@ -2042,7 +2147,7 @@ static void *panel_thread(void *arg) {
             a = fs; b = ft8_last;
             a.in_ms = b.in_ms = 0; a.logged_s = b.logged_s = 0;
             bool ticking = (fs.in_ms >= 0 || fs.logged_s >= 0) && now - ft8_sent_ms >= 1000;
-            if (memcmp(&a, &b, sizeof(a)) != 0 || ticking) {
+            if (force || memcmp(&a, &b, sizeof(a)) != 0 || ticking) {
                 ft8_last    = fs;
                 ft8_sent_ms = now;
                 ft8_status_line(line, sizeof(line), &fs);
@@ -2084,18 +2189,22 @@ static void *panel_thread(void *arg) {
 static void ctl_tell(client_t *c) {
     ctl_info_t o;
     char       who[64];
+    /* If a knob moves after this read the next poll must still tell the client. */
+    uint32_t   version = ctl_version();
 
     ctl_get(&o);
     if (o.kind == CTL_LOCAL)
         snprintf(who, sizeof(who), "local");
     else if (o.kind == CTL_TCI)
         snprintf(who, sizeof(who), "tci");
+    else if (o.kind == CTL_WFVIEW)
+        snprintf(who, sizeof(who), "wfview");
     else if (o.kind == CTL_BROWSER)
         snprintf(who, sizeof(who), "browser %s", o.name);
     else
         snprintf(who, sizeof(who), "none");
     client_textf(c, "ctl %s %d", who, o.kind == CTL_BROWSER && o.id == (int)(c - clients) ? 1 : 0);
-    c->ctl_told = ctl_version() + 1;
+    c->ctl_told = version + 1;
 }
 
 static void role_tell(client_t *c) {
@@ -2122,8 +2231,7 @@ static bool allowed(client_t *c, uint8_t role, bool control) {
 
 /* "clk MS RTT": the phone's clock, step 2 (operate, no control: it touches nothing of the RF side). MS the phone's
  * time as it sent this, RTT the round trip it measured with "clk?": the radio's clock is set to MS + RTT / 2 when it
- * is more than CLK_STEP_MS off, and only while nothing else keeps it, neither ntpd (the network, or the GPS through
- * it) nor a GPS fix of the last seconds, clock_sync.h's rule for a move by hand: in the field, with no internet. A
+ * is more than CLK_STEP_MS off, and only while neither NTP nor GPS keeps it (clock_sync.h). A
  * round trip over CLK_RTT_MAX_MS is no measure. A clock set goes into the RTC too, the GPS / Clock page names it
  * ("phone") and the radio says so. Answered "clk
  * set|ok|ntp|gps|slow DIFF" (the difference found, in ms) or "err clk ...". Socket thread */
@@ -2200,6 +2308,11 @@ static void ptt_down(client_t *c, const char *hold_text) {
     c->ptt_ms = now_ms();
     if (k < c->nheld)
         return;                                 /* down already: the lease renewed, the three minutes count on */
+    const char *reason = radio_listen_reason();
+    if (reason) {
+        client_textf(c, "err ptt: %s", reason);
+        return;
+    }
     if (radio_ptt_refused(&f) && cfg_tx_refusal_text(f, no, sizeof(no))) {    /* where the PTT would go out (#121) */
         client_textf(c, "err ptt: no TX on %s", no);
         return;
@@ -2356,6 +2469,89 @@ static void name_clean(char *dst, size_t n, const char *src) {
 /* The LVGL thread: the reference the phone chose (dialog_field_choose says on the screen what came of it) */
 static void field_ref_apply(void *arg) {
     dialog_field_choose(arg);
+}
+
+/* "psd?": the spectrum as the radio had it, before the screen's processing, as one 0xFFFC frame to this client
+ * alone (remote_psd.h). A question, not a subscription: the client asks again for the next one, so a client that
+ * never asks never gets a frame, and the Panel page, which takes any binary frame but 0xFFFF for a picture of the
+ * screen, sees nothing new. Server thread: its own buffers */
+static void psd_reply(client_t *c) {
+    static float   raw[RPSD_MAX_BINS];
+    static uint8_t frame[RPSD_HEADER + 2 * RPSD_MAX_BINS];
+    dsp_raw_t      ri;
+
+    if (!dsp_raw_snapshot(raw, RPSD_MAX_BINS, &ri)) {
+        client_text(c, "err psd: no spectrum yet");
+        return;
+    }
+    if (ri.center_hz == 0)      /* as the spectrum: the base sent no frequency, the one set */
+        ri.center_hz = cparam_i_get(cfg_fg_freq) - param_i_get(cfg_band_if_shift) + cparam_i_get(cfg_mode_lo_offset);
+    rpsd_info_t info = {ri.n, ri.center_hz, ri.span_hz, ri.seq, ri.kind, ri.flags, ri.zoom};
+    size_t      len  = rpsd_frame(frame, sizeof(frame), &info, raw);
+
+    pthread_mutex_lock(&c->lock);
+    bool room = c->out_len < PANEL_ROOM;
+    pthread_mutex_unlock(&c->lock);
+    if (!len)
+        client_text(c, "err psd: no spectrum yet");
+    else if (!room)
+        client_text(c, "err psd: busy");    /* its queue is full: it asks again later */
+    else
+        client_frame(c, WS_OP_BINARY, frame, len, NULL, 0);
+}
+
+/* FT8 Stop is queued on the GUI thread even if the front panel has control. */
+typedef struct {
+    int      client;
+    unsigned connection;
+} ft8_stop_request_t;
+
+static bool ft8_may_stop(int client) {
+    ctl_info_t owner;
+    ctl_get(&owner);
+    return owner.kind == CTL_LOCAL || owner.kind == CTL_NONE ||
+           (owner.kind == CTL_BROWSER && owner.id == client);
+}
+
+/* GUI thread. A knob and subsequent handback to this same socket do not
+ * invalidate Stop. A different remote holder or a reused socket slot does. */
+static void ft8_stop_apply(void *arg) {
+    const ft8_stop_request_t *r = arg;
+    if (ft8_may_stop(r->client) && atomic_load(&clients[r->client].connection) == r->connection &&
+        ft8_window_remote(FT8_RC_STOP, 0, NULL))
+        atomic_store(&ft8_resend, true);
+}
+
+/* Check the whole authenticated WebSocket message before tokenization. Only
+ * these exact words are exempt from the usual control check for app commands. */
+static bool ft8_control_word(client_t *c, const char *text, size_t length) {
+    bool stop = length == sizeof("ft8 stop") - 1 && !memcmp(text, "ft8 stop", length);
+    if (!stop && !(length == sizeof("control handback") - 1 && !memcmp(text, "control handback", length)))
+        return false;
+    if (!allowed(c, ROLE_OPERATE, false)) return true;
+    char name[sizeof(sessions[0].name)];
+    pthread_mutex_lock(&sess_mux);
+    bool paired = c->sess >= 0 && c->sess < nsessions && c->role <= ROLE_ADMIN && sessions[c->sess].role == c->role;
+    if (paired) snprintf(name, sizeof(name), "%s", sessions[c->sess].name);
+    pthread_mutex_unlock(&sess_mux);
+    if (!paired) {
+        client_text(c, "err not paired");
+        return true;
+    }
+    int id = (int)(c - clients);
+    if (!stop) {
+        if (!radio_get_modem() && !radio_get_ptt()) ctl_handback(id, name);
+        ctl_tell(c);
+    } else if (!ft8_may_stop(id)) {
+        client_text(c, "err ft8 stop: another remote client has control");
+        ctl_tell(c);
+    } else {
+        ft8_stop_request_t request = {.client = id, .connection = atomic_load(&c->connection)};
+        /* Reserve room, but keep FIFO order with any earlier arm/CQ. */
+        if (!scheduler_put_urgent(ft8_stop_apply, &request, sizeof(request)))
+            client_text(c, "err ft8 stop: radio busy");
+    }
+    return true;
 }
 
 static void handle_text(client_t *c, char *text) {
@@ -2550,10 +2746,28 @@ static void handle_text(client_t *c, char *text) {
         tune_cmd(c, atoi(a[1]) != 0, n >= 3 ? a[2] : NULL);
     } else if ((!strcmp(a[0], "ft8") || !strcmp(a[0], "js8")) && n >= 3 && !strcmp(a[1], "wf")) {
         c->appwf = atoi(a[2]) != 0;         /* only watching: no role needed */
+    } else if (!strcmp(a[0], "conditions") && n == 2) {
+        if (!strcmp(a[1], "refresh")) {
+            /* Like the phone clock, this needs an operator, but never takes RF control. */
+            if (!allowed(c, ROLE_OPERATE, false)) return;
+            if (radio_get_state() != RADIO_RX || radio_get_modem()) {
+                client_text(c, "err conditions: wait for RX");
+                return;
+            }
+            conditions_refresh(true);
+        } else if (strcmp(a[1], "get")) {
+            client_text(c, "err conditions get|refresh");
+            return;
+        }
+        panel_conditions(c, NULL);
+    } else if (!strcmp(a[0], "psd?")) {
+        psd_reply(c);                       /* only watching: no role needed */
     } else if (!strcmp(a[0], "ft8") && n >= 2) {
         if (!allowed(c, ROLE_OPERATE, true))
             return;
-        if (!app_ft8_cmd(a[1], n >= 3 ? a[2] : NULL))
+        if ((n != 3 && (!strcmp(a[1], "power") || !strcasecmp(a[1], "retries") ||
+                        !strcasecmp(a[1], "gatherer") || !strcasecmp(a[1], "limit"))) ||
+            !app_ft8_cmd(a[1], n >= 3 ? a[2] : NULL))
             client_textf(c, "err ft8 %s", a[1]);
     } else if (!strcmp(a[0], "wefax") && n >= 3 && !strcmp(a[1], "rows")) {
         c->fax = atoi(a[2]) != 0;           /* only watching: no role needed */
@@ -2567,6 +2781,18 @@ static void handle_text(client_t *c, char *text) {
             return;
         if (!app_js8_cmd(a[1], n >= 3 ? a[2] : NULL))
             client_textf(c, "err js8 %s", a[1]);
+    } else if (!strcmp(a[0], "settings") && n == 2) {
+        acmd_t cmd = {.id = A_SETTINGS};
+        if (!strcmp(a[1], "station")) cmd.what = SETTINGS_STATION;
+        else if (!strcmp(a[1], "mic")) cmd.what = SETTINGS_MIC;
+        else if (!strcmp(a[1], "storage")) cmd.what = SETTINGS_STORAGE;
+        else {
+            client_text(c, "err settings station|mic|storage");
+            return;
+        }
+        if (!allowed(c, ROLE_OPERATE, true)) return;
+        if (!scheduler_put(app_apply, &cmd, sizeof(cmd)))
+            client_text(c, "err busy, try again");
     } else if (!strcmp(a[0], "clk?") && n >= 2) {
         /* the phone's clock, step 1: its time sent back with ours, so the page knows the round trip */
         struct timespec ts;
@@ -2780,11 +3006,15 @@ static void client_read(client_t *c) {
                     break;
                 }
                 if (f.fin) {
-                    c->text[c->text_len] = 0;
+                    size_t length = c->text_len;
+                    c->text[length] = 0;
                     c->text_len = 0;
-                    if (c->up)
-                        handle_text(c, c->text);
-                    else
+                    if (c->up) {
+                        if (memchr(c->text, 0, length))
+                            client_text(c, "err invalid text message");
+                        else if (!ft8_control_word(c, c->text, length))
+                            handle_text(c, c->text);
+                    } else
                         funnel_auth(c, c->text);    /* over Funnel, before its token */
                 }
                 break;
@@ -2846,6 +3076,7 @@ static void accept_client(int listen_fd) {
         setsockopt(fd, IPPROTO_TCP, TCP_NOTSENT_LOWAT, &lowat, sizeof(lowat));
 #endif
         pthread_mutex_lock(&c->lock);
+        atomic_fetch_add(&c->connection, 1);
         c->fd      = fd;
         c->ws      = false;
         c->up      = false;

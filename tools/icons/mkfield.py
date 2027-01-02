@@ -12,12 +12,15 @@ WWBOTA, HOTA, Bands and Log icons the project was forked with:
                              middle
   llota_96.png, llota_64.png LLOTA, a lake in the tile's light blue with ripples, in a green shore under two hills,
                              reeds with their brown heads in front
+  gma_96.png,  gma_64.png    GMA, two mountains in the tile's sand colour with snow on top, a mast sending from the
+                             higher one
   xota_96.png, xota_64.png   XOTA, your own places: a concrete bunker with its dark firing slit in the grass, a pennant
                              with an X in the tile's accent on a pole beside it
   nota_96.png, nota_64.png   NOTA, every programme near you: a radar's rings and sweep, dots in the programmes'
                              colours around you in the middle
   maps_96.png, maps_64.png   MAPS, the offline maps: a map folded in three in the tile's teal, a road across it, a
                              pin, and a download arrow in a white ring
+  contests_96.png, contests_64.png   Competitions, an eight-day calendar
 
   python3 tools/icons/mkfield.py rootfs/usr/share/x6100/field
 
@@ -66,6 +69,10 @@ HILL = (100, 116, 139, 255)
 HILL_FAR = (148, 163, 184, 255)
 REED = (36, 110, 76, 255)
 CATTAIL = (146, 96, 56, 255)
+PEAK = (227, 202, 131, 255)     # the GMA tile's accent (theme roles warn and text_soft mixed)
+PEAK_DARK = (158, 130, 72, 255)
+PEAK_FAR = (120, 104, 76, 255)
+SNOW = (240, 244, 248, 255)
 XOTA = (205, 128, 196, 255)     # the XOTA tile's accent (theme roles alert and digi mixed)
 CONCRETE = (165, 170, 160, 255)
 CONCRETE_DARK = (112, 117, 108, 255)
@@ -352,14 +359,48 @@ def folded_map(size):
     return im.resize((size, size), Image.LANCZOS)
 
 
+def mountain(size):
+    im, d, p, u = canvas(size)
+
+    # The far mountain, then the near one: a lit and a shaded side, snow on top
+    d.polygon([p(44, 92), p(74, 46), p(98, 92)], fill=PEAK_FAR)
+    d.polygon([p(74, 46), p(66, 58), p(72, 56), p(76, 62), p(81, 59)], fill=SNOW)
+    d.polygon([p(2, 92), p(42, 32), p(42, 92)], fill=PEAK)
+    d.polygon([p(42, 32), p(82, 92), p(42, 92)], fill=PEAK_DARK)
+    d.polygon([p(42, 32), p(29, 51.5), p(35, 49), p(40, 56), p(47, 49), p(54, 55), p(55, 51.5)], fill=SNOW)
+
+    # The mast on the summit, sending to both sides
+    d.line([p(42, 10), p(42, 33)], fill=SNOW, width=u(3))
+    d.ellipse([p(38.5, 6.5), p(45.5, 13.5)], fill=PEAK)
+    for r in (13, 21):
+        for a in (-40, 140):
+            d.arc([p(42 - r, 10 - r), p(42 + r, 10 + r)], a, a + 80, fill=PEAK, width=u(3.5))
+    return im.resize((size, size), Image.LANCZOS)
+
+
+def calendar(size):
+    im, d, p, u = canvas(size)
+    d.rounded_rectangle([p(7, 15), p(93, 91)], radius=u(8), fill=SAIL)
+    d.rounded_rectangle([p(7, 15), p(93, 38)], radius=u(8), fill=GLASS)
+    d.rectangle([p(7, 30), p(93, 38)], fill=GLASS)
+    for x in (26, 74):
+        d.rounded_rectangle([p(x - 4, 6), p(x + 4, 28)], radius=u(4), fill=GALLERY)
+    for y in (46, 67):
+        for x in (16, 35, 54, 73):
+            d.rounded_rectangle([p(x, y), p(x + 12, y + 14)], radius=u(2),
+                                fill=BEACON if (x, y) == (54, 46) else GALLERY)
+    return im.resize((size, size), Image.LANCZOS)
+
+
 def main():
     out = sys.argv[1] if len(sys.argv) > 1 else "rootfs/usr/share/x6100/field"
     os.makedirs(out, exist_ok=True)
     for name, draw in (("wwff", leaf), ("tota", tower), ("wca", castle), ("mota", windmill), ("lh", lighthouse),
-                       ("tiles", tiles), ("llota", lake), ("xota", bunker), ("nota", radar), ("maps", folded_map)):
+                       ("tiles", tiles), ("llota", lake), ("gma", mountain), ("xota", bunker), ("nota", radar),
+                       ("maps", folded_map), ("contests", calendar)):
         for size in (96, 64):
             draw(size).save(os.path.join(out, f"{name}_{size}.png"))
-    print(f"wwff, tota, wca, mota, lh, tiles, llota, xota, nota and maps icons in {out}")
+    print(f"wwff, tota, wca, mota, lh, tiles, llota, gma, xota, nota, maps and contests icons in {out}")
 
 
 if __name__ == "__main__":

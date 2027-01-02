@@ -165,12 +165,14 @@ jobs:
           # 2. Allwinner A33 THS die thermal sensor (1c25000.ths -> thermal_zone0 + iio-hwmon)
           ./scripts/config --enable SUN4I_GPADC
           ./scripts/config --enable SENSORS_IIO_HWMON
-          # 3. Preserve exact vermagic "6.1.82 SMP preempt mod_unload ARMv7 p2v8" so stock 8723bu.ko loads cleanly
+          # 3. WireGuard built-in (required by OpenX6X00 v0.3.20 WireGuard support)
+          ./scripts/config --enable WIREGUARD
+          # 4. Preserve exact vermagic "6.1.82 SMP preempt mod_unload ARMv7 p2v8" so stock 8723bu.ko loads cleanly
           ./scripts/config --disable LOCALVERSION_AUTO
           ./scripts/config --set-str LOCALVERSION ""
 
           make olddefconfig
-          grep -E "CONFIG_VDSO|CONFIG_SUN4I_GPADC|CONFIG_SENSORS_IIO_HWMON|CONFIG_SERIAL_8250_DMA|CONFIG_DRM_PANEL_JINGLITAI|CONFIG_LOCALVERSION" .config
+          grep -E "CONFIG_VDSO|CONFIG_SUN4I_GPADC|CONFIG_SENSORS_IIO_HWMON|CONFIG_WIREGUARD|CONFIG_SERIAL_8250_DMA|CONFIG_DRM_PANEL_JINGLITAI|CONFIG_LOCALVERSION" .config
 
           make -j$(nproc) zImage
           # Verify exact kernelrelease & vermagic match stock modules

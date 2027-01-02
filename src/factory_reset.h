@@ -18,15 +18,17 @@
  *  The files on /mnt that a factory reset deletes: plain configuration, rebuilt with the defaults
  *  when the GUI starts again. Everything else on /mnt stays, the user's data among it:
  *  logs (ft_log.adi, js8call_log.adi, incoming_log.adi, qso_log.db, field/, app_logs/, tx_logs/),
- *  memories (channels.json, walkie_channels.json), macros and texts (psk_macros.txt,
+ *  memories (channels.json, walkie_channels.json, ale_channels.txt), macros and texts (psk_macros.txt,
  *  olivia_macros.txt, jtty_macros.txt, js8_*.txt, digi_text/, msg/), pictures and recordings (sstv/,
  *  rec/, screenrec/), themes/, cw_trainer.json and snake_best (progress), the Bluetooth autoconnect
  *  list (btaudio.conf; the pairings live in /var/lib/bluetooth), the paired browsers
- *  (remote_sessions.conf), what was measured or downloaded (birdies.txt, battery_model.json,
+ *  (remote_sessions.conf), what was measured or downloaded (birdies.txt, battery_model.json, ale_lqa.txt,
  *  broadcast.csv, conditions.txt), the own TX list (tx_ranges.conf: the choice of list is a setting,
  *  reset), and the network and the accounts: the radio's name (hostname.conf), the Network page's
  *  own names (own_names.conf), Tailscale (tailscale.conf, tailscale/), Winlink (winlink.conf,
- *  winlink/), the upload accounts (field/), https/ and device_id. The WiFi networks and the SSH keys
+ *  winlink/), the upload accounts (field/), the SvxLink repeater's reflector and certificate
+ *  (repeater/), SVXConnect's reflectors with their keys (svxconnect/; which one is in use is a
+ *  setting, reset), https/ and device_id. The WiFi networks and the SSH keys
  *  are not on /mnt but on the system partition (S04restore_backup_config keeps their copy in
  *  backups/, for a rewritten card): a reset leaves them, unless its WiFi choice deletes the WiFi
  *  networks too (factory_reset_wifi below).
@@ -41,7 +43,9 @@ static const char *const factory_reset_files[] = {
     "btaudio.afvol",        /* AF volume saved while headphones mute the speaker */
     "ft8_udp.conf",         /* FT8 UDP to a logger */
     "psk.conf",             /* PSK squelch */
+    "ale.conf",             /* 2G ALE: address, nets, times */
     "tci.conf",             /* TCI server */
+    "wfview.conf", "wfview.conf.tmp", /* wfview switch and credentials */
     "tci_allowed.conf",     /* the TCI clients allowed to transmit: each asks again (#257) */
     "remote.conf",          /* the browser remote: on, at its port 50002 (#257) */
     "tz.conf",              /* time zone */

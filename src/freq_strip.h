@@ -21,6 +21,9 @@ lv_obj_t *freq_strip_init(lv_obj_t *parent);
  * MAIN SCREEN > Frequency: 14.074.000 or 14.074000, #344): "%i.%03i%s%03i" with it between the two */
 const char *freq_strip_dot(void);
 
+void freq_strip_channels_changed(void);
+void freq_strip_log_power(void);
+
 /* Shows text instead of the band while the VFO stays on freq_hz. */
 void      freq_strip_set_label(const char *text, int32_t freq_hz);
 
@@ -28,6 +31,8 @@ void      freq_strip_set_label(const char *text, int32_t freq_hz);
 void      freq_strip_set_offset(int32_t offset_hz);
 /* Name of the open app, shown before the band (NULL: none) */
 void      freq_strip_set_app(const char *name);
+/* Static band name for an app sweeping off the dial. NULL restores the dial label. */
+void      freq_strip_set_app_band(const char *name);
 /* An app window opens (true) or closes: the deck's frequency moves up, out from under it */
 void      freq_strip_set_dialog(bool open);
 /* The frequency lock changed: LOCK shown while the user's is on (true) */

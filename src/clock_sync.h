@@ -3,11 +3,11 @@
  *
  *  OpenX6X00 - the clock: what keeps it, and who may move it. One rule for every source:
  *
- *    1. the GPS (a fix of the last 10 s: gpsd feeds ntpd) and NTP (ntpd synchronised to a source) keep the clock:
- *       nothing here moves it then, the others only measure, and learn what a right clock reads by them;
+ *    1. GPS and NTP, when selected by ntpd, keep the clock.
+ *       The others only measure and learn what a right clock reads by them.
  *    2. a time station's minute marker (time_station.h), while the GPS / Clock page listens to one: it moves the
  *       clock to the ms, and holds FT8 off for an hour after (the FT8 stations' own clocks and our receive path move
- *       FT8's word by a tenth of a second);
+ *       FT8's word by a tenth of a second). WWV's time code sets the date and the time with it;
  *    3. FT8 and FT4 (ft8/time_sync.h, the decodes' DT): with Auto Sync on (cfg ft8_auto_sync, on the GPS / Clock
  *       page), the clock follows them;
  *    4. by hand: FT8's Time Sync key, pressed as a slot starts.
@@ -20,6 +20,8 @@
  */
 
 #pragma once
+
+#include "time_station.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -39,23 +41,44 @@ typedef enum {
     CLOCK_BY_HAND,          /* Time Sync */
 } clock_by_t;
 
-#define CLOCK_SYNC_GPS_AGE_S        10      /* a GPS fix this recent keeps the clock */
 #define CLOCK_SYNC_STATION_TRUST_S  0.5     /* FT8 moves a clock a time station set only when this far off: a drift */
+#define CLOCK_SYNC_STATION_RIGHT_S  0.02    /* a time station saying the clock is this close: not moved */
 
 /* ---- the rule, pure (clock_rule.c; tools/clock_sync tests it) ---- */
 
-/* What keeps the clock: a GPS fix of the last CLOCK_SYNC_GPS_AGE_S, else ntpd's word (1 synchronised, 0 not, -1 no
- * answer) and, without an answer, the kernel's (STA_UNSYNC: a step sets it until ntpd's next poll, up to 17 min) */
-clock_by_t clock_sync_keeper_of(bool gps_recent, int ntpd, bool kernel_synced);
+/* ntpd's selected source. Only when ntpd does not answer do we fall back to the kernel's sync flag. */
+typedef enum {
+    NTPD_UNKNOWN = -1,
+    NTPD_UNSYNCED,
+    NTPD_SYNCED,
+    NTPD_GPS,
+} ntpd_source_t;
+
+clock_by_t clock_sync_keeper_of(ntpd_source_t ntpd, bool kernel_synced);
 
 /* Whether `by` may move a clock that `keeper` keeps by `step` s, the last move by last_by, Auto Sync on or off. A time
  * station's clock is right to the millisecond and FT8's word is off by the stations' own clocks: after a station, FT8
  * moves it only CLOCK_SYNC_STATION_TRUST_S or more (the crystal's drift over days), however long since */
 bool clock_sync_may_step(clock_by_t by, clock_by_t keeper, clock_by_t last_by, double step, bool auto_sync);
 
-/* ntpd's answer to a mode 6 READVAR (ntpq -c rv): 1 synchronised to a source, 0 not (the leap bits 3, or no source,
- * or its local clock), -1 not such an answer */
-int clock_sync_ntpd_reply(const uint8_t *r, size_t n);
+/* What a time station's result (time_station.h: two readings that agree) does to the clock, each result once: *seen is
+ * the last one taken. keeper keeps the clock now, delay is from the station to the measure, s. *step gets what the
+ * clock is short of, s, with all but CLOCK_STATION_NONE */
+typedef enum {
+    CLOCK_STATION_NONE,     /* not listened to, no result, or one taken already */
+    CLOCK_STATION_KEPT,     /* GPS or NTP keeps the clock: the station only measures */
+    CLOCK_STATION_RIGHT,    /* within CLOCK_SYNC_STATION_RIGHT_S: the clock is left alone */
+    CLOCK_STATION_STEP,     /* the clock moves by *step */
+} clock_station_rc_t;
+
+clock_station_rc_t clock_sync_station(const time_station_state_t *st, unsigned *seen, double delay, clock_by_t keeper,
+                                      double *step);
+
+/* Once two readings agree, the same rule for HF (including its delay) and FM RDS (already timed by the base). */
+clock_station_rc_t clock_sync_station_decide(double step, clock_by_t keeper);
+
+/* System status in a mode 6 READVAR reply (ntpq -c rv). */
+ntpd_source_t clock_sync_ntpd_reply(const uint8_t *r, size_t n);
 
 /* A learned value: the first five measures averaged, then 5 % of each; one more than `far` from it, once ten are in,
  * is left out (false) */

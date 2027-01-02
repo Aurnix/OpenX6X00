@@ -17,6 +17,7 @@
 #define _GNU_SOURCE
 
 #include "cfg/cfg_api.h"
+#include "base_wait.h"
 #include "cw_encoder.h"
 #include "evdev_sync.h"
 #include "input_caps.h"
@@ -38,16 +39,21 @@
 #include <time.h>
 #include <unistd.h>
 
-_Atomic int cfg_cur_mode = radio_mode_cw, cfg_key_mode = radio_key_auto_left, cfg_paddle_swap, cfg_iambic_mode,
+_Atomic int cfg_cur_mode = radio_mode_cw, cfg_key_mode = radio_key_auto_left, cfg_paddle_swap, cfg_cur_iambic_mode,
             cfg_key_speed = 20, cfg_paddle_serial;
 _Atomic int cfg_paddle_map[4] = {0, 0, 1 | 2 << 16, 0};   /* MIDI: the default map, notes 1 and 2 */
 float       cfg_key_ratio = 3.0f;
 
 static _Atomic int  encoder = CW_ENCODER_IDLE;
 static atomic_bool  key_on;
+static atomic_bool  waiting;
 static _Atomic int  downs;
 static char         root[512];
 static int          cases, good;
+
+bool base_update_waiting(void) {
+    return atomic_load(&waiting);
+}
 
 void radio_set_morse_key(bool on) {
     atomic_store(&key_on, on);
@@ -306,6 +312,17 @@ static void boot_keyboard(void) {
     check(el >= 40 && el <= 90, "the keyboard from before the scan: [ held gives dits (%ld ms)", el);
     kbd_event(EV_KEY, KEY_LEFTBRACE, 0);
     check(key_within(false, 200) && key_stays(false, 200), "[ let go: the keyer stops");
+
+    atomic_store(&waiting, true);
+    kbd_event(EV_KEY, KEY_LEFTBRACE, 1);
+    check(key_stays(false, 400), "X6200 base countdown: [ held sends no dits");
+    kbd_event(EV_KEY, KEY_LEFTBRACE, 0);
+    atomic_store(&cfg_key_mode, radio_key_manual);
+    kbd_event(EV_KEY, KEY_LEFTBRACE, 1);
+    check(key_stays(false, 400), "X6200 base countdown: [ held in KEY Manual never keys the carrier");
+    kbd_event(EV_KEY, KEY_LEFTBRACE, 0);
+    atomic_store(&cfg_key_mode, radio_key_auto_left);
+    atomic_store(&waiting, false);
 }
 
 /* The keys down as EVIOCGKEY reads them back: the one code, -1 none (--wrap=ioctl) */
@@ -460,6 +477,29 @@ static void paddles(void) {
     atomic_store(&cfg_paddle_swap, 0);
 }
 
+/* A 5 ms touch of the opposite paddle during a dit. Release both before the dit ends. */
+static void paddle_bounce(void) {
+    long el;
+
+    printf("Opposite-paddle bounce during a dit\n");
+    for (int mode = radio_iambic_a; mode <= radio_iambic_b; mode++) {
+        atomic_store(&cfg_cur_iambic_mode, mode);
+        on(67);
+        check(key_within(true, 100), "iambic %c: 67 starts a dit", mode == radio_iambic_a ? 'A' : 'B');
+        on(68);
+        sleep_ms(5);
+        off(68);
+        off(67);
+        if (mode == radio_iambic_a) {
+            check(key_within(false, 200) && key_stays(false, 150), "iambic A: no dah after release");
+        } else {
+            el = next_element(400);
+            check(el >= 150 && el <= 220 && key_stays(false, 150), "iambic B: one dah after release (%ld ms)", el);
+        }
+    }
+    atomic_store(&cfg_cur_iambic_mode, radio_iambic_a);
+}
+
 static void two_sources(void) {
     long el;
 
@@ -548,6 +588,7 @@ int main(int argc, char **argv) {
     not_cw();
     learn();
     paddles();
+    paddle_bounce();
     two_sources();
     swr();
     unplugged();

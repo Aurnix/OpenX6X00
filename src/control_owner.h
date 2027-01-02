@@ -4,7 +4,7 @@
  *  OpenX6X00 - Who controls the radio (control_owner.c)
  *
  *  One holder at a time for the actions that touch the RF side (frequency, mode, keys, PTT,
- *  the apps): the operator at the radio, a browser session or a TCI client. A browser takes
+ *  the apps): the operator at the radio, a browser, TCI or wfview client. A browser takes
  *  control on purpose (R3); a TCI client takes it as it did before, unless someone is on the
  *  air; the radio's own keys and knobs always take it back (local priority). Nobody takes it
  *  while the radio transmits.
@@ -22,12 +22,12 @@
 extern "C" {
 #endif
 
-typedef enum { CTL_NONE = 0, CTL_LOCAL, CTL_BROWSER, CTL_TCI } ctl_kind_t;
+typedef enum { CTL_NONE = 0, CTL_LOCAL, CTL_BROWSER, CTL_TCI, CTL_WFVIEW } ctl_kind_t;
 
 typedef struct {
     ctl_kind_t kind;
     int        id;          /* the server's client index, or the session number */
-    char       name[32];    /* the browser session's name, "TCI", "" */
+    char       name[32];    /* the browser session's name, "TCI", "wfview", "" */
     uint64_t   since_ms;
 } ctl_info_t;
 
@@ -36,6 +36,8 @@ void ctl_init(void);
 /* The holder asks to control: true if it controls now. take: a deliberate takeover, allowed
  * unless the radio is on the air; without it only a free lease, or one already held. */
 bool ctl_claim(ctl_kind_t kind, int id, const char *name, bool take);
+/* RX-only handback from the front panel or a free lease. Never replaces a remote holder. */
+bool ctl_handback(int id, const char *name);
 void ctl_release(ctl_kind_t kind, int id);      /* nothing unless this holder has it, or lent it */
 /* A holder that took control only for a transmission hands it back when that ends: to the one it
  * took it from, or free when it was free or that one left since (as its leaving would have left

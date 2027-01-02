@@ -40,7 +40,15 @@
  *  asked for all along, with the version the base reports (hw_base_ver_str): Xiegu's zeros at once; no answer, looking
  *  until the tenth keepalive's block, then the notice, once; that very base and a later one, found at the start or
  *  later, never; an older one of ours and gdyuldin's own build, once; its version not read, once on Xiegu's and never
- *  on one of ours; and a base lent while it is looked for: still looked for after.
+ *  on one of ours; and a base lent while it is looked for: still looked for after. Last KEY > Iambic at Ultimatic
+ *  (#530): to gdyuldin's base from 1.1.0 on, also when its page is found with a keepalive's block only, or its version
+ *  is not read at first, but not when A was set before that; iambic B, never a 2, and nothing of it in hw_caps, on
+ *  Xiegu's base, on gdyuldin's 1.0.0, whether its page can be read (the last builds before 1.1.0) or not (the
+ *  release), and on one whose version is never read. And the RX filter (#606), as radio.c sends its edges at a start
+ *  and after a change of the key tone, the width, the mode or the VFO in use: to Xiegu's base as they are, the key tone
+ *  in them in CW and CW-R, and by those two settings alone; to gdyuldin's around the carrier in CW and CW-R, so that
+ *  what it passes is the GUI's filter, from 100 Hz up, also with its page found by a keepalive's block only, when it
+ *  had Xiegu's until then.
  *
  *  Copyright (c) 2026 RF.Guru
  */
@@ -65,10 +73,12 @@
 
 #include "base_notice_rule.h"
 #include "hw/hw.h"
+#include "rds_report.h"
 
 #define LOG         "hw_x6200_test.log"
 #define FD          100             /* the bus's descriptor */
 #define BASE_ADDR   0x72
+#define XFER_US     1000            /* duration of one bus transfer on the test clock */
 #define REG32_ADDR  (x6200_reg_32 * 4)
 #define BLOCK_LEN   (2 + (x6200_last + 1) * 4)
 
@@ -97,6 +107,9 @@ static int      blocks, block_at;   /* the whole register block: how many, the l
 static uint32_t block_reg32;        /* register 32 in the last block */
 static int      reg32s, reg32_at;   /* register 32 written alone: how many, the last one's number */
 static int      host_at;            /* the last host command (0xfffe) */
+static int      off_at;             /* the base's power-off command (#622) */
+static int64_t  off_start_us;
+static bool     reject_off;
 static int      block_fails;        /* whole-block writes to fail, including the library's retry */
 static const char *stock_version = "V1.0.8";
 static const char *ext_version = BASE_OURS_VER;     /* the base with the extended page's (EXT_GDYULDIN) */
@@ -239,6 +252,75 @@ static uint32_t reg_sent(unsigned addr) {
     return v;
 }
 
+/* KEY > Iambic as the base has it, in the keyer's register, and how often a 2 (Ultimatic) was sent there, the register
+ * alone or in the whole block */
+#define KEYER_ADDR  (x6200_ks_km_kimb_cwtone_cwvol_cwtrain * 4)
+static int ultimatics;
+
+static unsigned base_iambic(void) {
+    return reg_sent(KEYER_ADDR) >> 10 & 3;
+}
+
+/* The RX filter's register (#606), its low and high half in Hz */
+#define FILTER_ADDR (x6200_rxfilter * 4)
+
+static int filter_low(void) {
+    return (int16_t)(reg_sent(FILTER_ADDR) >> 16);
+}
+
+static int filter_high(void) {
+    return (int16_t)reg_sent(FILTER_ADDR);
+}
+
+/* What gdyuldin's base makes of it in CW and CW-R (its App/app_event.c and App/SDR/sdr_cw.c): the edges are around the
+ * carrier. A new key tone comes first, then the edges when they or the mode changed, each time cut to less than the key
+ * tone either side; edges cut once stay so until others come. In the audio the key tone is added, in CW-R they are
+ * mirrored, and edges that crossed are made 100 Hz wide. In the other modes, and on Xiegu's base in all (1.0.8, #89),
+ * the register has the audio's edges */
+static int      cw_tone, cw_low, cw_high;
+static uint32_t cw_word, cw_mode;
+
+static void cw_cut(void) {
+    if (cw_low <= -cw_tone) cw_low = 1 - cw_tone;
+    if (cw_high >= cw_tone) cw_high = cw_tone - 1;
+}
+
+static void cw_look(void) {
+    uint32_t word = reg_sent(FILTER_ADDR);
+    uint32_t mode = reg_sent((reg_sent(x6200_vi_vm * 4) & 0xFF ? x6200_vfob_mode : x6200_vfoa_mode) * 4);
+    int      tone = reg_sent(KEYER_ADDR) >> 12 & 0x7FF;
+
+    if (tone != cw_tone) {
+        cw_tone = tone;
+        cw_cut();
+    }
+    if (word != cw_word || mode != cw_mode) {
+        bool crossed = filter_low() > filter_high();
+
+        cw_word = word;
+        cw_mode = mode;
+        cw_low  = crossed ? filter_high() : filter_low();
+        cw_high = crossed ? filter_low() : filter_high();
+        cw_cut();
+    }
+}
+
+static bool cw_around(void) {
+    return ext_kind == EXT_GDYULDIN && (cw_mode == x6200_mode_cw || cw_mode == x6200_mode_cwr);
+}
+
+static int heard_low(void) {
+    int low = cw_mode == x6200_mode_cwr ? cw_tone - cw_high : cw_tone + cw_low;
+
+    return !cw_around() ? filter_low() : low < 1 ? 1 : low;
+}
+
+static int heard_high(void) {
+    int high = cw_mode == x6200_mode_cwr ? cw_tone - cw_low : cw_tone + cw_high, low = heard_low();
+
+    return !cw_around() ? filter_high() : high <= low ? low + 100 : high;
+}
+
 int __real_open(const char *path, int flags, ...);
 int __real_close(int fd);
 
@@ -261,10 +343,11 @@ int __wrap_close(int fd) {
 
 static bool lend_during_wait, clock_failed;
 static int  interrupt_wait;
-static int  poweroffs;
+static int  poweroffs, poweroff_at;
 
 /* Stand in for the library here: the real power-off signals PID 1. */
 void x6200_control_poweroff(void) {
+    poweroff_at = xfers;
     poweroffs++;
 }
 
@@ -294,6 +377,8 @@ int __wrap_clock_gettime(clockid_t id, struct timespec *ts) {
     return 0;
 }
 
+static int rds_layout, rds_probes, rds_payloads;
+
 static int base_read(unsigned addr, uint8_t *buf, unsigned len) {
     memset(buf, 0, len);
     if (addr == 0x2000 && len == 1) {
@@ -316,6 +401,16 @@ static int base_read(unsigned addr, uint8_t *buf, unsigned len) {
 
             memcpy(buf, info, sizeof(info));
         }
+    } else if (addr == 0x4200 && len == 1) {
+        rds_probes++;
+        buf[0] = 1;
+        if (rds_layout < 0)
+            return 1;    /* short transfer: only the address went through */
+        buf[0] = rds_layout;
+    } else if (addr == 0x4201 && len == 27 && rds_layout == 1) {
+        rds_payloads++;
+        buf[0] = 2;
+        memcpy(buf + 19, "Klara   ", 8);
     } else if (addr == 0x100 && len == CAL_LEN) {
         if (cal_read_fails > 0) {
             cal_read_fails--;
@@ -334,7 +429,7 @@ static int base_read(unsigned addr, uint8_t *buf, unsigned len) {
         errno = EIO;
         return -1;
     }
-    return 0;
+    return 2;    /* I2C_RDWR completed both messages */
 }
 
 int __wrap_ioctl(int fd, unsigned long req, ...) {
@@ -353,7 +448,7 @@ int __wrap_ioctl(int fd, unsigned long req, ...) {
     struct i2c_msg *m    = d->msgs;
     unsigned        addr = (unsigned)m[0].buf[0] << 8 | m[0].buf[1];
 
-    clock_us += 1000;
+    clock_us += XFER_US;
     if (d->nmsgs == 2) {
         return base_read(addr, m[1].buf, m[1].len);
     }
@@ -366,6 +461,12 @@ int __wrap_ioctl(int fd, unsigned long req, ...) {
     }
     memcpy(sent + addr, m[0].buf + 2, len);
     xfers++;
+    if (addr <= KEYER_ADDR && addr + len >= KEYER_ADDR + 4 && base_iambic() == radio_iambic_ultimatic) {
+        ultimatics++;
+    }
+    if (addr <= x6200_last * 4) {
+        cw_look();
+    }
     if (addr == 0 && m[0].len == BLOCK_LEN) {
         if (block_fails > 0) {
             block_fails--;
@@ -380,6 +481,14 @@ int __wrap_ioctl(int fd, unsigned long req, ...) {
         reg32_at = xfers;
     } else if (addr == 0xfffe) {
         host_at = xfers;
+        if (len == 2 && sent[addr] == 0x09 && sent[addr + 1] == 0x80) {
+            off_at = xfers;
+            off_start_us = clock_us - XFER_US;
+            if (reject_off) {
+                errno = EIO;
+                return -1;
+            }
+        }
     } else if (addr >= 0x4000 && addr < 0x4200) {
         if (ext_write_fails > 0) {
             ext_write_fails--;
@@ -683,6 +792,7 @@ static void ext_xiegu(int kind, const char *what, int reads, int more) {
           "%s: after the start whose base %d, the notice %d times", what, hw_base_kind(), notices);
     check(!strcmp(hw_base_ver_str(), "V1.0.8") && !(hw_caps() & EXT_CAPS),
           "%s: base %s, hw_caps 0x%x (V1.0.8, no CESSB, TX filter or CW peak)", what, hw_base_ver_str(), hw_caps());
+    check((hw_caps() & HW_CAP_CW_TONE_RISES), "%s: CW's tone falls as the dial goes up (rises, #115)", what);
     check(ext_info_reads - before == reads, "%s: the info block read %d times (%d)", what, ext_info_reads - before,
           reads);
     check(!hw_set_i(HW_CESSB, 0) && !hw_set_i(HW_CESSB, 1) && !hw_set_f(HW_CESSB_POWER_UP_F, 4.0f),
@@ -741,6 +851,9 @@ static void ext_cases(void) {
     hw_start();
     check(!strcmp(hw_base_ver_str(), ext_version) && (hw_caps() & EXT_CAPS) == EXT_CAPS, "gdyuldin's base: base %s, "
           "hw_caps 0x%x (%s, CESSB, TX filter, CW peak)", hw_base_ver_str(), hw_caps(), ext_version);
+    check(!(hw_caps() & HW_CAP_CW_TONE_RISES) && (hw_caps() & HW_CAP_CW_SPECTRUM_ON_DIAL),
+          "gdyuldin's base: hw_caps 0x%x (CW's tone falls as the dial goes up, #606; the spectrum on the dial)",
+          hw_caps());
     check(ext_writes == 0 && log_lines(EXT_LINE) == 1, "gdyuldin's base: %d writes by the start (none), its line %d "
           "times (once)", ext_writes, log_lines(EXT_LINE));
     notice_start();
@@ -910,9 +1023,11 @@ static void notice_cases(void) {
         bool        unread;
         int         shown;
     } v[] = {
-        {EXT_GDYULDIN, "1.2.4-rfg1", false, 0}, {EXT_GDYULDIN, "1.2.4-rfg0", false, 1},
+        {EXT_GDYULDIN, "1.2.4-rfg1", false, 1}, {EXT_GDYULDIN, "1.2.4-rfg0", false, 1},
         {EXT_GDYULDIN, "1.2.4", false, 1},      {EXT_GDYULDIN, "1.2.3", false, 1},
-        {EXT_GDYULDIN, "1.2.4-rfg2", false, 0}, {EXT_GDYULDIN, "1.2.4-rfg10", false, 0},
+        {EXT_GDYULDIN, "1.2.4-rfg3", false, 1}, {EXT_GDYULDIN, "1.2.4-rfg4", false, 1},
+        {EXT_GDYULDIN, BASE_OURS_VER, false, 0}, {EXT_GDYULDIN, BASE_OURS_VER, true, 0},
+        {EXT_GDYULDIN, "1.2.4-rfg10", false, 0},
         {EXT_GDYULDIN, "1.2.5", false, 0},      {EXT_GDYULDIN, "1.2.4-rfg1", true, 0},
         {EXT_ZEROS, "1.0.8", false, 1},         {EXT_ZEROS, "1.0.8", true, 1},
     };
@@ -1107,9 +1222,15 @@ static void poweroff_after(int elapsed, int wait, const char *what) {
 
     clock_us += elapsed;
     hw_poweroff();
-    check(clock_us - start == elapsed + wait && poweroffs == calls + 1 && xfers == writes,
-          "%s: waited %lld us (expected %d), %d power-offs, %d extra writes", what,
-          (long long)(clock_us - start - elapsed), wait, poweroffs - calls, xfers - writes);
+    check(off_at == writes + 1 && xfers == off_at && poweroff_at == off_at && poweroffs == calls + 1,
+          "%s: expected just ff fe 09 80 before the library power-off, writes: %d, power-offs: %d",
+          what, xfers - writes, poweroffs - calls);
+    if (off_at > writes) {
+        int64_t waited = off_start_us - start - elapsed;
+        check(waited == wait && clock_us == off_start_us + XFER_US,
+              "%s: waited %lld us before the command (expected %d), %lld us after",
+              what, (long long)waited, wait, (long long)(clock_us - off_start_us - XFER_US));
+    }
 }
 
 static void poweroff_cases(void) {
@@ -1163,19 +1284,20 @@ static void poweroff_cases(void) {
     poweroff_after(0, 0, "power-off bit already set");
     x6200_control_cmd(x6200_sple_atue_trx, 0);
     hw_resend_all();
-    int before = poweroffs;
+    int before = poweroffs, writes = xfers;
     lend_during_wait = true;
     hw_poweroff();
     lend_during_wait = false;
     hw_poweroff();
-    check(poweroffs == before, "power-off while the base was lent");
+    check(poweroffs == before && xfers == writes, "power-off while the base was lent");
     hw_base_hold(false);
     hw_resend_all();
+    writes = xfers;
     lend_during_wait = true;
     interrupt_wait = 1;
     int64_t start = clock_us;
     hw_poweroff();
-    check(poweroffs == before && clock_us - start == 50000, "retry after base hold");
+    check(poweroffs == before && xfers == writes && clock_us - start == 50000, "retry after base hold");
     lend_during_wait = false;
     hw_base_hold(false);
 
@@ -1210,7 +1332,10 @@ static void poweroff_cases(void) {
     stock_version = "V1.0.8";
     hw_start();
     hw_resend_all();
-    poweroff_after(902, 0, "other firmware");
+    poweroff_after(902, 0, "stock 1.0.8");
+    reject_off = true;
+    poweroff_after(0, 0, "stock 1.0.8, host command failed");
+    reject_off = false;
 
     /* A delayed answer from the extended page takes precedence over the version. */
     ext_kind = EXT_NAK;
@@ -1220,6 +1345,185 @@ static void poweroff_cases(void) {
     hw_resend_all();
     check((hw_caps() & EXT_CAPS) == EXT_CAPS, "extended page not detected on retry");
     poweroff_after(0, 0, "extended page found after startup");
+}
+
+/* Ultimatic as radio.c sends it at the GUI's start, then `set`, both with the info block answered as at_start; the base
+ * has `first` for it. Answered as `later` from then on: `then`, from the next keepalive's block on. The base reports
+ * `ver`, not read the first `unread` times. has: its keyer has Ultimatic, and the GUI can know. hw_caps offers it from
+ * the page on then, and never otherwise, nor does such a base get a 2 */
+static void iambic_cases(void) {
+    enum { A = radio_iambic_a, B = radio_iambic_b, U = radio_iambic_ultimatic };
+    static const struct {
+        const char *what;
+        int         at_start, later;
+        const char *ver;
+        int         unread;
+        unsigned    set, first, then;
+        bool        has;
+    } v[] = {
+        {"Xiegu's base, zeros", EXT_ZEROS, EXT_ZEROS, "V1.0.8", 0, U, B, B, false},
+        {"Xiegu's base, no answer", EXT_NAK, EXT_NAK, "V1.0.8", 0, U, B, B, false},
+        {"Xiegu's base, a later version", EXT_ZEROS, EXT_ZEROS, "V1.2.0", 0, U, B, B, false},
+        {"gdyuldin's 1.0.0 as released", EXT_ZEROS, EXT_ZEROS, "1.0.0", 0, U, B, B, false},
+        {"gdyuldin's 1.0.0 with the page", EXT_GDYULDIN, EXT_GDYULDIN, "1.0.0", 0, U, B, B, false},
+        {"gdyuldin's 1.0.0, the page found later", EXT_NAK, EXT_GDYULDIN, "1.0.0", 0, U, B, B, false},
+        {"gdyuldin's 1.1.0", EXT_GDYULDIN, EXT_GDYULDIN, "1.1.0", 0, U, U, U, true},
+        {"gdyuldin's 1.1.0, the page found later", EXT_NAK, EXT_GDYULDIN, "1.1.0", 0, U, B, U, true},
+        {"a 2.0.0", EXT_GDYULDIN, EXT_GDYULDIN, "2.0.0", 0, U, U, U, true},
+        {"ours", EXT_GDYULDIN, EXT_GDYULDIN, BASE_OURS_VER, 0, U, U, U, true},
+        {"ours, the page found later", EXT_NAK, EXT_GDYULDIN, BASE_OURS_VER, 0, U, B, U, true},
+        {"ours, A set, the page found later", EXT_NAK, EXT_GDYULDIN, BASE_OURS_VER, 0, A, A, A, true},
+        {"ours, the version read at the third try", EXT_GDYULDIN, EXT_GDYULDIN, BASE_OURS_VER, 2, U, U, U, true},
+        {"ours, version and page not read at first", EXT_NAK, EXT_GDYULDIN, BASE_OURS_VER, 1, U, B, U, true},
+        {"ours, the version never read", EXT_GDYULDIN, EXT_GDYULDIN, BASE_OURS_VER, 1000, U, B, B, false},
+    };
+
+    for (size_t i = 0; i < sizeof(v) / sizeof(v[0]); i++) {
+        ext_kind    = v[i].at_start;
+        ext_version = stock_version = v[i].ver;
+        info_fails  = v[i].unread;
+        ultimatics  = 0;
+        ext_base_start();
+        hw_start();
+        hw_set_i(HW_IAMBIC_MODE, radio_iambic_ultimatic);
+        hw_set_i(HW_IAMBIC_MODE, v[i].set);
+        for (int k = 0; k <= 15; k++) {
+            unsigned want = k ? v[i].then : v[i].first;
+            bool     has  = v[i].has && ext_kind == EXT_GDYULDIN;
+            bool     sent_all = hw_resend_all(), offered = hw_caps() & HW_CAP_ULTIMATIC;
+
+            check(sent_all && base_iambic() == want && offered == has, "Ultimatic, %s: the base has mode %u after "
+                  "keepalive %d (%u), hw_caps %s it", v[i].what, base_iambic(), k, want,
+                  offered ? "offers" : "does not offer");
+            ext_kind = v[i].later;
+        }
+        check((ultimatics > 0) == (v[i].then == U), "Ultimatic, %s: a 2 sent %d times", v[i].what, ultimatics);
+    }
+    info_fails    = 0;
+    stock_version = "V1.0.8";
+    ext_version   = BASE_OURS_VER;
+}
+
+/* The RX filter (#606): a setting changed, then the edges the GUI has with it (cur_filter_low_compute and
+ * cur_filter_high_compute of src/cfg/settings_manager.cpp: in CW its width around the key tone, from 0 up). As radio.c
+ * sends them: low, then high, and only one that changed, so that with a width over twice the key tone a new key tone
+ * comes alone. The four bases: Xiegu's answering zeros or nothing, gdyuldin's found at the start or by a keepalive's
+ * block */
+static void rx_filter_cases(void) {
+    enum { MODE_A, MODE_B, VFO, TONE };
+    static const struct {
+        const char *what;
+        int         set, v;
+        int         low, high;          /* the GUI's edges, in the audio: what Xiegu's base gets */
+        int         to_low, to_high;    /* what gdyuldin's gets */
+        int         from, to;           /* what that one passes, in the audio */
+    } v[] = {
+        {"CW, 500 Hz at 700", TONE, 700, 450, 950, -250, 250, 450, 950},
+        {"the key tone to 600", TONE, 600, 350, 850, -250, 250, 350, 850},
+        {"CW-R", MODE_A, radio_mode_cwr, 350, 850, -250, 250, 350, 850},
+        {"CW-R, 1300 Hz, from 0 in the audio", TONE, 600, 0, 1300, -700, 500, 100, 1199},
+        {"CW, 1300 Hz", MODE_A, radio_mode_cw, 0, 1300, -500, 700, 100, 1199},
+        {"CW, 1300 Hz, the key tone to 640", TONE, 640, 0, 1300, -540, 660, 100, 1279},
+        {"CW, 1300 Hz, the key tone to 700", TONE, 700, 50, 1350, -600, 650, 100, 1350},
+        {"CW, 1200 Hz", TONE, 700, 100, 1300, -600, 600, 100, 1300},
+        {"CW, 100 Hz", TONE, 700, 650, 750, -50, 50, 650, 750},
+        {"CW, 100 Hz, the key tone to 800", TONE, 800, 750, 850, -50, 50, 750, 850},
+        {"USB", MODE_A, radio_mode_usb, 100, 2900, 100, 2900, 100, 2900},
+        {"USB, the key tone to 750 and", TONE, 750, 100, 2900, 100, 2900, 100, 2900},
+        {"USB, back to 800", TONE, 800, 100, 2900, 100, 2900, 100, 2900},
+        {"USB, the other VFO to CW", MODE_B, radio_mode_cw, 100, 2900, 100, 2900, 100, 2900},
+        {"the other VFO, CW", VFO, RADIO_VFO_B, 550, 1050, -250, 250, 550, 1050},
+        {"CW, its mode USB-D for an app's transmission", MODE_B, radio_mode_usb_dig, 550, 1050, 550, 1050, 550, 1050},
+        {"CW again after it", MODE_B, radio_mode_cw, 550, 1050, -250, 250, 550, 1050},
+        {"CW, the first VFO to CW-R", MODE_A, radio_mode_cwr, 550, 1050, -250, 250, 550, 1050},
+        {"the first VFO, CW-R", VFO, RADIO_VFO_A, 550, 1050, -250, 250, 550, 1050},
+        {"LSB", MODE_A, radio_mode_lsb, 200, 2700, 200, 2700, 200, 2700},
+        {"AM", MODE_A, radio_mode_am, -4000, 4000, -4000, 4000, -4000, 4000},
+        {"NFM", MODE_A, radio_mode_nfm, -6000, 6000, -6000, 6000, -6000, 6000},
+        {"CW after NFM", MODE_A, radio_mode_cw, 550, 1050, -250, 250, 550, 1050},
+    };
+
+    for (int b = 0; b < 4; b++) {
+        bool        ours = b & 1, later = b & 2;
+        const char *base = !ours ? later ? "Xiegu's base, no answer" : "Xiegu's base"
+                                 : later ? "gdyuldin's base, found later" : "gdyuldin's base";
+        int         low = 450, high = 950, start;
+
+        /* The GUI's start: the modes, the VFO in use, no filter before its edges, and the key tone after them */
+        hw_set_i(HW_FILTER1_LOW, 0);
+        hw_set_i(HW_FILTER1_HIGH, 0);
+        ext_kind = later ? EXT_NAK : ours ? EXT_GDYULDIN : EXT_ZEROS;
+        ext_base_start();
+        check(hw_control_init(), "the RX filter, %s: hw_control_init failed", base);
+        hw_start();
+        start = xfers;
+        hw_vfo_set_mode(RADIO_VFO_A, radio_mode_cw);
+        hw_vfo_set_mode(RADIO_VFO_B, radio_mode_lsb);
+        hw_set_i(HW_VFO_CUR, RADIO_VFO_A);
+        check(xfers == start + 3 && !reg_sent(FILTER_ADDR), "the RX filter, %s: %d transfers before its edges (3), %d "
+              "to %d Hz", base, xfers - start, filter_low(), filter_high());
+        hw_set_i(HW_FILTER1_LOW, low);
+        hw_set_i(HW_FILTER1_HIGH, high);
+        if (ours && later) {
+            /* Taken for Xiegu's until the page is found: the key tone twice in what it passes, and the edges crossed,
+             * as they came before the key tone */
+            hw_set_i(HW_KEY_TONE, 700);
+            ext_kind = EXT_GDYULDIN;
+            check(filter_low() == 450 && filter_high() == 950 && heard_low() == 1150 && heard_high() == 1250,
+                  "the RX filter, %s, before that: sent %d to %d Hz, passes %d to %d (450 to 950, 1150 to 1250)", base,
+                  filter_low(), filter_high(), heard_low(), heard_high());
+            check(hw_resend_all() && filter_low() == -250 && filter_high() == 250 && heard_low() == 450
+                      && heard_high() == 950, "the RX filter, %s, then: sent %d to %d Hz, passes %d to %d (-250 to "
+                  "250, 450 to 950)", base, filter_low(), filter_high(), heard_low(), heard_high());
+        }
+
+        for (size_t i = 0; i < sizeof(v) / sizeof(v[0]); i++) {
+            int  to_low = ours ? v[i].to_low : v[i].low, to_high = ours ? v[i].to_high : v[i].high;
+            int  from = ours ? v[i].from : v[i].low, to = ours ? v[i].to : v[i].high;
+            int  before = xfers, edges = (v[i].low != low) + (v[i].high != high), after;
+            bool again;
+
+            switch (v[i].set) {
+                case MODE_A:
+                case MODE_B:    hw_vfo_set_mode(v[i].set == MODE_B ? RADIO_VFO_B : RADIO_VFO_A, v[i].v); break;
+                case VFO:       hw_set_i(HW_VFO_CUR, v[i].v); break;
+                case TONE:      hw_set_i(HW_KEY_TONE, v[i].v); break;
+            }
+            /* Xiegu's base: the setting, and for each new edge the filter's register and its mode's own */
+            check(ours || (xfers == before + 1 && filter_low() == low && filter_high() == high), "the RX filter, %s, "
+                  "%s: %d transfers with the setting (1), %d to %d Hz sent (%d to %d)", base, v[i].what,
+                  xfers - before, filter_low(), filter_high(), low, high);
+            /* gdyuldin's, before a new edge comes: the ones from before the setting already as it wants them now */
+            if (ours) {
+                int first = cw_around() && low < 100 ? 100 : low;
+                int last  = cw_around() && high > 2 * cw_tone - 1 ? 2 * cw_tone - 1 : high;
+
+                check(heard_low() == first && heard_high() == last, "the RX filter, %s, %s, the setting alone: sent %d "
+                      "to %d Hz, passes %d to %d (%d to %d)", base, v[i].what, filter_low(), filter_high(),
+                      heard_low(), heard_high(), first, last);
+            }
+            if (v[i].low != low) hw_set_i(HW_FILTER1_LOW, v[i].low);
+            if (v[i].high != high) hw_set_i(HW_FILTER1_HIGH, v[i].high);
+            low  = v[i].low;
+            high = v[i].high;
+            check(ours || xfers == before + 1 + 2 * edges, "the RX filter, %s, %s: %d transfers (%d)", base, v[i].what,
+                  xfers - before, 1 + 2 * edges);
+            check(filter_low() == to_low && filter_high() == to_high && heard_low() == from && heard_high() == to,
+                  "the RX filter, %s, %s: sent %d to %d Hz, passes %d to %d (%d to %d, %d to %d)", base, v[i].what,
+                  filter_low(), filter_high(), heard_low(), heard_high(), to_low, to_high, from, to);
+            check(hw_get_i(HW_FILTER1_LOW) == low && hw_get_i(HW_FILTER1_HIGH) == high, "the RX filter, %s, %s: "
+                  "hw_get_i %d and %d (%d, %d)", base, v[i].what, hw_get_i(HW_FILTER1_LOW),
+                  hw_get_i(HW_FILTER1_HIGH), low, high);
+
+            /* The same edges again: nothing; the keepalive's block as they were */
+            after = xfers;
+            again = hw_set_i(HW_FILTER1_LOW, low) || hw_set_i(HW_FILTER1_HIGH, high);
+            check(!again && xfers == after && hw_resend_all() && filter_low() == to_low && filter_high() == to_high
+                      && heard_low() == from && heard_high() == to, "the RX filter, %s, %s, the same again and a "
+                  "keepalive: %d to %d Hz sent", base, v[i].what, filter_low(), filter_high());
+        }
+    }
+    ext_kind = EXT_ZEROS;
 }
 
 int main(void) {
@@ -1281,6 +1585,21 @@ int main(void) {
     ext_cases2();
     notice_cases();
     poweroff_cases();
+    iambic_cases();
+    rx_filter_cases();
+
+    rds_report_t rds;
+    before = xfers;
+    check(!hw_rds_report(&rds) && rds_probes == 1 && !rds_payloads, "rfg10: one byte only");
+    rds_layout = -1;
+    check(!hw_rds_report(&rds) && rds_probes == 2 && !rds_payloads, "short layout transfer");
+    rds_layout = 1;
+    check(hw_rds_report(&rds) && rds_probes == 3 && rds_payloads == 1 && !strcmp(rds.name, "Klara"),
+          "RDS: probe, then one snapshot");
+    hw_base_hold(true);
+    check(!hw_rds_report(&rds) && rds_probes == 3 && rds_payloads == 1, "no RDS read while lent");
+    hw_base_hold(false);
+    check(xfers == before, "no RDS writes");
 
     check(!unknown && !stand_ins, "%d transfers the base has nothing for, %d calls of the pins or the packet line",
           unknown, stand_ins);

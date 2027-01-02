@@ -47,6 +47,12 @@ typedef struct {
     bool     held;          /* the X6200: on a supply that holds the battery up (bat_watch.c) */
     uint64_t over_since;    /* the X6200: the first of the readings in a row at BOARD_BAT_EXT_MIN and more; 0 none */
     uint8_t  under_reads;   /* the X6200: receive readings in a row under BOARD_BAT_EXT_MIN */
+    uint64_t hold_until;    /* hold the last RX percentage through TX and 30 s afterwards */
+    int8_t   shown_cap;     /* -1 until this pack and supply have a reading */
+#ifdef BOARD_X6200
+    uint64_t last_pack_ms;  /* last settled battery reading, to bound a gap on unplug */
+    bool     follow_base;   /* continue using the base's percentage after unplugging */
+#endif
 } bat_watch_t;
 
 /* One reading; bat_missing: the base found no battery (the X6200's says so), tx: the base transmits. True when low
@@ -68,6 +74,25 @@ typedef struct {
 
 /* After each bat_watch_reading, from its ext and counts. True when bat changed */
 bool bat_supply_reading(bat_supply_t *s, const bat_watch_t *w, uint64_t now_ms);
+
+/* The low battery's warning on the screen, apart from the power-off (low), which it neither starts nor stops. A TX that
+ * sags the battery to BAT_LOW starts the power-off, and a short one is over, the battery back up, before the 30 s are:
+ * on an X6200 at 82 % each FT8 transmission said "Low battery! Turning off in 30s." (#500). The warning is due with the
+ * power-off running on receive: at once, but after a TX the battery has BAT_WARN_RX_MS to come back to BAT_HIGH, which
+ * calls the power-off off. And BAT_WARN_TX_MS after the power-off started in any case, 15 s before the radio is off: it
+ * does not wait for the end of a TX that goes on. An FT8 transmission, 12.64 s, is over by then. In ms, not readings:
+ * those come every 12 packets, some 60 ms on the X6100 and 0.4 s on the X6200. All zero: not due */
+#define BAT_WARN_RX_MS  5000
+#define BAT_WARN_TX_MS  15000
+
+typedef struct {
+    uint64_t low_ms;    /* the power-off runs since; 0 it does not */
+    uint64_t tx_ms;     /* the last reading on TX; 0 none yet */
+    bool     due;       /* until the power-off is called off */
+} bat_warn_t;
+
+/* After each bat_watch_reading, with its tx. True while the warning is due */
+bool bat_warn_reading(bat_warn_t *n, const bat_watch_t *w, bool tx, uint64_t now_ms);
 
 /* The % of a pack at vbat (0.1 V) on battery and receive: what an X6100 base (1.1.8) reports there,
  * from its discharge 8.3 to 6.4 V on the bench */
@@ -111,6 +136,31 @@ uint8_t bat_watch_cap(bat_watch_t *w, uint8_t vbat, uint8_t batcap);
  * battery (BAT_CAP_UP_READS); back to the base's once it is within BAT_CAP_MET */
 #define BAT_CAP_TOP     82
 uint8_t bat_watch_cap_ext(bat_watch_t *w, uint8_t vbat, uint8_t batcap);
+
+/* After bat_watch_reading, before the clock and log. Returns -1 while settling.
+ * tx here is the GUI's TX state, independent of the base's supply readings. */
+int bat_watch_display(bat_watch_t *w, uint8_t vbat, uint8_t batcap, bool tx, uint64_t now_ms);
+
+#ifdef BOARD_X6200
+/* The X6200 base can keep its charging flag set while the battery runs down.
+ * Use the base's raw percentage, independent of the display hold during TX. */
+#define BAT_DC_BASE_MIN 4      /* a stuck gauge can report 0-3% (#49) */
+#define BAT_SAMPLE_GAP_MS 1500 /* allow a missed reading, then discard continuity */
+#define BAT_DC_MINUTES  10
+#define BAT_DC_DROP     3      /* percentage points across the window */
+typedef struct {
+    uint64_t last_ms, sampled_ms;
+    uint8_t  cap[BAT_DC_MINUTES];
+    uint8_t  count;
+    bool     falling;
+} bat_dc_t;
+
+/* Feed every supply reading. A break in DC or a missing pack starts a new window. */
+bool bat_dc_falling(bat_dc_t *d, uint64_t now_ms, uint8_t cap, bool valid);
+
+/* Lower a gauge held through repeated transmissions only on a sustained decline. */
+uint8_t bat_dc_held_cap(const bat_dc_t *d, uint8_t held);
+#endif
 
 /* The battery log's row a minute (radio.c): the % it keeps, from which the time left is learned and "Battery N%:
  * connect power" said. A % more than BAT_CAP_APART off the last row's with the voltage within 0.1 V of it, no supply

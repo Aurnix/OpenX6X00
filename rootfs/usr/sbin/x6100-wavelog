@@ -19,7 +19,9 @@
 #                   station_id=auto: each QSO goes to the station profile with its STATION_CALLSIGN (DF8MH,
 #                   DF8MH/P...), the one Wavelog marks active when several have it
 #   wavelog.state   JSON: the logs as last read (mtime, size), the QSOs sent (key -> QSO time, under old_key as
-#                   well), the revisions sent of each (revs: key -> [rev]), the last result
+#                   well), the revisions sent of each (revs: key -> [rev]), the QSOs Wavelog refused and its
+#                   reason (refused: key -> QSO, for the web page's list), the QSOs it took after refusing them
+#                   (taken: [key]; wavelog.failed.adi keeps those too), the last result
 #   wavelog.queue   JSON: the QSOs waiting, in the order they were logged, with the logs that hold them; it
 #                   survives a restart
 #   wavelog.failed.adi   QSOs Wavelog refused (a bad record): kept for the user, not sent again unless edited
@@ -35,6 +37,7 @@
 import calendar
 import fcntl
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -49,12 +52,13 @@ import urllib.request
 FIELD_DIR = os.environ.get("X6100_FIELD_DIR", "/mnt/field")
 LOGS_DIR = os.path.join(FIELD_DIR, "logs")
 CONF = os.path.join(FIELD_DIR, "wavelog.conf")
-STATE = os.path.join(FIELD_DIR, "wavelog.state")
-QUEUE = os.path.join(FIELD_DIR, "wavelog.queue")
-FAILED = os.path.join(FIELD_DIR, "wavelog.failed.adi")
-LOCK = os.path.join(FIELD_DIR, ".wavelog.lock")
+TAILSCALE_CONF = "/mnt/tailscale.conf"
+TAILSCALE_STATUS = "/run/tailscale/status"
+TAILNET_IPS = (ipaddress.ip_network("100.64.0.0/10"), ipaddress.ip_network("fd7a:115c:a1e0::/48"))
 TIMEOUT = 20
 RUN_LIMIT = 300      # the GUI waits for one run at a time
+KEEP_REFUSED = 100   # the newest in the web page's list; wavelog.failed.adi keeps them all
+KEEP_TAKEN = 500     # the newest QSOs taken after a refusal
 KEEP_SENT = 7 * 86400   # a QSO sent is remembered a week; older ones Wavelog itself finds as duplicates
 # Wavelog 3.1 and later also make API tokens (wl2_..., API v2), which the API v1 used here refuses as an unknown key
 # (401): before, the line said only "key refused" (#73). The web page refuses them at Save; this is for a token
@@ -85,10 +89,10 @@ def hidden(text, conf):
     return text
 
 
-def read_conf():
+def read_conf(path=None):
     conf = {}
     try:
-        with open(CONF, errors="replace") as f:
+        with open(path or CONF, errors="replace") as f:
             for line in f:
                 k, sep, v = line.strip().partition("=")
                 if sep:
@@ -122,6 +126,44 @@ def api_url(url, path):
     return f"{url}/api/{path}"
 
 
+def tailnet_host(host):
+    """Full MagicDNS names and Tailscale IPs only. Leave short names to the LAN resolver."""
+    host = host.lower().rstrip(".")
+    if host.endswith(".ts.net"):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return any(ip in net for net in TAILNET_IPS)
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args):
+        # A redirect would make a fresh request without the proxy. Some API paths include the key.
+        return None
+
+
+def open_request(req, timeout, ctx):
+    if not tailnet_host(urllib.parse.urlsplit(req.full_url).hostname or ""):
+        return urllib.request.urlopen(req, timeout=timeout, context=ctx)
+
+    # Off takes effect even while the supervisor is still stopping. Never try the LAN as a fallback.
+    if read_conf(TAILSCALE_CONF).get("enabled") != "1":
+        raise Retry("Tailscale is off")
+    status = read_conf(TAILSCALE_STATUS)
+    proxy = status.get("proxy", "")
+    if status.get("state") != "running" or not re.fullmatch(r"127\.0\.0\.2:[0-9]{1,5}", proxy):
+        raise Retry("Tailscale is not connected")
+
+    # Explicit even with NO_PROXY set. HTTPS uses CONNECT and checks the original server's certificate.
+    req.add_header("Host", req.host)
+    req.set_proxy(proxy, "http")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=ctx),
+                                         NoRedirect())
+    return opener.open(req, timeout=timeout)
+
+
 def request(url, body, verify, timeout=TIMEOUT):
     """(HTTP code, parsed JSON or None, text); Retry when the server can't be reached. Also the web server's live
     link to Wavelog (wavelog_live.py, #245), which loads this file as a module and waits less: a frequency is soon old"""
@@ -131,7 +173,7 @@ def request(url, body, verify, timeout=TIMEOUT):
                                           "Content-Type": "application/json"})
     ctx = None if verify else ssl._create_unverified_context()
     try:
-        with urllib.request.urlopen(req, timeout=timeout, context=ctx) as r:
+        with open_request(req, timeout, ctx) as r:
             code, text = r.status, r.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as e:
         with e:   # closed: the live link meets these at every refused post
@@ -310,27 +352,52 @@ def old_of(key):
     return "|".join(p[:2] + [p[2][:4]] + p[3:5])
 
 
-def mark_sent(state, q):
+def mark_sent(state, q, once=False, accepted=True):
     """q sent (or refused): not sent again as it stands, nor as any log holds it now (two copies of the QSO that
     differ, in two logs, went as one)"""
-    state["sent"][q["key"]] = state["sent"][old_of(q["key"])] = q["t"]
+    if once:
+        if accepted:   # eQSL and GMA: remember the whole QSO, keep revisions only for refusals
+            state["sent"][q["key"]] = q["t"]
+            state["revs"].pop(q["key"], None)
+            return
+    else:
+        state["sent"][q["key"]] = state["sent"][old_of(q["key"])] = q["t"]
     revs = state["revs"].setdefault(q["key"], [])
     revs.extend(r for r in dict.fromkeys([q["rev"], *q.get("logs", {}).values()]) if r not in revs)
 
 
-def collect(state, queue, since):
+def mark_refused(state, q, why):
+    """q in the web page's list (#42) with Wavelog's reason, until it is taken or no log holds it any more"""
+    f = adif_fields(q["adif"])
+    refused = state["refused"]
+    refused.pop(q["key"], None)   # refused again: the newest
+    state["taken"] = [k for k in state.get("taken", []) if k != q["key"]]
+    refused[q["key"]] = {"call": q["call"], "date": f.get("qso_date", ""), "time": f.get("time_on", ""),
+                         "band": f.get("band", ""), "mode": f.get("submode") or f.get("mode", ""),
+                         "station": f.get("station_callsign") or f.get("operator", ""), "why": why,
+                         "rev": q["rev"],
+                         "logs": sorted(q.get("logs", ()))}
+    for key in list(refused)[:-KEEP_REFUSED]:
+        del refused[key]
+
+
+def collect(state, queue, since, once=False, eligible=None):
     """The QSOs logged since `since` into the queue: a new one, or one changed since it was sent ("fix"). One that
     waits goes as it stands at the run, and not at all when no log holds it any more (deleted, or its call or time
     corrected meanwhile) or each log holds it as it was sent (an edit undone). The logs that did not change since
-    the last run are not read again"""
+    the last run are not read again. In once mode (eQSL and GMA), an accepted key stays sent even after an
+    edit. Only refused records need revision history, and there are no old Wavelog keys."""
     files = state.setdefault("files", {})
     sent = state.setdefault("sent", {})
     revs = state.setdefault("revs", {})
+    refused = state.setdefault("refused", {})
     ours = {old_of(k) for k in revs}   # the old keys written here: the others are of the helper before
     for q in queue:   # left waiting by the helper before the update
         if "rev" not in q:
             f = adif_fields(q["adif"])
             q["key"], q["rev"] = qso_key(f), qso_rev(f)
+    if once:   # recovered after recording an acceptance but before removing the queue entry
+        queue[:] = [q for q in queue if q["key"] not in sent]
     waiting = {q["key"]: q for q in queue}
     now = time.time()
     try:
@@ -351,9 +418,11 @@ def collect(state, queue, since):
         found, held = [], set()
         for rec in adif_records(data):
             f = adif_fields(rec)
+            if eligible and not eligible(f):
+                continue
             t, key, rev = qso_time(f), qso_key(f), qso_rev(f)
             held.add(key)
-            if t < since:
+            if t < since or (once and key in sent):
                 continue
             # Logged without a mode (USB-D with no app open, away from FT8 and FT4: #92): it waits on the radio. Sent
             # so, it would be a QSO with no mode in Wavelog, and once the Logs page gives it one, a second QSO there
@@ -369,7 +438,7 @@ def collect(state, queue, since):
                     q.update(adif=adif, rev=rev)
                 continue
             old = old_key(f)
-            if key not in revs and (key in sent or old in sent and old not in ours):
+            if not once and key not in revs and (key in sent or old in sent and old not in ours):
                 revs[key], sent[key], sent[old_of(key)] = [rev], t, t   # sent by the helper before the update
                 ours.add(old_of(key))                                  # (or after a roll back), as it stands
             done = revs.get(key)
@@ -383,6 +452,9 @@ def collect(state, queue, since):
         for q in queue:   # waiting, and this log holds it no more: deleted, or its call or time corrected
             if name in q.get("logs", ()) and q["key"] not in held:
                 del q["logs"][name]
+        for key, r in refused.items():   # refused, and deleted since, or its call or time corrected
+            if name in r["logs"] and key not in held:
+                r["logs"].remove(name)
         queue.extend(q for _, q in sorted(found, key=lambda x: x[0]))
         # FAT keeps a file's time in 2 s steps: a log changed again within them to the same size (a report
         # corrected, 59 to 57) has the same stamp, so one this recent is read again at the next run
@@ -393,6 +465,14 @@ def collect(state, queue, since):
     for name in list(files):   # deleted logs
         if name not in names:
             del files[name]
+    for q in queue:
+        for name in list(q.get("logs", ())):
+            if name not in names:
+                del q["logs"][name]
+    for key, r in list(refused.items()):
+        r["logs"] = [n for n in r["logs"] if n in names]
+        if not r["logs"]:
+            del refused[key]
     # A QSO waits while a log holds it in a form not sent yet: deleted, its call or time corrected (no log holds it
     # now), or edited back to what was sent, it does not go. One the helper before queued, in no log read since, goes
     queue[:] = [q for q in queue if "logs" not in q
@@ -417,82 +497,111 @@ def send(conf, rec, station_id):
     if code in (401, 403):   # the key, or a station profile that is not the key's
         raise Fail(why or f"key refused (HTTP {code})")
     if code == 400 and status == "abort":
-        return "dupe" if "duplicate" in full.lower() else f"reject {why}"
+        return "dupe" if "duplicate" in full.lower() else f"reject {one_line(hidden(full, conf), 200)}"
     raise Fail(f"HTTP {code} {why}".strip())   # anything else (a wrong URL): stop, the QSOs wait
 
 def qsos(n):
     return f"{n} QSO{'' if n == 1 else 's'}"
 
 
+class Wait(Exception):
+    """Keep this QSO in the queue and try the next one."""
+
+
 def cmd_sync(conf):
     if conf.get("enabled") != "1" or not (conf.get("url") and conf.get("key") and conf.get("station_id")):
         return "off"
+    profiles = None
+
+    def deliver(rec):
+        nonlocal profiles
+        station_id = conf["station_id"]
+        if station_id == "auto":
+            f = adif_fields(rec)
+            call = (f.get("station_callsign") or f.get("operator") or "").strip().upper()
+            if profiles is None and call:
+                profiles = stations(conf["url"], conf["key"], conf.get("verify_tls", "1") != "0")
+            station_id = profile_for(call, profiles) if call else None
+            if not station_id:
+                raise Wait(f"no station profile for {call}" if call else "no station callsign")
+        return send(conf, rec, station_id)
+
+    return sync_queue("Wavelog", conf, deliver)
+
+
+def sync_queue(service, conf, deliver, once=False, eligible=None):
+    """Shared by Wavelog, eQSL and GMA. An optional eligibility check filters records before queuing.
+    deliver returns ok, dupe or reject, or raises Wait (one QSO), Retry or Fail (whole run)."""
+    name = service.lower()
+    state_file = os.path.join(FIELD_DIR, name + ".state")
+    queue_file = os.path.join(FIELD_DIR, name + ".queue")
+    failed = os.path.join(FIELD_DIR, name + ".failed.adi")
     os.makedirs(FIELD_DIR, exist_ok=True)
-    with open(LOCK, "w") as lock:
+    with open(os.path.join(FIELD_DIR, "." + name + ".lock"), "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)   # the GUI and the web page's Send now: one run at a time
-        state = load_json(STATE, {})
-        queue = load_json(QUEUE, [])
+        state = load_json(state_file, {})
+        queue = load_json(queue_file, [])
         since = int(conf.get("since") or 0) or int(time.time())
-        collect(state, queue, since)
-        save_json(QUEUE, queue)
-        save_json(STATE, state)
+        collect(state, queue, since, once, eligible)
+        save_json(queue_file, queue)
+        save_json(state_file, state)
         ok, dupe, bad, last, nobody, kept = 0, 0, [], "", [], []
-        auto = conf["station_id"] == "auto"
-        profiles = None   # auto: read from Wavelog once a run, when a QSO waits
         try:
-            if conf["key"].lower().startswith("wl2_"):   # the QSOs wait for a key
+            if conf.get("key", "").lower().startswith("wl2_"):
                 raise Fail(V2_TOKEN)
             i = 0
             while i < len(queue):
                 q = queue[i]
-                station_id = conf["station_id"]
-                if auto:
-                    f = adif_fields(q["adif"])
-                    call = (f.get("station_callsign") or f.get("operator") or "").strip().upper()
-                    if profiles is None and call:
-                        profiles = stations(conf["url"], conf["key"], conf.get("verify_tls", "1") != "0")
-                    station_id = profile_for(call, profiles) if call else None
-                    if not station_id:   # it waits for a profile made in Wavelog; the others still go
-                        nobody.append(call or f"{q['call']} (no station callsign)")
-                        i += 1
-                        continue
-                res = send(conf, q["adif"], station_id)
+                q.pop("why", None)
+                try:
+                    res = deliver(q["adif"])
+                except Wait as e:
+                    q["why"] = str(e)
+                    nobody.append(str(e))
+                    i += 1
+                    continue
                 if res.startswith("reject"):
-                    bad.append(f"{q['call']}: {res[7:]}")
-                    with open(FAILED, "a") as fh:
+                    bad.append(f"{q['call']}: {one_line(res[7:], 60)}")
+                    mark_refused(state, q, res[7:])
+                    with open(failed, "a") as fh:
                         fh.write(q["adif"] + "\n")
                 else:
+                    if state["refused"].pop(q["key"], None) and not once:   # "sent" says so for a week only
+                        state["taken"] = (state.get("taken", []) + [q["key"]])[-KEEP_TAKEN:]
                     ok, dupe, last = ok + (res == "ok"), dupe + (res == "dupe"), q["call"]
-                    if res == "dupe" and q.get("fix"):   # api/qso adds QSOs, it changes none Wavelog has
+                    if not once and res == "dupe" and q.get("fix"):   # api/qso adds QSOs, it changes none Wavelog has
                         kept.append(q["call"])
-                mark_sent(state, q)
+                mark_sent(state, q, once=once, accepted=res in ("ok", "dupe"))
+                if once:
+                    save_json(state_file, state)   # persist acceptance before removing the waiting copy
                 queue.pop(i)
-                save_json(QUEUE, queue)
+                save_json(queue_file, queue)
             n = ok + dupe
             said = ", ".join(([f"{qsos(ok)} uploaded"] if ok else []) + ([f"{qsos(dupe)} already there"] if dupe else []))
-            result = ("ok " + (f"{n} Wavelog: {last} uploaded" if n == 1 and ok
-                               else f"{n} Wavelog: {last} was already there" if n == 1
-                               else f"{n} Wavelog: {said}") if n else "ok")
+            result = ("ok " + (f"{n} {service}: {last} uploaded" if n == 1 and ok
+                               else f"{n} {service}: {last} was already there" if n == 1
+                               else f"{n} {service}: {said}") if n else "ok")
             if kept:
-                result += ", edit it in Wavelog too" if n == 1 else \
-                    f", edit {kept[0]} in Wavelog too" + (f" (+{len(kept) - 1} more)" if len(kept) > 1 else "")
+                result += f", edit it in {service} too" if n == 1 else \
+                    f", edit {kept[0]} in {service} too" + (f" (+{len(kept) - 1} more)" if len(kept) > 1 else "")
             if bad:
-                result = f"error Wavelog refused {bad[0]}" + (f" (+{len(bad) - 1} more)" if len(bad) > 1 else "")
+                result = f"error {service} refused {bad[0]}" + (f" (+{len(bad) - 1} more)" if len(bad) > 1 else "")
             elif nobody:
                 done = f"{last} uploaded, " if n == 1 and ok else f"{said}, " if n else ""
-                result = f"error Wavelog: {done}no station profile for {nobody[0]}, {qsos(len(queue))} waiting"
+                result = f"error {service}: {done}{nobody[0]}, {qsos(len(queue))} waiting"
         except Retry as e:   # the display says why in short; the web page has the last result
-            why = str(e) if str(e).startswith(("server", "not Wavelog")) else "no connection"
-            result = f"retry {len(queue)} Wavelog: {why}, {qsos(len(queue))} waiting"
+            why = str(e) if str(e).startswith(("server", f"not {service}")) else "no connection"
+            result = f"retry {len(queue)} {service}: {why}, {qsos(len(queue))} waiting"
         except Fail as e:
-            result = f"error Wavelog: {e}, {qsos(len(queue))} waiting"
+            result = f"error {service}: {e}, {qsos(len(queue))} waiting"
         now = time.time()
-        state["sent"] = {k: t for k, t in state["sent"].items() if t > now - KEEP_SENT}
-        state["revs"] = {k: r for k, r in state["revs"].items() if k in state["sent"]}
+        if not once:
+            state["sent"] = {k: t for k, t in state["sent"].items() if t > now - KEEP_SENT}
+            state["revs"] = {k: r for k, r in state["revs"].items() if k in state["sent"]}
         result = hidden(result, conf)
         state["last"] = {"time": int(now), "result": result, "queue": len(queue)}
-        save_json(QUEUE, queue)
-        save_json(STATE, state)
+        save_json(queue_file, queue)
+        save_json(state_file, state)
         return result
 
 

@@ -88,9 +88,9 @@ int32_t cparam_i_get(const ComputedParamInt *p) {
 }
 
 int params_msg_cw_list(char (*out)[PARAMS_MSG_CW_LEN], int max) {
-    (void)out;
-    (void)max;
-    return 0;
+    if (!max) return 0;
+    strcpy(out[0], "{HIS} TU {LOG}");
+    return 1;
 }
 
 /* The window: where app_window.c puts it, plain */
@@ -164,12 +164,31 @@ static bool keying_on;
 static int  key_at;
 static cw_encoder_state_t keyer = CW_ENCODER_IDLE;
 
+static bool refused, refuse_first_key;
+static unsigned keyed_no;
+bool radio_key_refused(int32_t *hz) {
+    if (hz) *hz = 7100000;
+    return refused;
+}
+bool radio_say_no_tx(const char *what, int32_t hz, bool now) {
+    (void)what; (void)hz; (void)now;
+    return true;
+}
+bool radio_say_no_data(const char *what, bool now) { (void)what; (void)now; return false; }
+const char *cw_field_dx_call(void) { return "DL1ABC"; }
+unsigned cw_encoder_keyed(void) { return keyed_no; }
+
+static unsigned sends, logged;
+unsigned cw_encoder_sending(void) { return keyer == CW_ENCODER_IDLE ? 0 : sends; }
+
 unsigned cw_encoder_send(const char *text, bool beacon) {
     (void)text;
     (void)beacon;
     keyer  = keying_on ? CW_ENCODER_SEND : CW_ENCODER_IDLE;
     key_at = 0;
-    return 1;
+    sends++;
+    if (!refuse_first_key && !keying_on) keyed_no = sends;
+    return sends;
 }
 
 void cw_encoder_stop() {
@@ -184,8 +203,10 @@ int cw_encoder_sent() {
     return keyer == CW_ENCODER_IDLE ? 0 : key_at;
 }
 
-const char *cw_encoder_expand(const char *text) {
-    return text;
+params_t params;
+void cw_field_log_macro(const char *line) {
+    if (strcmp(line, "DL1ABC")) abort();
+    logged++;
 }
 
 /* font_select.c's question to the GUI's languages (src/i18n.cpp): no language font, English */
@@ -680,25 +701,47 @@ int main(void) {
 
     as_it_was();
 
-    kbd_cases("the stock font", FONT_SONY, false);
+    open_kbd(FONT_SONY, false);
+    button_data_t *msg = dialog_cw_kbd->btn_page->items[0]->next->items[1];
+    refused = true;
+    msg->press(msg);
+    refused = false;
+    tick();
+    check(!sends && !logged, "refused {LOG} discarded");
+    refuse_first_key = true;
+    msg->press(msg);
+    tick();
+    check(sends == 1 && !logged, "first key refused after the keyer started");
+    refuse_first_key = false;
+    keying_on = true;
+    msg->press(msg);
+    tick();
+    check(!logged, "wait for the first key down");
+    keyed_no = sends;
+    tick();
+    tick();
+    check(sends == 2 && logged == 1, "the next accepted {LOG} logs once");
+    close_kbd();
+
+    kbd_cases("Hack", FONT_SONY, false);
     kbd_cases("Roboto", FONT_ROBOTO, false);
-    kbd_cases("DejaVu (the default)", FONT_DEJAVU, false);
-    kbd_cases("Classic's", FONT_ARIAL, false);
+    kbd_cases("DejaVu", FONT_DEJAVU, false);
+    kbd_cases("Hack (legacy Arial)", FONT_ARIAL, false);
     kbd_cases("the deck themes' Roboto Condensed", FONT_RCOND, false);
     kbd_cases("1bit's Terminus", FONT_PIXEL, false);
     kbd_cases("Codec's Share Tech Mono", FONT_CODEC, false);
     kbd_cases("DejaVu, VISION's sizes", FONT_DEJAVU, true);
-    kbd_cases("the stock font, VISION's sizes", FONT_SONY, true);
+    kbd_cases("Hack, VISION's sizes", FONT_SONY, true);
 
-    random_rows("the stock font", FONT_SONY, false);
+    random_rows("Hack", FONT_SONY, false);
     random_rows("Roboto", FONT_ROBOTO, false);
-    random_rows("DejaVu (the default)", FONT_DEJAVU, false);
-    random_rows("Classic's", FONT_ARIAL, false);
+    random_rows("DejaVu", FONT_DEJAVU, false);
+    random_rows("Hack (legacy Arial)", FONT_ARIAL, false);
     random_rows("the deck themes' Roboto Condensed", FONT_RCOND, false);
     random_rows("1bit's Terminus", FONT_PIXEL, false);
     random_rows("Codec's Share Tech Mono", FONT_CODEC, false);
     random_rows("DejaVu, VISION's sizes", FONT_DEJAVU, true);
-    random_rows("the stock font, VISION's sizes", FONT_SONY, true);
+    random_rows("Hack, VISION's sizes", FONT_SONY, true);
 
     printf("%d of %d cases ok\n", good, cases);
     return good == cases ? 0 : 1;

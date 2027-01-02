@@ -5,11 +5,15 @@
 #     (src/base_ours.h) is one of its releases or refused, gdyuldin's own v1.2.4 included;
 #   - the writer itself against a simulated base (test/sim.py): /dev/ttyS1 is a pseudo-terminal, and the base
 #     answers as Xiegu's bootloader does, or fails in each way a real one could (silent, still streaming, dead, no
-#     erase, no XMODEM start, NAK, CAN, garbage, no ACK for the EOT); the bytes the base receives are checked against
-#     the file, packet by packet, and the version kept for the boot logo (src/base_seen.h) with them;
+#     erase, no XMODEM start, NAK, CAN, garbage, no ACK for the EOT, silent half way, the power gone half way); the
+#     bytes the base receives are checked against the file, packet by packet, and the version kept for the boot logo
+#     (src/base_seen.h) with them;
 #   - the fetcher on small update zips built as Xiegu's are (test/synth.py), through Python's zlib and through libz as
 #     on the radio; its deduplication by SHA-256; the daily check off unless params.db turns it on; and OpenX6X00's own
 #     releases on GitHub, Check and Get, on a fixture (test/ours.py);
+#   - the two rules before an X6200's base is written (src/base_gate.h, test/gate.py): Xiegu's 1.0.8 first on an older
+#     one, and none under 13.0 V, each refusal without one byte to the base; and that an X6100 has neither
+#     (test/sim6100.py);
 #   - the base file of the X6200's card image (test/image.py): the newest listed release of OpenX6X00's own and no
 #     other, or the image build stops (its part of buildroot/local-build.sh is run as it stands there).
 # The transfers use a stand-in of a base file's size, and no test asks a site anything. A few minutes.
@@ -21,6 +25,7 @@ on:
       - 'tools/base_update/**'
       - 'rootfs/usr/sbin/x6x00-base-fetch'
       - 'rootfs/usr/share/x6100/base_releases.txt'
+      - 'src/base_gate.h'
       - 'src/base_ours.h'
       - 'src/base_seen.h'
       - 'buildroot/local-build.sh'
@@ -30,6 +35,7 @@ on:
       - 'tools/base_update/**'
       - 'rootfs/usr/sbin/x6x00-base-fetch'
       - 'rootfs/usr/share/x6100/base_releases.txt'
+      - 'src/base_gate.h'
       - 'src/base_ours.h'
       - 'src/base_seen.h'
       - 'buildroot/local-build.sh'

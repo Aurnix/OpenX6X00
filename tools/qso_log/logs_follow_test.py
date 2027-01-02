@@ -152,6 +152,66 @@ class Follow(unittest.TestCase):
     def qso(self, call):
         return next(q for q in self.logs()["qsos"] if q["call"] == call)
 
+    def test_panel_resume(self):
+        """Reopening the Panel reads the same activation and only complete, stored contacts."""
+        name = "20261104-1800_BE-1234.adi"
+        path = os.path.join(settings.FIELD_DIR, "logs", name)
+        self.write(os.path.join(settings.FIELD_DIR, "state"),
+                   f"active=1\nstart=123\nlog={path}\nref=P\tBE-1234\tPark\t51\t4\t0\t0\nspot=Posted\n".encode())
+        self.write(os.path.join(settings.FIELD_DIR, "wavelog.conf"), b"station_name=Portable\nkey=secret\n")
+        self.write(os.path.join(settings.FIELD_DIR, "wavelog.state"),
+                   b'{"sent":{"DL1ABC|20261104|180414|20M|FT4|ON6URE":1}}')
+        self.write(os.path.join(settings.FIELD_DIR, "qrz.state"),
+                   b'{"v":2,"done":{"DL1ABC|20261104|180414|20M|ON6URE":{"how":"unconfirmed"}}}')
+        url = "/api/field/activation"
+        self.assertEqual(self.req("GET", url)[1]["count"], 0)
+        park = b"<MY_SIG:4>POTA <MY_SIG_INFO:7>BE-1234 <MY_POTA_REF:7>BE-1234 <eor>"
+        self.write(path, HEAD + (FT8 + FT4).replace(b"<eor>", park) + b"<CALL:5>W1AW")
+        code, a = self.req("GET", url)
+        self.assertEqual(code, 200)
+        self.assertEqual(self.req("GET", url), (code, a))
+        self.assertEqual((a["context"], a["programme"], a["ref"], a["count"]), ("123:P:BE-1234", "POTA", "BE-1234", 2))
+        self.assertEqual((a["profile"], a["spot"], a["qrz"]), ("Portable", "Posted", "Unconfirmed"))
+        self.assertEqual(a["wavelog"], "Sent")
+        self.assertNotIn("secret", str(a))
+        q = a["last"]
+        self.assertEqual((q["file"], q["n"], q["call"], q["freq"], q["mode"], q["qso_date"], q["time_on"],
+                          q["my_pota_ref"]), (name, 1, "DL1ABC", "14.080000", "FT4", "20261104", "180414", "BE-1234"))
+        edit = f"/api/logs/{name}/1"
+        self.assertEqual(self.req("PUT", edit, b'{"call":"DL1XYZ"}', query="id=" + q["id"])[0], 200)
+        self.assertEqual(self.req("PUT", edit, b'{"call":"DL1XYZ"}', query="id=" + q["id"])[0], 409)
+        updated = self.req("GET", url)[1]
+        self.assertEqual(updated["count"], 2)
+        self.assertEqual(updated["last"], dict(q, call="DL1XYZ", id=self.qso("DL1XYZ")["id"]))
+        self.assertEqual((updated["qrz"], updated["wavelog"]), ("", ""))
+        self.write(os.path.join(settings.FIELD_DIR, "state"), b"active=0\n")
+        self.assertEqual(self.req("GET", url)[1]["context"], "")
+
+    def test_delete_ft_log(self):
+        """Only the confirmed FT file goes. The day, activation, JS8 and worked-before list stay."""
+        activation = os.path.join(settings.FIELD_DIR, "logs", "20261104-1800_BE-1234.adi")
+        self.write(activation, HEAD + FT4)
+        others = (self.day, activation, settings.JS8_LOG, settings.QSO_LOG_DB)
+        before = [self.read(path) for path in others]
+        url = "/api/logs/ft"
+        confirm = "confirm=" + self.logs()["ft_log"]
+        self.assertEqual(self.req("DELETE", url)[0], 400)
+        self.assertEqual(self.read(settings.FT_LOG), FT_HEAD + FT8 + FT4)
+        self.assertEqual(self.req("DELETE", url, query=confirm), (200, {"status": "OK"}))
+        self.assertFalse(os.path.exists(settings.FT_LOG))
+        self.assertIsNone(self.logs()["ft_log"])
+        self.assertEqual(self.req("DELETE", url, query=confirm)[0], 404)
+        self.assertEqual([self.read(path) for path in others], before)
+
+    def test_ft_log_changed(self):
+        """A contact saved after the page loaded must survive a stale confirmation."""
+        confirm = "confirm=" + self.logs()["ft_log"]
+        with open(settings.FT_LOG, "ab") as f:
+            f.write(FT8.replace(b"EA5KDD", b"ON4ABC"))
+        updated = self.read(settings.FT_LOG)
+        self.assertEqual(self.req("DELETE", "/api/logs/ft", query=confirm)[0], 409)
+        self.assertEqual(self.read(settings.FT_LOG), updated)
+
     def test_delete_one(self):
         """One QSO deleted: no longer worked, gone from ft_log.adi; the others as they were"""
         q = self.qso("EA5KDD")

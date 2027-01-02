@@ -17,6 +17,7 @@
 lv_obj_t *waterfall_init(lv_obj_t *parent);
 /* The height left under the spectrum: at start, and again when the spectrum changes */
 void waterfall_set_height(lv_coord_t h);
+void waterfall_set_visible(bool show);
 
 /* A row from the DSP thread: size dB values over width_hz centred on base_freq (0: not known) */
 void waterfall_data(float *db, uint16_t size, bool tx, uint32_t base_freq, uint32_t width_hz);
@@ -36,9 +37,11 @@ bool waterfall_mini_draw(lv_color_t *buf, lv_coord_t w, lv_coord_t h, uint32_t c
 /* Fixed mode (cfg_wf_mode): the displayed span stays put and the VFO moves across it.
  * Returns how far (Hz) the centre of the received data is from the display centre;
  * always 0 in Centered mode. Moves the view on when the VFO line leaves its room on the
- * spectrum's span (100 kHz / zoom), as Settings > Display > WATERFALL Jump at and Jump to
+ * spectrum's span, as Settings > Display > WATERFALL Jump at and Jump to
  * say (cfg_wf_fixed_jump, cfg_wf_fixed_after, #10): by default back onto the received data
- * once they or the VFO are 40% of the span from the centre. */
+ * once they or the VFO are 40% of the span from the centre.
+ * With Cursor (cfg_cursor_on, #243) in either mode: the display is centred on the LO's place, the received data there
+ * to within 50 Hz. */
 int32_t waterfall_view_shift(void);
 
 /* LV_EVENT_DRAW_MAIN_END of an object drawn on the DRM primary plane (waterfall,
